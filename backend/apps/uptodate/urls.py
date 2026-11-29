@@ -1,9 +1,10 @@
 from django.urls import path
 
-from .views import ImageDetailView, SearchMetadataView, TopicDetailView, TopicSearchView, TopicPdfView, TopicMediaView
+from .views import ImageDetailView, SearchMetadataView, SuggestionsView, TopicDetailView, TopicSearchView, TopicPdfView, TopicMediaView
 
 urlpatterns = [
     path("uptodate/search-metadata/", SearchMetadataView.as_view(), name="uptodate-search-metadata"),
+    path("uptodate/suggestions/", SuggestionsView.as_view(), name="uptodate-suggestions"),
     path("uptodate/topics/", TopicSearchView.as_view(), name="uptodate-search"),
     path("uptodate/topics/<str:content_id>/", TopicDetailView.as_view(), name="uptodate-detail"),
     path("uptodate/topics/<str:content_id>/pdf/", TopicPdfView.as_view(), name="uptodate-pdf"),

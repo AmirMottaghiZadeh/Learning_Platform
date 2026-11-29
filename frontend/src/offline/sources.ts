@@ -2,12 +2,12 @@ import { CanceledError } from "axios";
 import { SearchPageArgs, lexicompApi, uptodateApi } from "@/api/endpoints";
 import { ApiError } from "@/api/client";
 import { queryClient } from "@/api/queryClient";
-import { LexicompDrug, LexicompInteraction, OfflineDataset, UptodateArticle, UptodateImage, UptodateSearchPage, UptodateSearchResult } from "@/api/types";
+import { LexicompDrug, LexicompInteraction, OfflineDataset, UptodateArticle, UptodateImage, UptodateSearchPage, UptodateSearchResult, UptodateSearchSuggestion } from "@/api/types";
 
 import { checkInteractions, searchDrugs } from "./lexicompLocal";
 import { PackageReader, openReader } from "./reader";
 import { isUsable, renewLicense, touch, useOffline } from "./store";
-import { forgetUptodate, getImage, getTopic, searchTopics, searchTopicsPage } from "./uptodateLocal";
+import { forgetUptodate, getImage, getTopic, searchTopics, searchTopicsPage, searchSuggestions } from "./uptodateLocal";
 import { refreshSearchSupplement } from "./uptodateSearchSupplement";
 
 // A successful package replacement must also replace answers already held
@@ -77,6 +77,10 @@ export const uptodateSource = {
     localFirst("uptodate", (r) => searchTopics(r, search, limit), () => uptodateApi.search(search, limit)),
   searchPage: (search: string, args: SearchPageArgs = {}): Promise<UptodateSearchPage> =>
     localFirst("uptodate", (r) => searchTopicsPage(r, search, args), () => uptodateApi.searchPage(search, args), args.signal),
+  // The search box's tags alone: a light request the menu can open from
+  // without waiting for the result page the same keystroke also loads.
+  suggestions: (search: string, signal?: AbortSignal): Promise<UptodateSearchSuggestion[]> =>
+    localFirst("uptodate", (r) => searchSuggestions(r, search), () => uptodateApi.suggestions(search, signal), signal),
   topic: (id: string): Promise<UptodateArticle> =>
     localFirst("uptodate", (r) => getTopic(r, id), () => uptodateApi.topic(id)),
   topicAtAnchor: async (id: string, contentHash: string, anchor: string): Promise<UptodateArticle> => {

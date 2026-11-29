@@ -1,4 +1,4 @@
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import React, { useMemo, useState } from "react";
 import { ActivityIndicator, Keyboard, NativeScrollEvent, NativeSyntheticEvent, Platform, Pressable, ScrollView, Text, useWindowDimensions, View } from "react-native";
 import { TextInput } from "@/components/primitives/TextInput";
@@ -119,12 +119,23 @@ export function UptodateScreen() {
 
   const locked = error instanceof ApiError && error.status === 503;
   const first = data?.pages[0];
-  const menuVisible = suggestionsOpen && q.trim() === query && !!first?.suggestions?.length;
+  // The tags ride on their own light request: the menu must not wait for the
+  // heavier page response (ranking, sections, dates) for the same keystroke.
+  const suggestionQuery = useDebounced(q.trim(), 120);
+  const suggestionReady = q.trim() === suggestionQuery && suggestionQuery.length >= 2;
+  const { data: suggestionData } = useQuery({
+    queryKey: ["uptodate-suggestions", suggestionReady ? suggestionQuery : ""],
+    queryFn: ({ signal }) => uptodateSource.suggestions(suggestionQuery, signal),
+    enabled: suggestionReady,
+    staleTime: 60_000,
+  });
+  const suggestions = useMemo(() => q.trim() === suggestionQuery ? (suggestionData ?? []).filter((suggestion) =>
+    suggestionFilter === "all" || (suggestion.kind ?? suggestionKind(suggestion.query)) === suggestionFilter) : [],
+    [suggestionData, q, suggestionQuery, suggestionFilter]);
+  const menuVisible = suggestionsOpen && q.trim() === suggestionQuery && suggestions.length > 0;
   useBackInterceptor(menuVisible, dismissSuggestions);
   React.useEffect(() => { if (menuVisible) requestAnimationFrame(measureMenu); }, [menuVisible, dimensions.width, dimensions.height, measureMenu]);
-  const suggestions = useMemo(() => q.trim() === query ? (first?.suggestions ?? []).filter((suggestion) =>
-    suggestionFilter === "all" || (suggestion.kind ?? suggestionKind(suggestion.query)) === suggestionFilter) : [], [first, q, query, suggestionFilter]);
-  React.useEffect(() => setActiveSuggestion(-1), [query, suggestionFilter]);
+  React.useEffect(() => setActiveSuggestion(-1), [suggestionQuery, suggestionFilter]);
   const changeQuery = (value: string) => {
     clearTimeout(blurTimer.current);
     setQ(value); setSection(null); setSuggestionFilter("all"); setActiveSuggestion(-1); setSuggestionsOpen(true);

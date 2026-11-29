@@ -41,6 +41,7 @@ import {
   UptodateImage,
   UptodateSearchPage,
   UptodateSearchResult,
+  UptodateSearchSuggestion,
   AtcPlanConfig,
   AtcPlanGroup,
   AtcPlanPreview,
@@ -178,6 +179,12 @@ export const uptodateApi = {
   searchPage: (search: string, { limit = 30, offset = 0, section = "", signal }: SearchPageArgs = {}) =>
     apiClient
       .get<UptodateSearchPage>("/uptodate/topics/", { signal, params: { search, limit, offset, section, paged: 1 } })
+      .then((r) => r.data),
+  // The search box's tags alone: no ranking, no section or date reads, so the
+  // menu can open before the (heavier) page response for the same keystroke.
+  suggestions: (search: string, signal?: AbortSignal) =>
+    apiClient
+      .get<UptodateSearchSuggestion[]>("/uptodate/suggestions/", { signal, params: { search } })
       .then((r) => r.data),
   topic: (id: string) =>
     apiClient.get<UptodateArticle>(`/uptodate/topics/${id}/`).then((r) => r.data),

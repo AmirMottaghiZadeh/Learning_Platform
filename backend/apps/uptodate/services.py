@@ -50,6 +50,10 @@ from .text import plain_title
 logger = logging.getLogger(__name__)
 
 _LOCK = threading.Lock()
+# One build of the title index/catalog per process, even when a burst of
+# keystrokes arrives before the boot-time warm-up has finished: without this,
+# every waiting request built its own copy and they all paid the full scan.
+_BUILD_LOCK = threading.RLock()
 _CONNS: dict[str, sqlite3.Connection] = {}
 # A small pool of MySQL connections, one per exchange in flight. The previous
 # design kept a single connection and held a process-wide lock for the whole
@@ -646,6 +650,45 @@ def _search_catalog(version: str) -> SearchCatalog:
         return SearchCatalog([], {})
 
 
+def _search_caches(version: str) -> tuple[TitleIndex, SearchCatalog]:
+    """The title index and catalog, built once per process even under a burst."""
+    with _BUILD_LOCK:
+        return _title_index(version), _search_catalog(version)
+
+
+def warm_search_caches() -> bool:
+    """Build every per-process UpToDate search cache in the calling process.
+
+    The title index is one scan of the whole fts table and the catalog one
+    read of the snapshot's search tables; on production storage that takes
+    seconds. Building them on the first request left every reader after a
+    deploy -- and every worker that had not yet served a search -- waiting,
+    with the requests behind it queued on the same build.
+    """
+    if not is_available():
+        return False
+    version = snapshot_version()
+    with _BUILD_LOCK:
+        index, _ = _search_caches(version)
+        # Section chips are TOC lookups per topic; fill them once at boot so
+        # the first search of any query does not pay them either.
+        _section_memberships_for(index.ids)
+    return True
+
+
+def suggestions(query: str, limit: int = 12) -> list[dict]:
+    """Alias completions for the topic search box, from the snapshot catalog.
+
+    Deliberately does nothing else the result page needs: no ranking, no
+    section memberships, no updated-date reads. The tags can render while the
+    heavier page request is still in flight."""
+    query = " ".join((query or "").lower().split())
+    if not _search_words(query):
+        return []
+    index, catalog = _search_caches(snapshot_version())
+    return catalog.suggest(query, index.positions, limit=max(1, min(int(limit), 20)))
+
+
 @lru_cache(maxsize=1)
 def search_metadata(version: str) -> dict:
     """Small supplement for old packages; never contains article bodies."""
@@ -674,8 +717,7 @@ def search_metadata_record(version: str) -> bytes:
 @lru_cache(maxsize=128)
 def _ranked_search(query: str, version: str):
     words = _search_words(query)
-    index = _title_index(version)
-    catalog = _search_catalog(version)
+    index, catalog = _search_caches(version)
     positions = index.positions
     suggestions = catalog.suggest(query, positions)
     concept, remaining, _ = catalog.resolve(query)
@@ -716,7 +758,7 @@ def search_page(query: str, limit: int = 25, offset: int = 0, section: str = "")
         return empty
     limit, offset = max(0, int(limit)), max(0, int(offset))
     version = snapshot_version()
-    index = _title_index(version)
+    index, _ = _search_caches(version)
     ranked, terms, corrected, suggestions = _ranked_search(query, version)
     if not ranked:
         return {**empty, "terms": terms, "corrected": corrected, "suggestions": suggestions}

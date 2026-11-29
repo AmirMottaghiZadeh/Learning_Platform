@@ -19,6 +19,7 @@ from .serializers import (
     UptodateImageSerializer,
     UptodateSearchPageSerializer,
     UptodateSearchResultSerializer,
+    UptodateSearchSuggestionSerializer,
 )
 
 
@@ -78,6 +79,30 @@ class TopicSearchView(APIView):
             "total": 0, "all": 0, "sections": [], "terms": [], "corrected": "", "results": [],
         }
         return Response(UptodateSearchPageSerializer(page).data)
+
+
+class SuggestionsView(APIView):
+    """The topic search box's tags, computed alone so they can arrive first.
+
+    The paged search ranks every matching title, reads section memberships and
+    updated dates; the tags only need the alias catalog. Served separately, the
+    tags appear the moment the snapshot caches are warm, without waiting for
+    the page the same keystroke also requested.
+    """
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter("search", str, description="What the reader has typed in the topic search box."),
+            OpenApiParameter("limit", int, description="Max suggestions (default 12, at most 20)."),
+        ],
+        responses=UptodateSearchSuggestionSerializer(many=True),
+    )
+    def get(self, request):
+        _require_available()
+        query = request.query_params.get("search", "").strip()[:200]
+        limit = _int_param(request, "limit", 12, 1, 20)
+        return Response(UptodateSearchSuggestionSerializer(services.suggestions(query, limit=limit), many=True).data)
 
 
 class SearchMetadataView(APIView):

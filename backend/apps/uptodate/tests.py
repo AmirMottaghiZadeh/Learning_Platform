@@ -114,6 +114,15 @@ class UptodateTests(TestCase):
         self.assertEqual(res.data[0]["terms"], ["hypertension"])
         self.assertEqual(res.data[0]["corrected"], "")
 
+    def test_suggestions_endpoint_returns_only_the_tags(self):
+        with self._with_snapshot():
+            res = self.client.get("/api/v1/uptodate/suggestions/", {"search": "hypertension"})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.data, [])  # no search catalog in this snapshot
+        with self._with_snapshot():
+            anonymous = APIClient().get("/api/v1/uptodate/suggestions/", {"search": "x"})
+        self.assertIn(anonymous.status_code, (401, 403))
+
     def test_search_without_query_is_empty(self):
         with self._with_snapshot():
             res = self.client.get("/api/v1/uptodate/topics/")
@@ -379,6 +388,19 @@ class SnapshotSearchRegressionTests(SimpleTestCase):
         self.assertEqual([s["query"] for s in suggestions], ["h pylori treatment", "h pylori testing"])
         self.assertEqual(services.search_page(suggestions[0]["query"])["results"][0]["id"], "140619")
         self.assertEqual([(s["kind"], s["count"]) for s in suggestions], [("treatment", 3), ("diagnosis", 2)])
+
+    def test_suggestions_alone_match_the_page_and_skip_ranking(self):
+        # The light endpoint must return exactly the tags the page carries.
+        page = services.search_page("h py")
+        self.assertEqual(services.suggestions("h py"), page["suggestions"])
+        self.assertEqual(services.suggestions("h"), [])
+
+    def test_warm_search_caches_builds_every_per_process_cache(self):
+        self.assertTrue(services.warm_search_caches())
+        self.assertGreater(services._title_index.cache_info().currsize, 0)
+        self.assertGreater(services._search_catalog.cache_info().currsize, 0)
+        # Section chips are prefilled for every topic, not only one query's page.
+        self.assertEqual(services._SECTIONS.get("140619"), ["Family Medicine", "Gastroenterology"])
 
     def test_partial_suggestions_keep_priority_deduplicate_hits_and_classify_test_of_cure(self):
         from .search_catalog import SearchCatalog

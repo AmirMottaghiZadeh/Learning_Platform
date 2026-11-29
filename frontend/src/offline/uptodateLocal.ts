@@ -1,5 +1,5 @@
 import type { SearchPageArgs } from "@/api/endpoints";
-import type { UptodateArticle, UptodateImage, UptodateSearchPage, UptodateSearchResult } from "@/api/types";
+import type { UptodateArticle, UptodateImage, UptodateSearchPage, UptodateSearchResult, UptodateSearchSuggestion } from "@/api/types";
 import { stripHtml } from "@/utils/html";
 
 import type { Locator, PackageReader } from "./reader";
@@ -295,6 +295,14 @@ function rank(index: TitleIndex, titles: string[], i: number, matched: Term[]): 
   // overview first; the general topic (fewest other words) before the
   // narrow; the word early in the title; shorter titles
   return [!exact, inside, -whole, secondary, !overview, extra, first, words.length, titles[i].toLowerCase(), i];
+}
+
+/** services.suggestions: the search box's tags alone, straight from the
+ * snapshot catalog -- no ranking, sections or dates. */
+export async function searchSuggestions(reader: PackageReader, query: string): Promise<UptodateSearchSuggestion[]> {
+  if (!searchWords(query).length) return [];
+  const prep = await prepared(reader);
+  return prep.catalog.suggest(query, prep.topicAt);
 }
 
 /** services.search_page: every topic whose title has every query word, best
