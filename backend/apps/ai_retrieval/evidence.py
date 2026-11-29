@@ -8,7 +8,7 @@ from apps.ai_lab import lexical
 from .chunking import token_count
 
 
-FOCUS_VERSION = 3
+FOCUS_VERSION = 4
 BACKGROUND = re.compile(r"\b(?:epidemiology|etiology|aetiology|pathogenesis|pathophysiology|historical background|definition|diagnosis|diagnostic evaluation)\b", re.I)
 NON_DRUG = re.compile(r"\b(?:nonpharmacologic\w*|non[ -]drug|behavioral (?:therapy|treatment|interventions)|psychotherapy|surgical treatment)\b", re.I)
 RECOMMENDATION = re.compile(r"\bwe (?:recommend|suggest|prefer|use)\b|\b(?:first[ -]line|initial|preferred) (?:treatment|therapy|medication)|\btreatment of choice\b", re.I)
@@ -139,6 +139,9 @@ def focus_passages(passages, question, query, *, lookup_kind="topic", audience="
         score = (lexical.heading_score(passage.section, passage.heading_path, context)
                  + 2 * lexical.text_score(passage.text, context) + 4 * len(roles)
                  + 4 * lexical.text_score(" ".join(label["quote"] for label in passage.context[-2:]), context))
+        labels = " ".join(label["quote"] for label in passage.context[-2:])
+        scope = lexical.matching_constraints(" ".join((path, labels, passage.text)), context)
+        score += 12 * len(scope) + 6 * lexical.therapy_title_fit(passage.title, context)
         rows.append((passage, score, roles, position))
     rows.sort(key=lambda row: (-row[1], row[3]))
     selected = set()
@@ -152,10 +155,16 @@ def focus_passages(passages, question, query, *, lookup_kind="topic", audience="
         # when they repeat neither the condition name nor the query wording.
         # Never prune them merely to satisfy an arbitrary paragraph count.
         if therapy:
-            selected.update(row[0].id for row in rows if row[2])
+            # Reserve the strongest witness for each role. A numeral or a
+            # generic caution alone must not reserve unlimited writer slots.
+            covered = set()
+            for passage, _, roles, _ in rows:
+                if roles - covered:
+                    selected.add(passage.id)
+                    covered.update(roles)
         represented = {section_key(row[0]) for row in rows if row[0].id in selected}
         balanced = [row for row in rows if any(relation["kind"] == "subsections" for relation in row[0].relations)]
-        for passage, _, _, _ in [*balanced, *eligible]:
+        for passage, _, _, _ in [*eligible, *balanced]:
             key = section_key(passage)
             if len(selected) < target and key not in represented:
                 selected.add(passage.id)

@@ -148,17 +148,50 @@ class StructuredAgentTests(SimpleTestCase):
         self.assertEqual(part["items"][0]["quote"], initial.text)
         self.assertEqual(part["answer_blocks"], [{"text_fa": "درمان اول برای زیرگروه ذکرشده داروی نمونه است.", "source_ids": ["P1"]}])
 
-    def test_rejected_draft_is_shown_partial_without_a_repair_call(self):
-        # The verifier used to erase an answer one run and accept the same
-        # wording on the next. It is advisory now: no rewrite call, and the
-        # cited draft is still shown, marked partial, with retrieved citations.
+    def test_explicit_rejection_keeps_original_sources_without_republishing_the_claim(self):
         retriever = self.retriever([reference(10, "Original adverse reactions with an important source qualification.")])
         raw = "یک ادعای غیرمستند در پیش‌نویس. [P1]"
         with patch.object(scoped, "stream_chat", side_effect=[(self.plan(), {}), ({"content": raw}, {})]), \
                 patch.object(agent, "chat", return_value=({"supported": [], "sufficient": False, "coverage": []}, {})) as calls:
             part = agent.answer_hybrid("عوارض دارو چیست؟", [], None, retriever=retriever)["parts"][0]
         self.assertEqual(calls.call_count, 1)
-        self.assertEqual(part["status"], "partial")
-        self.assertIn("ادعای غیرمستند", part["overview_fa"])
-        self.assertEqual([item["source_id"] for item in part["items"]], ["P1"])
-        self.assertEqual(part["items"][0]["verification"], "retrieved")
+        self.assertEqual(part["status"], "not_found")
+        self.assertEqual(part["overview_fa"], "")
+        self.assertEqual(part["items"], [])
+        self.assertEqual(part["related_items"][0]["verification"], "retrieved")
+
+    def test_normalized_query_and_population_evidence_reach_the_writer(self):
+        question = "دارودرمانی زونا در بارداری"
+        value = profile(kind="disease_question", objectives=["drug_therapy"], regimen_requested=True,
+                        focus="Herpes zoster treatment in pregnancy", findings=[], medications=[],
+                        conditions=[{"name": "herpes zoster", "status": "reported"}], constraints=["pregnancy"])
+        qualified = replace(reference(20, "We recommend the source-defined regimen for pregnant patients."),
+                            title="Treatment of herpes zoster", section="Pregnancy", heading_path=("Treatment", "Pregnancy"))
+        distractor = replace(reference(10, "We recommend a different intervention for herpes zoster."),
+                             title="Nerve blocks for herpes zoster")
+        retriever = self.retriever([distractor, qualified])
+        with override_settings(AI_LAB_HYBRID_MAX_SEARCH_ROUNDS=1), patch.object(scoped, "stream_chat", side_effect=[
+            (tool("Herpes Zoster treatment", lookup_kind="drug", question_profile=value), {}),
+            ({"content": "پاسخ محدود به جمعیت سؤال. [P1]"}, {})]) as model, patch.object(agent, "chat", side_effect=approved):
+            agent.answer_hybrid(question, [], None, retriever=retriever)
+        self.assertEqual(retriever.search.call_args.args[0], "herpes zoster treatment pregnancy")
+        self.assertEqual(retriever.search.call_args.kwargs["lookup_kind"], "topic")
+        self.assertEqual(retriever.search.call_args.kwargs["question"], question)
+        payload = json.loads(model.call_args.args[0][-1]["content"])
+        self.assertEqual(payload["evidence"]["sources"][0]["text"], qualified.text)
+        self.assertEqual(payload["question"], question)
+
+    def test_general_regimen_does_not_close_a_population_specific_gap(self):
+        value = profile(kind="disease_question", objectives=["drug_therapy"], conditions=[], medications=[],
+                        constraints=["pregnancy"], findings=[], regimen_requested=True)
+        general = reference(1, "For non-pregnant adults the fixture regimen is 10 mg daily.")
+        self.assertIn("dose", scoped.missing_facets([general], value))
+        applicable = replace(general, text="For pregnant patients the fixture regimen is 10 mg daily.")
+        self.assertNotIn("dose", scoped.missing_facets([applicable], value))
+
+    def test_malformed_review_is_distinct_from_explicit_rejection(self):
+        claims = [{"id": "A1", "text": "متن پیش‌نویس", "source_ids": ["P1"]}]
+        with patch.object(agent, "chat", return_value=({"supported": "invalid"}, {})):
+            kept, sufficient, _ = agent.verify_answer("سؤال", claims, [reference(1)], [], [], lambda: None)
+        self.assertTrue(kept[0]["unverified"])
+        self.assertFalse(sufficient)

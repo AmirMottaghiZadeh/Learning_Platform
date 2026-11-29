@@ -81,6 +81,33 @@ class SearchContext:
     broad_treatment: bool = False
     first_line_regimen: bool = False
     initial_only: bool = False
+    constraints: tuple = ()
+    therapy_entities: tuple = ()
+
+
+def scope_words(text):
+    """Comparable retrieval words for an explicit qualifier, never clinical evidence."""
+    text = re.sub(r"\b(?:non[- ]?|not )pregnant\b", "nonpregnant", text, flags=re.I)
+    text = re.sub(r"\bpregnan(?:t|cy|cies)\b", "pregnancy", text, flags=re.I)
+    return frozenset(tokens(text)) - STOP_WORDS - {"during", "patients", "women", "route"}
+
+
+def therapy_title_fit(title, context):
+    if not context.therapy_entities:
+        return 0.0
+    terms = scope_words(title)
+    if not any(group <= terms for group in context.therapy_entities):
+        return 0.0
+    requested = set(context.terms).union(*context.therapy_entities, *context.constraints)
+    common = {"adults", "therapy", "pharmacotherapy", "approach", "overview", "treatment"}
+    return 1 - len(terms - requested - common) / max(1, len(terms))
+
+
+def matching_constraints(text, context):
+    if not context.constraints:
+        return frozenset()
+    words = scope_words(text)
+    return frozenset(group for group in context.constraints if group <= words)
 
 
 def first_line_treatment(question):
@@ -149,8 +176,18 @@ def search_context(question, queries=(), *, lookup_kind="topic", audience="gener
     broad = lookup_kind == "topic" and bool({"treatment", "drug_therapy"} & set(detected)) and not specific_scope
     if question_profile and not question_profile["regimen_requested"]:
         broad = False
+    groups = [scope_words(term) for term in (question_profile or {}).get("constraints", [])]
+    # The planner may express the population in its query instead of a separate constraint.
+    population = scope_words(" ".join(queries)) & {"pregnancy", "nonpregnant"}
+    groups.extend(frozenset([word]) for word in sorted(population))
+    constraints = tuple(dict.fromkeys(group for group in groups if group))
+    therapy_entities = ()
+    if (question_profile and lookup_kind == "topic" and {"drug_therapy", "treatment"} & set(detected)
+            and question_profile["kind"] in {"disease_question", "clinical_scenario"}):
+        therapy_entities = tuple(group for condition in question_profile.get("conditions", [])
+                                 if condition["status"] == "reported" and (group := scope_words(condition["name"])))
     return SearchContext(tuple(detected), terms, tuple(concepts), aspects, lookup_kind, audience, broad, first_line,
-                         first_line and initial_treatment_only(question))
+                         first_line and initial_treatment_only(question), constraints, therapy_entities)
 
 
 def heading_score(heading, path, context):

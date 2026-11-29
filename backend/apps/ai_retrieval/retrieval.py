@@ -134,7 +134,22 @@ class HybridRetriever:
             return (lookup_kind == "drug" and not drug, lookup_kind == "drug" and not exact_drug,
                 audience == "pediatric" and not pediatric, audience in {"adult", "general"} and pediatric,
                 -max(overlap, default=0), -sum(overlap),
+                -lexical.therapy_title_fit(article.title, context),
+                -len(lexical.matching_constraints(article.title, context)),
                 -lexical.heading_score(article.title, [article.title], context), order.get(article.source_id, 999))
+        # Repair a weak tag list using title metadata once, before binding the
+        # scope. This never queries paragraph bodies or calls the embedding API.
+        if (rows and context.therapy_entities and settings.AI_LAB_INITIAL_SEARCH_FALLBACK
+                and not any(lexical.therapy_title_fit(row.title, context) == 1 for row in rows)):
+            conditions = [c["name"] for c in profile["conditions"] if c["status"] == "reported"]
+            if conditions:
+                title_filter = reduce(operator.or_, (Q(title__icontains=name) for name in conditions))
+                extra = ReferenceArticle.objects.filter(title_filter,
+                    generation_id=self.generation.source_generation, is_directory=False
+                ).only("source_id", "title", "content_hash", "related_topics", "is_directory",
+                       "generation_id").order_by(Length("title"), "source_id")[:40]
+                existing = {row.source_id for row in rows}
+                rows.extend(row for row in extra if row.source_id not in existing)
         rows.sort(key=rank)
         chosen = []
         for article in rows:
@@ -277,7 +292,9 @@ class HybridRetriever:
                                               | Q(text__iregex=initial)).order_by("source_id", "ordinal")[:2000]
                 headings = list({row["pk"]: row for row in [*headings, *matches]}.values())
             positions = {identifier: n for n, identifier in enumerate(sources)}
-            headings.sort(key=lambda row: (-lexical.heading_score(row["heading"], row["heading_path"], context),
+            headings.sort(key=lambda row: (-len(lexical.matching_constraints(
+                " ".join((row["heading"], *row["heading_path"])), context)),
+                                          -lexical.heading_score(row["heading"], row["heading_path"], context),
                                           positions.get(row["source_id"], 999), row["ordinal"]))
             balanced, remainder, sections, articles = [], [], {}, {}
             for row in headings:
@@ -345,7 +362,7 @@ class HybridRetriever:
         cache = caches["ai_lab"]
         context = query_context(query, question=question, lookup_kind=lookup_kind,
             audience=audience, intent=intent, keywords=keywords, question_profile=question_profile)
-        cache_key = "hybrid-ranking:v6:" + salted_hmac("hybrid-ranking", json.dumps([
+        cache_key = "hybrid-ranking:v7:" + salted_hmac("hybrid-ranking", json.dumps([
             str(getattr(getattr(self.request, "user", None), "pk", "diagnostic")), str(self.generation.pk),
             self.generation.embedding_profile, self.generation.embedding_ready, query, lookup_kind, audience, intent,
             list(keywords), question_profile, settings.AI_LAB_HYBRID_CANDIDATES,
@@ -413,6 +430,10 @@ class HybridRetriever:
             if audience == "patient" and row.source_kind == "patient":
                 priority += .04
             priority += min(20, lexical.heading_score(row.heading, row.heading_path, context)) * .001
+            priority += .015 * lexical.therapy_title_fit(row.title, context)
+            scope_hits = lexical.matching_constraints(" ".join((row.heading, *row.heading_path)), context)
+            text_hits = lexical.matching_constraints(row.text, context)
+            priority += .012 * len(scope_hits) + .006 * len(text_hits - scope_hits)
             if len(entity_terms)>1:
                 text = set(lexical.tokens(row.title+" "+row.heading+" "+row.text))
                 priority += .003 * sum(bool(words) and words<=text for words in entity_terms)

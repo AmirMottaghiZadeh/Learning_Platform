@@ -110,3 +110,17 @@ class EvidenceFocusTests(SimpleTestCase):
         dose=paragraph(2,"Fixturemed: oral 10 mg daily.",heading="Dosing")
         selected,_=focus_passages([adverse,dose],"عارضهٔ دارودرمانی با Fixturemed چیست؟","Fixturemed adverse effects",intent="adverse_effects")
         self.assertEqual(selected,[adverse])
+
+    @override_settings(AI_LAB_HYBRID_EVIDENCE_MAX_PASSAGES=2)
+    def test_unrelated_numeric_doses_do_not_take_all_slots_from_the_requested_population(self):
+        from apps.ai_lab.question_profile import validate
+        profile = validate({"kind": "disease_question", "focus": "Treatment during pregnancy",
+                            "objectives": ["drug_therapy"], "constraints": ["pregnancy"]})
+        unrelated = [paragraph(i, f"Fixture regimen {i} mg daily.", heading="Other intervention")
+                     for i in range(1, 20)]
+        wanted = paragraph(20, "We recommend the source-defined fixture regimen for pregnant patients.",
+                           heading="Therapy in pregnancy")
+        selected, _ = focus_passages([*unrelated, wanted], "دارودرمانی زونا در بارداری",
+                                     "herpes zoster treatment pregnancy", intent="drug_therapy", question_profile=profile)
+        self.assertIn(wanted, selected)
+        self.assertLessEqual(len(selected), 2)

@@ -305,3 +305,34 @@ class HybridRetrievalTests(TestCase):
         self.assertTrue(IndexedArticle.objects.get(generation=clone,source_id=original[0].source_id).media_built)
         self.generation.refresh_from_db()
         self.assertEqual(self.generation.embedding_tokens_reserved,999)
+
+    @override_settings(AI_LAB_TAG_SCOPED_SEARCH=True, AI_LAB_INITIAL_SEARCH_FALLBACK=True,
+                       AI_LAB_SOURCE_CONTEXT_START_ARTICLES=1, AI_LAB_HYBRID_TOP_K=1)
+    def test_disease_treatment_can_recover_a_primary_topic_missing_from_the_tag(self):
+        from apps.ai_lab.question_profile import validate
+
+        self.write_article("3851", fixtures.html("Nerve blocks", "An interventional procedure for herpes zoster."),
+                           title="Nerve blocks for herpes zoster")
+        self.write_article("3852", fixtures.html("Treatment in pregnancy",
+                           "Herpes zoster treatment in pregnancy: original population-specific source paragraph."),
+                           title="Treatment of herpes zoster")
+        self.build_reference(force=True)
+        call_command("build_hybrid_index", stdout=StringIO())
+        self.generation = RetrievalGeneration.objects.latest("created_at")
+        tag = SearchConcept.objects.create(generation=self.generation, source_id="zoster", topic_lists=["3851", "", "", ""])
+        SearchAlias.objects.create(generation=self.generation, concept=tag, alias="herpes zoster", weight=100)
+        profile = validate({"kind": "disease_question", "focus": "Treatment of herpes zoster during pregnancy",
+                            "objectives": ["drug_therapy"], "constraints": ["pregnancy"],
+                            "conditions": [{"name": "herpes zoster", "status": "reported"}]})
+        query = "herpes zoster treatment pregnancy"
+        retriever = self.retriever()
+        retriever.generation.embedding_ready = True
+        with patch.object(retriever, "semantic_ids", return_value=([], {"requests": 0})) as semantic:
+            passages, audit = retriever.search(query, question="دارودرمانی زونا در بارداری",
+                                               intent="drug_therapy", question_profile=profile)
+        semantic.assert_called_once_with(query, "general")
+        self.assertEqual(audit["scope"]["roots"], ["3852"])
+        self.assertTrue(any("population-specific" in p.text for p in passages))
+        roots = retriever._choose_roots(["3852", "3851"], "herpes zoster nerve blocks", "general",
+                                         "topic", "drug_therapy", profile)
+        self.assertEqual(roots, ["3851"])
