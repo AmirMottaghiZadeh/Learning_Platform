@@ -304,7 +304,12 @@ class ActiveView(APIView):
     @extend_schema(responses=dict)
     def get(self, request):
         require_lab(request.user)
-        response = Response({"active_job": jobs.active(request.user.pk)})
+        active = jobs.active(request.user.pk)
+        if active:
+            thread_id = SearchRun.objects.filter(pk=active["job_id"], owner=request.user).values_list(
+                "conversation_id", flat=True).first()
+            active["conversation_id"] = str(thread_id) if thread_id else None
+        response = Response({"active_job": active})
         response["Cache-Control"] = "private, no-store"
         return response
 
@@ -368,9 +373,13 @@ class AskView(APIView):
             payload = serializer.validated_data
             try:
                 with transaction.atomic():
-                    run = SearchRun.objects.create(pk=job_id, owner=request.user, client_id=job_id,
+                    from .runner import resolve_conversation
+                    digest = job_store.digest(payload)
+                    conversation = resolve_conversation(request, payload)
+                    run = SearchRun.objects.create(pk=job_id, owner=request.user, client_id=job_id, conversation=conversation,
                         status="running", slot=slot, started_at=timezone.now(), heartbeat_at=timezone.now(),
-                        payload_digest=job_store.digest(payload), encrypted_payload=job_store.encode({**payload, "_pipeline": "outline-v1"}))
+                        payload_digest=digest, encrypted_payload=job_store.encode({**payload, "_pipeline": "outline-v1"}))
+                    SearchConversation.objects.filter(pk=conversation.pk).update(updated_at=run.created_at)
             except IntegrityError:
                 raise PlatformAPIError("جست‌وجوی دیگری در حال پذیرش است.", code="AI_LAB_BUSY", status_code=429) from None
             record = cache.get(f"ai-lab:job:{job_id}")
@@ -383,7 +392,7 @@ class AskView(APIView):
             cache.delete(f"ai-lab:job:{job_id}")
             jobs.release(job_id, request.user.pk, slot)
             raise
-        response = Response({"job_id": job_id}, status=202)
+        response = Response({"job_id": job_id, "conversation_id": str(conversation.pk)}, status=202)
         response["Cache-Control"] = "private, no-store"
         return response
 
@@ -454,6 +463,7 @@ class ConversationSerializer(serializers.Serializer):
 
 class ConversationListSerializer(serializers.Serializer):
     results = ConversationSerializer(many=True)
+    next_cursor = serializers.CharField(allow_null=True)
 
 
 class ConversationTurnSerializer(serializers.Serializer):
@@ -462,6 +472,7 @@ class ConversationTurnSerializer(serializers.Serializer):
     status = serializers.CharField()
     created_at = serializers.DateTimeField()
     result = serializers.DictField(required=False)
+    error = serializers.DictField(required=False)
 
 
 class ConversationDetailSerializer(serializers.Serializer):
@@ -475,6 +486,11 @@ def _conversation_payload(conversation, message_count=0):
             "updated_at": conversation.updated_at, "message_count": message_count}
 
 
+class ConversationPagination(CursorPagination):
+    page_size = 50
+    ordering = ("-updated_at", "-pk")
+
+
 class ConversationListView(APIView):
     """Chat threads of one account. Each one starts with no memory of another."""
     permission_classes = [IsAuthenticated]
@@ -484,12 +500,14 @@ class ConversationListView(APIView):
         require_lab(request.user)
         # A thread becomes visible with its first message; one that was
         # created and then refused (quota, plan) is not left as an empty chat.
-        conversations = list(SearchConversation.objects.filter(owner=request.user, runs__isnull=False)
-                             .order_by("-updated_at").distinct()[:50])
-        counts = dict(SearchRun.objects.filter(conversation__in=conversations)
-                      .values_list("conversation_id").annotate(total=Count("id")))
+        conversations = SearchConversation.objects.filter(owner=request.user).annotate(
+            message_count=Count("runs")).filter(message_count__gt=0)
+        pagination = ConversationPagination()
+        page = pagination.paginate_queryset(conversations, request, view=self)
+        link = pagination.get_next_link()
+        cursor = parse_qs(urlsplit(link).query).get("cursor", [None])[0] if link else None
         response = Response(ConversationListSerializer({"results": [
-            _conversation_payload(row, counts.get(row.pk, 0)) for row in conversations]}).data)
+            _conversation_payload(row, row.message_count) for row in page], "next_cursor": cursor}).data)
         response["Cache-Control"] = "private, no-store"
         return response
 
@@ -518,7 +536,7 @@ class ConversationDetailView(APIView):
         require_lab(request.user)
         conversation = self._conversation(request, conversation_id)
         turns = []
-        for run in conversation.runs.order_by("created_at").only(
+        for run in conversation.runs.filter(owner=request.user).order_by("created_at", "pk").only(
                 "id", "status", "created_at", "encrypted_payload", "encrypted_result"):
             try:
                 question = job_store.decode(run.encrypted_payload).get("question", "")
@@ -526,14 +544,18 @@ class ConversationDetailView(APIView):
                 question = ""
             if not question:
                 continue
-            result = {}
+            saved = {}
             if run.encrypted_result:
                 try:
-                    result = job_store.decode(run.encrypted_result).get("result") or {}
+                    saved = job_store.decode(run.encrypted_result)
                 except ProviderError:
-                    result = {}
-            turns.append({"job_id": run.pk, "question": question, "status": run.status,
-                          "created_at": run.created_at, "result": result})
+                    pass
+            turn = {"job_id": run.pk, "question": question, "status": run.status, "created_at": run.created_at}
+            if isinstance(saved.get("result"), dict) and isinstance(saved["result"].get("parts"), list):
+                turn["result"] = saved["result"]
+            if isinstance(saved.get("error"), dict):
+                turn["error"] = saved["error"]
+            turns.append(turn)
         response = Response(ConversationDetailSerializer({
             "id": conversation.pk, "title": conversation.title, "turns": turns}).data)
         response["Cache-Control"] = "private, no-store"

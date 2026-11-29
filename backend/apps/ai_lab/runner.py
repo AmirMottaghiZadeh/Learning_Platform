@@ -20,7 +20,7 @@ def conversation_history(conversation, limit=4):
     Read from the thread's own turns, never from client state: that is what
     makes a new conversation start with no memory of another one.
     """
-    runs = SearchRun.objects.filter(conversation=conversation).exclude(encrypted_payload="").order_by("-created_at")[:limit]
+    runs = SearchRun.objects.filter(conversation=conversation, owner_id=conversation.owner_id).exclude(encrypted_payload="").order_by("-created_at", "-pk")[:limit]
     questions = []
     for run in reversed(list(runs)):
         try:
@@ -32,7 +32,7 @@ def conversation_history(conversation, limit=4):
     return questions
 
 
-def _resolve_conversation(request, payload):
+def resolve_conversation(request, payload):
     """The thread this ask belongs to, created on its first message."""
     requested = payload.pop("conversation_id", None)
     if requested:
@@ -155,7 +155,6 @@ def submit(request, payload):
         response=Response(body,status=202)
         response["Cache-Control"]="private, no-store"
         return response
-    conversation=_resolve_conversation(request,payload)
     live=jobs.active(request.user.pk)
     if live:
         raise PlatformAPIError("جست‌وجوی قبلی هنوز در حال اجراست.",code="AI_LAB_BUSY",status_code=429,details={"job_id":live["job_id"]})
@@ -167,15 +166,17 @@ def submit(request, payload):
     events.last_sequence(uuid4())
     try:
         with transaction.atomic():
+            conversation = resolve_conversation(request, payload)
             run=SearchRun.objects.create(owner=request.user,client_id=client_id,conversation=conversation,
                                         payload_digest=digest,
                                         encrypted_payload=job_store.encode(payload),heartbeat_at=timezone.now())
+            SearchConversation.objects.filter(pk=conversation.pk).update(updated_at=run.created_at)
             from apps.ai_wallet.services import start_search
             start_search(request.user,run.pk)
     except IntegrityError:
         previous=SearchRun.objects.filter(owner=request.user,client_id=client_id).first()
         if previous and previous.payload_digest==digest:
-            return Response({"job_id":str(previous.pk)},status=202)
+            return Response({"job_id": str(previous.pk), "conversation_id": str(previous.conversation_id)}, status=202)
         raise PlatformAPIError("جست‌وجوی دیگری در حال پذیرش است.",code="AI_LAB_BUSY",status_code=429) from None
     cache,job_id=caches["throttle"],str(run.pk)
     user_lock=f"ai-lab:user:{request.user.pk}"

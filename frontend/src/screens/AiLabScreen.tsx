@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from "react-native";
 import { TextInput } from "@/components/primitives/TextInput";
 import Svg, { Path } from "react-native-svg";
-import { aiLabApi, LAB_MODEL, LabCitation, LabConversation, LabHistoryEntry } from "@/api/aiLab";
+import { aiLabApi, LAB_MODEL, LabCitation, LabConversation, LabConversationTurn } from "@/api/aiLab";
 import { ApiError } from "@/api/client";
 import { searchWalletApi } from "@/api/searchWallet";
 import { ChromeButton, LangToggleButton } from "@/components/ScreenChrome";
@@ -23,7 +23,6 @@ import { referenceMediaId } from "@/api/referenceMedia";
 import { Chevron } from "@/components/primitives/Chevron";
 import { ReferenceAnswerSkeleton, ReferenceSearchLoading } from "@/components/ReferenceSearchLoading";
 import { ReferenceAnswerText } from "@/components/ReferenceAnswerText";
-import { SmartSearchHistory } from "@/components/SmartSearchHistory";
 import { SmartSearchThreads } from "@/components/SmartSearchThreads";
 import { useBackInterceptor } from "@/navigation/back";
 import { answerFollowOffset } from "@/utils/referenceAnswer";
@@ -31,6 +30,14 @@ import { referenceFailure as failure } from "@/utils/referenceFailure";
 import { cancelReferenceTiming, noteReferenceRender, startReferenceTiming } from "@/api/referenceTiming";
 import { pickClinicalSearchSuggestions } from "@/data/clinicalSearchSuggestions";
 import { radius as radii, spacing } from "@/theme/tokens";
+
+function savedTurn(turn: LabConversationTurn): LabTurn {
+  const running = ["admitting", "queued", "running"].includes(turn.status);
+  return { id: `thread:${turn.job_id}`, jobId: turn.job_id, question: turn.question, model: LAB_MODEL,
+    status: running ? "running" : turn.status === "complete" && turn.result?.parts ? "complete" : "failed",
+    stage: running ? turn.status : undefined, result: turn.result?.parts ? turn.result : undefined,
+    error: turn.error };
+}
 
 export function AiLabScreen() {
   const { colors } = useTheme();
@@ -53,11 +60,10 @@ export function AiLabScreen() {
   const [cancellingJob, setCancellingJob] = useState<string | null>(null);
   const [suggestions] = useState(() => pickClinicalSearchSuggestions());
   const questionInput = useRef<TextInput>(null);
-  const [historyOpen, setHistoryOpen] = useState(false);
   const [threadsOpen, setThreadsOpen] = useState(false);
-  const [historyOpening, setHistoryOpening] = useState<string | null>(null);
-  const [historyError, setHistoryError] = useState(false);
-  const historyRequest = useRef(0);
+  const [openingThread, setOpeningThread] = useState(false);
+  const viewRequest = useRef(0);
+  useEffect(() => () => { viewRequest.current++; }, [userId]);
   const lastVisible = useRef({ id: "" });
   const [recovering, setRecovering] = useState(true);
   const status = useQuery({ queryKey: ["ai-lab-status", userId], queryFn: aiLabApi.status, retry: false, staleTime: 0 });
@@ -65,8 +71,6 @@ export function AiLabScreen() {
   const creditBlocked=credits.data?.can_search===false;
   const turns = state.owner === userId ? state.turns : [];
   const conversationId = state.owner === userId ? state.conversationId : null;
-  const archivedTurn = state.owner === userId ? state.archivedTurn : null;
-  const displayedTurns = archivedTurn ? [archivedTurn] : turns;
   const active = turns.find((t) => t.status === "running");
   const latest = turns[turns.length - 1];
   const latestRef = useRef(latest);
@@ -76,7 +80,7 @@ export function AiLabScreen() {
     followFrame.current = requestAnimationFrame(() => {
       followFrame.current = null;
       const turn = latestRef.current;
-      if (!turn || useAiLab.getState().archivedTurn || !followResults.current || !viewport.current.height) return;
+      if (!turn || !followResults.current || !viewport.current.height) return;
       const top = (turnPositions.current[turn.id] ?? 0) + (answerPositions.current[turn.id] ?? 0);
       const y = answerFollowOffset(top, answerHeights.current[turn.id] ?? 0, viewport.current.height);
       autoScrollUntil.current = Date.now() + 200;
@@ -114,14 +118,24 @@ export function AiLabScreen() {
     return () => { cancelAnimationFrame(first); if (second) cancelAnimationFrame(second); };
   }, [latest?.id, latest?.revision, latest?.status, latest?.result, latest?.findings, latest?.workflow]);
   const restore = useCallback(async () => {
+    const attempt = viewRequest.current;
+    const current = () => attempt === viewRequest.current && useAuth.getState().user?.id === userId
+      && useAiLab.getState().owner === userId;
     const job = await aiLabApi.active();
-    if (!job || job.model !== LAB_MODEL || useAuth.getState().user?.id !== userId || useAiLab.getState().owner !== userId) return null;
-    useAiLab.setState((s) => ({ turns: s.turns.some((t) => t.jobId === job.job_id) ? s.turns : [...s.turns, {
-      id: `recovered-${job.job_id}`, jobId: job.job_id, question: job.question, model: job.model, status: "running", stage: job.stage,
-      findings: job.findings, revision: job.revision, findings_limited: job.findings_limited, first_result_ms: job.first_result_ms,
-      workflow: job.workflow, stages_seen: job.stages_seen,
-      answer_drafts: job.answer_drafts, cancellable: job.cancellable,
-    }] }));
+    if (!job || job.model !== LAB_MODEL || !current()) return null;
+    const threadId = job.conversation_id ?? null;
+    const state = useAiLab.getState();
+    if (state.turns.some((turn) => turn.jobId === job.job_id) && state.conversationId === threadId) return job;
+    // Restore the job together with its own sibling turns, including after an
+    // app restart or a lost admission response. Keep a newer terminal result.
+    const detail = threadId ? await aiLabApi.conversation(threadId) : null;
+    if (!current()) return null;
+    const loaded = detail?.turns.map(savedTurn) ?? [];
+    const index = loaded.findIndex((turn) => turn.jobId === job.job_id);
+    const recovered: LabTurn = { ...job, id: `thread:${job.job_id}`, jobId: job.job_id };
+    if (index < 0) loaded.push(recovered);
+    else if (loaded[index].status === "running") loaded[index] = recovered;
+    useAiLab.setState({ turns: loaded, conversationId: threadId, draft: "" });
     return job;
   }, [userId]);
   useEffect(() => {
@@ -192,15 +206,14 @@ export function AiLabScreen() {
 
   const send = async (question = state.draft) => {
     const q = question.trim();
-    if (!q || active || recovering || sending.current) return;
+    if (!q || active || openingThread || recovering || sending.current) return;
     if(creditBlocked){setRequestError(failure("AI_CREDIT_INSUFFICIENT", undefined, isFa));return;}
     sending.current = true; setRequestError("");
     const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     startReferenceTiming(id);
-    const history = conversationId ? [] : turns.filter((t) => t.question !== q).slice(-4).map((t) => t.question);
-    useAiLab.setState((s) => ({ turns: [...s.turns, { id, question: q, model: LAB_MODEL, status: "running", stage: "starting" }], draft: "", archivedTurn: null }));
+    useAiLab.setState((s) => ({ turns: [...s.turns, { id, question: q, model: LAB_MODEL, status: "running", stage: "starting" }], draft: "" }));
     try {
-      const job = await aiLabApi.ask(q, history, id, conversationId);
+      const job = await aiLabApi.ask(q, [], id, conversationId);
       if (useAuth.getState().user?.id === userId && useAiLab.getState().owner === userId) {
         useAiLab.getState().patch(id, { jobId: job.job_id });
         // The first message of a new chat creates its thread; every later
@@ -246,40 +259,7 @@ export function AiLabScreen() {
     if (screen === "uptodateArticle") navigate("uptodateArticle", params);
   };
 
-  const closeHistory = () => {
-    historyRequest.current += 1;
-    setHistoryOpen(false);
-    setHistoryOpening(null);
-    setHistoryError(false);
-  };
-  const closeArchive = () => {
-    useAiLab.setState({ archivedTurn: null });
-    followResults.current = true;
-    setFollowingAnswer(true);
-    scheduleFollow();
-  };
-  useBackInterceptor(historyOpen || threadsOpen || !!archivedTurn,
-    threadsOpen ? () => setThreadsOpen(false) : historyOpen ? closeHistory : closeArchive);
-
-  const openHistoryEntry = async (entry: LabHistoryEntry) => {
-    if (userId === null || historyOpening) return;
-    const attempt = ++historyRequest.current;
-    setHistoryError(false);
-    setHistoryOpening(entry.job_id);
-    try {
-      const job = await aiLabApi.result(entry.job_id);
-      if (historyRequest.current !== attempt || useAuth.getState().user?.id !== userId) return;
-      useAiLab.setState({ archivedTurn: { ...job, id: `archive:${entry.job_id}`, jobId: entry.job_id, model: LAB_MODEL, question: entry.question } });
-      followResults.current = false;
-      setFollowingAnswer(false);
-      scroll.current?.scrollTo({ y: 0, animated: false });
-      closeHistory();
-    } catch {
-      if (historyRequest.current === attempt && useAuth.getState().user?.id === userId) setHistoryError(true);
-    } finally {
-      if (historyRequest.current === attempt) setHistoryOpening(null);
-    }
-  };
+  useBackInterceptor(threadsOpen, () => setThreadsOpen(false));
 
   const sectionName = (citation: LabCitation) => citation.section_path?.join(" › ") || citation.section;
 
@@ -287,11 +267,14 @@ export function AiLabScreen() {
   // message, so nothing from the previous topic reaches the model.
   const startNewChat = () => {
     setThreadsOpen(false);
-    if (active) {
+    if (recovering || sending.current || active) {
       setRequestError(isFa ? "جست‌وجوی در جریان تمام شود، بعد چت تازه باز کنید." : "Let the running search finish before starting a new chat.");
       return;
     }
-    useAiLab.setState({ turns: [], draft: "", archivedTurn: null, conversationId: null });
+    viewRequest.current++;
+    setOpeningThread(false);
+    setRequestError("");
+    useAiLab.setState({ turns: [], draft: "", conversationId: null });
     followResults.current = true;
     setFollowingAnswer(true);
     scroll.current?.scrollTo({ y: 0, animated: false });
@@ -299,26 +282,28 @@ export function AiLabScreen() {
 
   const openThread = async (conversation: LabConversation) => {
     setThreadsOpen(false);
-    if (active) {
+    if (recovering || sending.current || active) {
       setRequestError(isFa ? "جست‌وجوی در جریان تمام شود، بعد گفت‌وگوی دیگری باز کنید." : "Let the running search finish before opening another chat.");
       return;
     }
+    const attempt = ++viewRequest.current;
+    const current = () => viewRequest.current === attempt && useAuth.getState().user?.id === userId;
+    setOpeningThread(true);
+    setRequestError("");
     try {
       const detail = await aiLabApi.conversation(conversation.id);
-      if (useAuth.getState().user?.id !== userId) return;
-      const loaded: LabTurn[] = detail.turns.map((turn) => ({
-        id: `thread:${turn.job_id}`, jobId: turn.job_id, question: turn.question, model: LAB_MODEL,
-        status: turn.status === "failed" ? "failed" : turn.status === "running" ? "running" : "complete",
-        result: turn.result,
-      }));
-      useAiLab.setState({ turns: loaded, conversationId: conversation.id, archivedTurn: null, draft: "" });
+      if (!current()) return;
+      useAiLab.setState({ turns: detail.turns.map(savedTurn), conversationId: detail.id, draft: "" });
       followResults.current = false;
       setFollowingAnswer(false);
       scroll.current?.scrollTo({ y: 0, animated: false });
     } catch {
-      setRequestError(isFa ? "این گفت‌وگو باز نشد؛ دوباره تلاش کنید." : "Could not open this chat. Try again.");
+      if (current()) setRequestError(isFa ? "این گفت‌وگو باز نشد؛ دوباره تلاش کنید." : "Could not open this chat. Try again.");
+    } finally {
+      if (current()) setOpeningThread(false);
     }
-  };  const sourceLink = (citation: LabCitation, number: number) => (
+  };
+  const sourceLink = (citation: LabCitation, number: number) => (
     <Pressable key={citation.source_id} testID="reference-inline-citation" accessibilityRole="link" onPress={() => open(citation)}
       hitSlop={{ top: 6, bottom: 6, left: 0, right: 0 }}
       accessibilityLabel={`${isFa ? "منبع" : "Source"} ${number} · ${citation.title}${sectionName(citation) ? ` · ${sectionName(citation)}` : ""}`}
@@ -331,13 +316,11 @@ export function AiLabScreen() {
   );
 
   return <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1, backgroundColor: colors.appBg, paddingBottom: clearance }}>
-    {historyOpen ? <SmartSearchHistory userId={userId} visible opening={historyOpening} openError={historyError}
-      onClose={closeHistory} onOpen={(entry) => void openHistoryEntry(entry)} /> : null}
     <SmartSearchThreads userId={userId} visible={threadsOpen} currentId={conversationId}
       onClose={() => setThreadsOpen(false)} onOpen={(conversation) => void openThread(conversation)} onNew={startNewChat} />
     <View style={{ backgroundColor: colors.cardBg, borderBottomWidth: 1, borderBottomColor: colors.border }}>
       <View style={{ paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, flexDirection: row, alignItems: "center", gap: spacing.sm }}>
-        <ChromeButton onPress={archivedTurn ? closeArchive : goBack} accessibilityLabel={isFa ? "بازگشت" : "Back"}><Chevron back color={colors.ink} /></ChromeButton>
+        <ChromeButton onPress={goBack} accessibilityLabel={isFa ? "بازگشت" : "Back"}><Chevron back color={colors.ink} /></ChromeButton>
         <AppText accessibilityRole="header" aria-level={1} weight="700" size={17} style={{ flex: 1 }}>{t("resourceLookupSmart")}</AppText>
         <ThemeToggleButton variant="soft" /><LangToggleButton />
       </View>
@@ -358,13 +341,6 @@ export function AiLabScreen() {
             </Svg>
             <AppText size={13} color={colors.accent} weight="700">{isFa ? "چت جدید" : "New chat"}</AppText>
           </Pressable>
-          <Pressable testID="smart-search-history-open" accessibilityRole="button" onPress={() => setHistoryOpen(true)}
-            style={{ minHeight: 44, flexDirection: row, alignItems: "center", gap: spacing.sm }}>
-            <Svg width={17} height={17} viewBox="0 0 24 24" fill="none" stroke={colors.accent} strokeWidth={1.7} aria-hidden>
-              <Path d="M3 12a9 9 0 1 1 2.6 6.4M3 12V6m0 6h6m3-5v5l3 2" strokeLinecap="round" strokeLinejoin="round" />
-            </Svg>
-            <AppText size={13} color={colors.accent} weight="700">{isFa ? "تاریخچهٔ جست‌وجو" : "Search history"}</AppText>
-          </Pressable>
         </View>
       </View>
     </View>
@@ -380,7 +356,7 @@ export function AiLabScreen() {
       onContentSizeChange={() => {
         if (latestRef.current?.status === "running") scheduleFollow();
       }} contentContainerStyle={{ width: "100%", maxWidth: 780, alignSelf: "center", padding: spacing.lg, gap: spacing.lg, flexGrow: 1 }}>
-      {!displayedTurns.length ? <View style={{ gap: spacing.md, paddingTop: spacing.sm }}>
+      {!turns.length ? <View style={{ gap: spacing.md, paddingTop: spacing.sm }}>
         <View style={{ gap: 8 }}>
           <AppText weight="700" size={22}>{isFa ? "پرسش شما، متن اصلی منبع" : "Your question, the original source"}</AppText>
           <AppText size={14} muted>{isFa ? "پرسش بالینی‌تان را بنویسید و پاسخ را کنار منبع بخوانید." : "Ask your clinical question and read the answer alongside its source."}</AppText>
@@ -402,7 +378,7 @@ export function AiLabScreen() {
       </View> : null}
       {status.isError ? <AppText size={13} muted>{isFa ? "دریافت وضعیت سرچ هوشمند ممکن نشد. " : "Could not check search availability. "}<AppText color={colors.accent} onPress={() => void status.refetch()}>{isFa ? "تلاش دوباره" : "Retry"}</AppText></AppText> : null}
       {status.data && !status.data.enabled ? <AppText size={14} muted>{failure("AI_LAB_DISABLED", undefined, isFa)}</AppText> : null}
-      {displayedTurns.map((turn) => {
+      {turns.map((turn) => {
         const draft = Object.values(turn.answer_drafts ?? {}).join("\n\n");
         const citations = turn.result?.parts.flatMap((part) => [
           ...part.items,
@@ -498,12 +474,13 @@ export function AiLabScreen() {
         {turn.status === "failed" ? <Pressable disabled={!!active} onPress={() => void send(turn.question)} style={{ minHeight: 44, justifyContent: "center" }}><AppText size={13} muted>{isFa ? "تلاش دوباره" : "Retry"}</AppText></Pressable> : null}
       </View>; })}
     </ScrollView>
-    {active && !archivedTurn && !followingAnswer ? <Pressable testID="reference-follow-answer" accessibilityRole="button"
+    {active && !followingAnswer ? <Pressable testID="reference-follow-answer" accessibilityRole="button"
       onPress={() => { followResults.current = true; setFollowingAnswer(true); scheduleFollow(); }}
       style={{ minHeight: 44, paddingHorizontal: 20, alignItems: "center", justifyContent: "center", backgroundColor: colors.cardBg }}>
       <AppText size={13} weight="700" color={colors.accent}>{isFa ? "دنبال‌کردن پاسخ" : "Follow the answer"}</AppText>
     </Pressable> : null}
     {requestError ? <AppText size={12} color={colors.denyLabel} style={{ paddingHorizontal: 20 }}>{requestError}</AppText> : null}
+    {openingThread ? <AppText accessibilityLiveRegion="polite" size={13} muted style={{ paddingHorizontal: 16 }}>{isFa ? "در حال باز کردن گفت‌وگو…" : "Opening chat…"}</AppText> : null}
     {recovering ? <AppText size={13} muted style={{ paddingHorizontal: 16 }}>{isFa ? "بررسی درخواست قبلی…" : "Recovering the previous search…"}</AppText> : null}
     {active ? <View style={{ flexDirection: row, alignItems: "center", justifyContent: "space-between", gap: spacing.sm,
       paddingHorizontal: spacing.lg, backgroundColor: colors.cardBg, borderTopWidth: 1, borderTopColor: colors.border }}>
@@ -514,13 +491,13 @@ export function AiLabScreen() {
       </Pressable> : null}
     </View> : null}
     <View style={{ paddingHorizontal: 16, paddingVertical: 8, gap: 8, flexDirection: row, alignItems: "flex-end", backgroundColor: colors.cardBg, borderTopWidth: 1, borderTopColor: colors.border }}>
-      <TextInput ref={questionInput} testID="reference-question" value={state.draft} onChangeText={(draft) => useAiLab.setState({ draft })} multiline maxLength={1500} editable={!active}
+      <TextInput ref={questionInput} testID="reference-question" value={state.draft} onChangeText={(draft) => useAiLab.setState({ draft })} multiline maxLength={1500} editable={!active && !openingThread}
         accessibilityLabel={isFa ? "پرسش برای سرچ هوشمند" : "Question for smart search"} placeholder={isFa ? "سؤال خود را بنویسید…" : "Write your question…"} placeholderTextColor={colors.muted}
         style={{ flex: 1, minHeight: 48, maxHeight: 120, padding: 12, borderRadius: radii.input, backgroundColor: colors.softBg,
           fontFamily: fontFamily("500"), fontSize: 14, color: colors.ink, textAlign: isFa ? "right" : "left" }} />
-      <Pressable testID="reference-send" accessibilityRole="button" onPress={() => void send()} disabled={recovering || !!active || creditBlocked || credits.isLoading || !status.data?.enabled || !state.draft.trim()}
+      <Pressable testID="reference-send" accessibilityRole="button" onPress={() => void send()} disabled={openingThread || recovering || !!active || creditBlocked || credits.isLoading || !status.data?.enabled || !state.draft.trim()}
         style={{ minHeight: 48, width: 48, alignItems: "center", justifyContent: "center", borderRadius: radii.btn, backgroundColor: colors.accent,
-          opacity: recovering || active || creditBlocked || credits.isLoading || !status.data?.enabled || !state.draft.trim() ? 0.5 : 1 }}
+          opacity: openingThread || recovering || active || creditBlocked || credits.isLoading || !status.data?.enabled || !state.draft.trim() ? 0.5 : 1 }}
         accessibilityLabel={isFa ? "جست‌وجو" : "Search"}>
         {active ? <AppText color={colors.onAccent}>…</AppText> : <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={colors.onAccent} strokeWidth={1.7} accessibilityElementsHidden><Path d={isFa ? "m21 11-18-8 8 18 2-8 8-2zM13 13 3 3" : "m3 11 18-8-8 18-2-8-8-2zM11 13l10-10"} strokeLinecap="round" strokeLinejoin="round" /></Svg>}
       </Pressable>

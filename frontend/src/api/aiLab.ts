@@ -38,10 +38,7 @@ export type LabWorkflowPart = { part_index: number; question_fa: string; queries
   titles: { id: string; title: string; related_to?: string }[]; articles: LabWorkflowArticle[]; current_article_id?: string };
 export type LabFinding = { id: string; sequence: number; part_index: number; question_fa: string;
   article_id: string; published_at: number; citation: LabCitation };
-export type ActiveLabJob = LabJob & { job_id: string; question: string; model: LabModel; sources: LabSource[]; status: "running"; stage: string };
-export type LabHistoryEntry = { job_id: string; question: string; created_at: string; status: "complete" | "failed" | "unavailable" };
-export type LabHistoryPage = { results: LabHistoryEntry[]; next_cursor: string | null };
-
+export type ActiveLabJob = LabJob & { conversation_id?: string | null; job_id: string; question: string; model: LabModel; sources: LabSource[]; status: "running"; stage: string };
 export type LabEvent = { sequence: number } & (
   { type: "snapshot" | "complete"; job: LabJob }
   | { type: "sources"; findings: LabFinding[] }
@@ -96,7 +93,7 @@ async function stream(id: string, after: number | undefined, signal: AbortSignal
 }
 
 export type LabConversation = { id: string; title: string; created_at: string; updated_at: string; message_count: number };
-export type LabConversationTurn = { job_id: string; question: string; status: string; created_at: string; result?: LabResult };
+export type LabConversationTurn = { job_id: string; question: string; status: string; created_at: string; result?: LabResult; error?: LabJob["error"] };
 export type LabConversationDetail = { id: string; title: string; turns: LabConversationTurn[] };
 
 export const aiLabApi = {
@@ -106,10 +103,8 @@ export const aiLabApi = {
   rate: async (id: string, value: 1 | -1): Promise<{ value: 1 | -1 }> => (await apiClient.post(`/ai-lab/results/${id}/feedback/`, { value })).data,
   active: async (): Promise<ActiveLabJob | null> => (await apiClient.get("/ai-lab/active/")).data.active_job,
   status: async (): Promise<LabStatus> => (await apiClient.get("/ai-lab/status/")).data,
-  history: async (cursor?: string): Promise<LabHistoryPage> =>
-    (await apiClient.get("/ai-lab/history/", { params: cursor ? { cursor } : undefined })).data,
-  conversations: async (): Promise<LabConversation[]> =>
-    (await apiClient.get("/ai-lab/conversations/")).data.results,
+  conversations: async (cursor?: string): Promise<{ results: LabConversation[]; next_cursor?: string | null }> =>
+    (await apiClient.get("/ai-lab/conversations/", { params: cursor ? { cursor } : undefined })).data,
   conversation: async (id: string): Promise<LabConversationDetail> =>
     (await apiClient.get(`/ai-lab/conversations/${id}/`)).data,
   renameConversation: async (id: string, title: string): Promise<LabConversation> =>

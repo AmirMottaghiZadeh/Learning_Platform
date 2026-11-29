@@ -85,3 +85,46 @@ class ConversationTests(TestCase):
         # The account's search history survives losing the grouping.
         self.assertEqual(SearchRun.objects.filter(owner=self.user).count(), 1)
         self.assertIsNone(SearchRun.objects.get(owner=self.user).conversation_id)
+
+    @override_settings(AI_LAB_SEARCH_ENGINE="outline")
+    @patch("apps.ai_wallet.services.billing_enabled", return_value=False)
+    def test_outline_followup_persists_to_the_selected_chat(self, _billing):
+        first = self.ask("موضوع اول")
+        self.assertEqual(first.status_code, 202)
+        thread_id = first.data["conversation_id"]
+        run = SearchRun.objects.get(pk=first.data["job_id"])
+        run.status = "complete"
+        run.encrypted_result = job_store.encode({"result": {"parts": [], "warnings": []}})
+        run.save(update_fields=["status", "encrypted_result"])
+        caches["throttle"].clear()
+        other = SearchConversation.objects.create(owner=self.user, title="موضوع دیگر")
+        self.turn(other, "پیام جداگانه")
+        followup = self.ask("ادامهٔ سؤال اول", conversation_id=thread_id)
+        self.assertEqual(followup.status_code, 202)
+        self.assertEqual(followup.data["conversation_id"], thread_id)
+        active = self.client.get("/api/v1/ai-lab/active/").data["active_job"]
+        self.assertEqual(active["conversation_id"], thread_id)
+        turns = self.client.get(f"/api/v1/ai-lab/conversations/{thread_id}/").data["turns"]
+        self.assertEqual([turn["question"] for turn in turns], ["موضوع اول", "ادامهٔ سؤال اول"])
+        self.assertEqual(turns[0]["result"]["parts"], [])
+        self.assertNotIn("result", turns[1])
+
+    def test_legacy_ungrouped_runs_remain_readable_as_independent_chats(self):
+        from importlib import import_module
+        from django.apps import apps
+        from django.db import connection
+        from types import SimpleNamespace
+
+        migrate = import_module("apps.ai_lab.migrations.0007_group_unthreaded_searches").group_unthreaded
+        runs = [self.turn(None, question) for question in ("سؤال قدیمی یک", "سؤال قدیمی دو")]
+        existing = SearchConversation.objects.create(owner=self.user)
+        grouped = self.turn(existing, "سؤال دارای گفت‌وگو")
+        for _ in range(2):
+            migrate(apps, SimpleNamespace(connection=connection))
+        for run in runs:
+            run.refresh_from_db()
+            self.assertEqual(run.conversation.runs.count(), 1)
+            self.assertEqual(run.conversation.owner, self.user)
+            self.assertEqual(run.conversation.title, job_store.decode(run.encrypted_payload)["question"])
+        grouped.refresh_from_db()
+        self.assertEqual(grouped.conversation_id, existing.pk)

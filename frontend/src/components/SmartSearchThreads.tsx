@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import React from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -21,14 +21,18 @@ export function SmartSearchThreads({ userId, visible, currentId, onClose, onOpen
   const { isFa, n } = useLang();
   const { height } = useWindowDimensions();
   const reducedMotion = useReducedMotion();
-  const threads = useQuery({
+  const threads = useInfiniteQuery({
     queryKey: ["smart-search-threads", userId],
-    queryFn: aiLabApi.conversations,
+    queryFn: ({ pageParam }) => aiLabApi.conversations(pageParam ?? undefined),
+    initialPageParam: null as string | null,
+    getNextPageParam: (page) => page.next_cursor ?? undefined,
+    staleTime: 0,
     enabled: visible && userId !== null,
     gcTime: 0,
     retry: false,
   });
-  const conversations = threads.data ?? [];
+  const conversations = Array.from(new Map(threads.data?.pages.flatMap((page) =>
+    page.results.map((thread) => [thread.id, thread] as const))).values());
   const locale = isFa ? "fa-IR" : "en";
   const formatDate = new Intl.DateTimeFormat(locale, { dateStyle: "medium" });
 
@@ -94,6 +98,10 @@ export function SmartSearchThreads({ userId, visible, currentId, onClose, onOpen
               </AppText>
             </Pressable>;
           })}
+          {threads.hasNextPage ? <Pressable accessibilityRole="button" disabled={threads.isFetchingNextPage}
+            onPress={() => void threads.fetchNextPage()} style={{ minHeight: 44, justifyContent: "center" }}>
+            <AppText size={13} color={colors.accent}>{isFa ? "گفت‌وگوهای بیشتر" : "More chats"}</AppText>
+          </Pressable> : null}
         </ScrollView>
       </SafeAreaView>
     </View>
