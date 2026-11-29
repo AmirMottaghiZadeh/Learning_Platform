@@ -170,15 +170,21 @@ class StructuredAgentTests(SimpleTestCase):
         distractor = replace(reference(10, "We recommend a different intervention for herpes zoster."),
                              title="Nerve blocks for herpes zoster")
         retriever = self.retriever([distractor, qualified])
-        with override_settings(AI_LAB_HYBRID_MAX_SEARCH_ROUNDS=1), patch.object(scoped, "stream_chat", side_effect=[
+        common = {"question": question, "history": [], "question_profile": value,
+                  "requirements": agent._requirements(question, "drug_therapy", value)}
+        budget = (scoped.token_count(scoped.ANSWER_PROMPT) + scoped.token_count(json.dumps(common, ensure_ascii=False))
+                  + 64 + scoped.token_count(json.dumps(agent._evidence_payload([replace(qualified, id="P1")]),
+                                                      ensure_ascii=False)))
+        with override_settings(AI_LAB_HYBRID_MAX_SEARCH_ROUNDS=1, AI_LAB_HYBRID_CONTEXT_TOKENS=budget), patch.object(scoped, "stream_chat", side_effect=[
             (tool("Herpes Zoster treatment", lookup_kind="drug", question_profile=value), {}),
             ({"content": "پاسخ محدود به جمعیت سؤال. [P1]"}, {})]) as model, patch.object(agent, "chat", side_effect=approved):
-            agent.answer_hybrid(question, [], None, retriever=retriever)
+            result = agent.answer_hybrid(question, [], None, retriever=retriever)
         self.assertEqual(retriever.search.call_args.args[0], "herpes zoster treatment pregnancy")
         self.assertEqual(retriever.search.call_args.kwargs["lookup_kind"], "topic")
         self.assertEqual(retriever.search.call_args.kwargs["question"], question)
         payload = json.loads(model.call_args.args[0][-1]["content"])
-        self.assertEqual(payload["evidence"]["sources"][0]["text"], qualified.text)
+        self.assertEqual([row["text"] for row in payload["evidence"]["sources"]], [qualified.text])
+        self.assertEqual(result["parts"][0]["retrieval"]["budget_omitted_passages"], 1)
         self.assertEqual(payload["question"], question)
 
     def test_general_regimen_does_not_close_a_population_specific_gap(self):

@@ -18,6 +18,12 @@ class OutlinePipelineTests(TestCase):
     add_title = fixtures.ReferenceIndexTests.add_title
     build = fixtures.ReferenceIndexTests.build
 
+    def test_treatment_review_only_requires_the_asked_aspects(self):
+        result = {"queries": ["herpes zoster"], "intent": "drug_therapy", "requirements": ["pregnancy"]}
+        with patch.object(services, "chat", return_value=(result, {})):
+            part, = services.plan_question("دارودرمانی زونا در بارداری", [], [], "luna")
+        self.assertEqual(part["requirements"], ["pregnancy", "treatment_selection", "drug_regimen"])
+
     def prepare(self):
         self.write_article('3851', fixtures.html(heading='Treatment'))
         self.build()
