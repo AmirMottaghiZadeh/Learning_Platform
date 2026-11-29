@@ -10,8 +10,40 @@ from django.utils import timezone
 from rest_framework.response import Response
 from apps.core.exceptions import PlatformAPIError
 from . import events, jobs, job_store, telemetry
-from .models import SearchRun
+from .models import SearchConversation, SearchRun
 from .provider import ProviderError
+
+
+def conversation_history(conversation, limit=4):
+    """The previous questions in one thread, oldest first.
+
+    Read from the thread's own turns, never from client state: that is what
+    makes a new conversation start with no memory of another one.
+    """
+    runs = SearchRun.objects.filter(conversation=conversation).exclude(encrypted_payload="").order_by("-created_at")[:limit]
+    questions = []
+    for run in reversed(list(runs)):
+        try:
+            question = job_store.decode(run.encrypted_payload).get("question", "")
+        except ProviderError:
+            continue
+        if question:
+            questions.append(question)
+    return questions
+
+
+def _resolve_conversation(request, payload):
+    """The thread this ask belongs to, created on its first message."""
+    requested = payload.pop("conversation_id", None)
+    if requested:
+        conversation = SearchConversation.objects.filter(owner=request.user, pk=requested).first()
+        if conversation is None:
+            raise PlatformAPIError("گفت‌وگو پیدا نشد.", code="NOT_FOUND", status_code=404)
+        payload["history"] = conversation_history(conversation)
+        return conversation
+    # No thread named: this is the first message of a new one. Its history is
+    # whatever the client sent (older builds), and it starts that thread.
+    return SearchConversation.objects.create(owner=request.user, title=str(payload.get("question", ""))[:200])
 
 
 def _capacity():
@@ -108,6 +140,8 @@ def submit(request, payload):
     client_id=request.data.get("request_id") or str(uuid4())
     if not isinstance(client_id,str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}",client_id):
         raise PlatformAPIError("شناسهٔ درخواست معتبر نیست.",code="INVALID",status_code=400)
+    # The digest covers the client payload, including its thread, so a retried
+    # request never creates a second conversation or a changed one.
     digest=job_store.digest(payload)
     previous=SearchRun.objects.filter(owner=request.user,client_id=client_id).first()
     if previous:
@@ -116,9 +150,12 @@ def submit(request, payload):
         body={"job_id":str(previous.pk)}
         if previous.status=="queued" and not previous.slot:
             body.update(queue_status(previous))
+        if previous.conversation_id:
+            body["conversation_id"]=str(previous.conversation_id)
         response=Response(body,status=202)
         response["Cache-Control"]="private, no-store"
         return response
+    conversation=_resolve_conversation(request,payload)
     live=jobs.active(request.user.pk)
     if live:
         raise PlatformAPIError("جست‌وجوی قبلی هنوز در حال اجراست.",code="AI_LAB_BUSY",status_code=429,details={"job_id":live["job_id"]})
@@ -130,7 +167,8 @@ def submit(request, payload):
     events.last_sequence(uuid4())
     try:
         with transaction.atomic():
-            run=SearchRun.objects.create(owner=request.user,client_id=client_id,payload_digest=digest,
+            run=SearchRun.objects.create(owner=request.user,client_id=client_id,conversation=conversation,
+                                        payload_digest=digest,
                                         encrypted_payload=job_store.encode(payload),heartbeat_at=timezone.now())
             from apps.ai_wallet.services import start_search
             start_search(request.user,run.pk)
@@ -191,7 +229,7 @@ def submit(request, payload):
             cache.delete(f"ai-lab:job:{job_id}")
             jobs.release(job_id,request.user.pk,run.slot or None)
             raise
-    body={"job_id":job_id}
+    body={"job_id":job_id,"conversation_id":str(conversation.pk)}
     if not run.slot:
         body.update(queue_status(run))
     response=Response(body,status=202)

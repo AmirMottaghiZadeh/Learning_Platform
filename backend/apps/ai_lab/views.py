@@ -8,6 +8,7 @@ from urllib.parse import parse_qs, urlsplit
 from django.conf import settings
 from django.core.cache import caches
 from django.db import IntegrityError, close_old_connections, transaction
+from django.db.models import Count
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
 from django.utils.decorators import method_decorator
@@ -24,7 +25,7 @@ from .provider import MODEL_ALIASES, ProviderError, configured_models
 from .retrieval import SOURCES
 from .services import answer
 from . import jobs, job_store
-from .models import SearchRun
+from .models import SearchConversation, SearchRun
 from . import telemetry
 from .workflow import apply_event
 
@@ -39,6 +40,12 @@ class AskSerializer(serializers.Serializer):
     sources = serializers.ListField(child=serializers.ChoiceField(choices=list(SOURCES)), min_length=1, max_length=1,
                                     default=lambda: ["uptodate"])
     history = serializers.ListField(child=serializers.CharField(max_length=1500), max_length=4, default=list)
+    conversation_id = serializers.UUIDField(required=False, allow_null=True)
+
+    def validate_conversation_id(self, value):
+        # The admission payload is JSON-encoded and hashed, so keep the thread
+        # reference as its canonical string.
+        return str(value) if value else None
     request_id = serializers.RegexField(r"^[A-Za-z0-9_.:-]{1,128}$",required=False)
 
     def validate_sources(self, value):
@@ -435,3 +442,104 @@ class SearchHistoryView(APIView):
         response = Response(SearchHistorySerializer({"results": results, "next_cursor": cursor}).data)
         response["Cache-Control"] = "private, no-store"
         return response
+
+
+class ConversationSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    title = serializers.CharField(allow_blank=True)
+    created_at = serializers.DateTimeField()
+    updated_at = serializers.DateTimeField()
+    message_count = serializers.IntegerField()
+
+
+class ConversationListSerializer(serializers.Serializer):
+    results = ConversationSerializer(many=True)
+
+
+class ConversationTurnSerializer(serializers.Serializer):
+    job_id = serializers.UUIDField()
+    question = serializers.CharField(allow_blank=True)
+    status = serializers.CharField()
+    created_at = serializers.DateTimeField()
+
+
+class ConversationDetailSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    title = serializers.CharField(allow_blank=True)
+    turns = ConversationTurnSerializer(many=True)
+
+
+def _conversation_payload(conversation, message_count=0):
+    return {"id": conversation.pk, "title": conversation.title, "created_at": conversation.created_at,
+            "updated_at": conversation.updated_at, "message_count": message_count}
+
+
+class ConversationListView(APIView):
+    """Chat threads of one account. Each one starts with no memory of another."""
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(responses=ConversationListSerializer)
+    def get(self, request):
+        require_lab(request.user)
+        # A thread becomes visible with its first message; one that was
+        # created and then refused (quota, plan) is not left as an empty chat.
+        conversations = list(SearchConversation.objects.filter(owner=request.user, runs__isnull=False)
+                             .order_by("-updated_at").distinct()[:50])
+        counts = dict(SearchRun.objects.filter(conversation__in=conversations)
+                      .values_list("conversation_id").annotate(total=Count("id")))
+        response = Response(ConversationListSerializer({"results": [
+            _conversation_payload(row, counts.get(row.pk, 0)) for row in conversations]}).data)
+        response["Cache-Control"] = "private, no-store"
+        return response
+
+    @extend_schema(request=ConversationSerializer, responses=ConversationSerializer)
+    def post(self, request):
+        require_lab(request.user)
+        title = str(request.data.get("title") or "")[:200]
+        conversation = SearchConversation.objects.create(owner=request.user, title=title)
+        return Response(ConversationSerializer(_conversation_payload(conversation)).data, status=201)
+
+
+class ConversationDetailView(APIView):
+    """The thread's turns, oldest first. Deleting a thread keeps the account's
+    search history: its runs stay, only the grouping is removed."""
+    permission_classes = [IsAuthenticated]
+
+    def _conversation(self, request, conversation_id):
+        conversation = SearchConversation.objects.filter(owner=request.user, pk=conversation_id).first()
+        if conversation is None:
+            raise PlatformAPIError("گفت‌وگو پیدا نشد.", code="NOT_FOUND", status_code=404)
+        return conversation
+
+    @extend_schema(responses=ConversationDetailSerializer)
+    @sensitive_variables()
+    def get(self, request, conversation_id):
+        require_lab(request.user)
+        conversation = self._conversation(request, conversation_id)
+        turns = []
+        for run in conversation.runs.order_by("created_at").only("id", "status", "created_at", "encrypted_payload"):
+            try:
+                question = job_store.decode(run.encrypted_payload).get("question", "")
+            except ProviderError:
+                question = ""
+            if not question:
+                continue
+            turns.append({"job_id": run.pk, "question": question, "status": run.status, "created_at": run.created_at})
+        response = Response(ConversationDetailSerializer({
+            "id": conversation.pk, "title": conversation.title, "turns": turns}).data)
+        response["Cache-Control"] = "private, no-store"
+        return response
+
+    @extend_schema(request=ConversationSerializer, responses=ConversationSerializer)
+    def patch(self, request, conversation_id):
+        require_lab(request.user)
+        conversation = self._conversation(request, conversation_id)
+        conversation.title = str(request.data.get("title") or "")[:200]
+        conversation.save(update_fields=["title", "updated_at"])
+        return Response(ConversationSerializer(_conversation_payload(
+            conversation, conversation.runs.count())).data)
+
+    def delete(self, request, conversation_id):
+        require_lab(request.user)
+        self._conversation(request, conversation_id).delete()
+        return Response(status=204)

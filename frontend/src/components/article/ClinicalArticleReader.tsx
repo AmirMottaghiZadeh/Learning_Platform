@@ -939,9 +939,13 @@ function ClinicalArticle({ source }: { source: "utd" | "medscape" }) {
     }
   };
 
+  // A citation points at a version-specific anchor. When the reference
+  // snapshot has changed since it was stored ("stale"), the anchor and the
+  // paragraph under it can differ, so fall back to the cited section instead
+  // of opening the article with no jump at all.
   const searchJump = data?.search_anchor_status === "matched" && searchAnchor
     ? `if (!window.__utdGotoSearch(${JSON.stringify(searchAnchor)})) window.__utdGotoSearchSection(${JSON.stringify(sectionId ?? "")}); true;`
-    : data?.search_anchor_status === "missing" && sectionId
+    : (data?.search_anchor_status === "missing" || data?.search_anchor_status === "stale") && sectionId
       ? `window.__utdGotoSearchSection(${JSON.stringify(sectionId)}); true;`
       : undefined;
 
@@ -957,7 +961,9 @@ function ClinicalArticle({ source }: { source: "utd" | "medscape" }) {
         if (data?.search_anchor_status === "matched" && searchAnchor) {
           const found = callWeb((win) => (win.__utdGotoSearch as (s: string) => boolean)(searchAnchor));
           if (!found && sectionId) callWeb((win) => (win.__utdGotoSearchSection as (s: string) => boolean)(sectionId));
-        } else if (data?.search_anchor_status === "missing") {
+        } else if (data?.search_anchor_status === "missing" || data?.search_anchor_status === "stale") {
+          // A stale citation still knows its section; jump there instead of
+          // leaving the reader at the top of a changed article.
           if (sectionId) callWeb((win) => (win.__utdGotoSearchSection as (s: string) => boolean)(sectionId));
         }
       } else {

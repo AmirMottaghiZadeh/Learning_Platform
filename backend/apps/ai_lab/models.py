@@ -86,10 +86,25 @@ class ReferenceParagraph(models.Model):
                             condition=models.Q(retrieval_number__isnull=False), name="ref_paragraph_fts_idx")]
 
 
+class SearchConversation(models.Model):
+    """One chat thread. Its turns answer with each other's context, and a new
+    thread starts with none -- the boundary is the row, not client state."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="search_conversations")
+    title = models.CharField(max_length=200, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["owner", "-updated_at"], name="ai_conversation_owner_idx")]
+
+
 class SearchRun(models.Model):
     """Durable search state and account history. Feedback stays in its own DB."""
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    conversation = models.ForeignKey("SearchConversation", null=True, blank=True,
+                                     on_delete=models.SET_NULL, related_name="runs")
     client_id = models.CharField(max_length=128)
     payload_digest = models.CharField(max_length=64)
     encrypted_payload = models.TextField()
