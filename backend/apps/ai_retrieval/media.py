@@ -340,7 +340,7 @@ def explain_tables(question, passages, found, stages, progress, *, check_cancell
                 claims, _ = agent._claims(raw, sources)
                 if claims:
                     progress("verifying")
-                    kept, sufficient, _ = agent._verify(question, claims, sources, ["requested_aspects"], stages, check_cancelled)
+                    kept, sufficient, _, _ = agent._verify(question, claims, sources, ["requested_aspects"], stages, check_cancelled)
         except ProviderError:
             check_cancelled()
     if kept:
