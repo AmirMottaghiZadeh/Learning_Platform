@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from "react-native";
 import { TextInput } from "@/components/primitives/TextInput";
 import Svg, { Path } from "react-native-svg";
-import { aiLabApi, LAB_MODEL, LabCitation, LabHistoryEntry } from "@/api/aiLab";
+import { aiLabApi, LAB_MODEL, LabCitation, LabConversation, LabHistoryEntry } from "@/api/aiLab";
 import { ApiError } from "@/api/client";
 import { searchWalletApi } from "@/api/searchWallet";
 import { ChromeButton, LangToggleButton } from "@/components/ScreenChrome";
@@ -24,6 +24,7 @@ import { Chevron } from "@/components/primitives/Chevron";
 import { ReferenceAnswerSkeleton, ReferenceSearchLoading } from "@/components/ReferenceSearchLoading";
 import { ReferenceAnswerText } from "@/components/ReferenceAnswerText";
 import { SmartSearchHistory } from "@/components/SmartSearchHistory";
+import { SmartSearchThreads } from "@/components/SmartSearchThreads";
 import { useBackInterceptor } from "@/navigation/back";
 import { answerFollowOffset } from "@/utils/referenceAnswer";
 import { referenceFailure as failure } from "@/utils/referenceFailure";
@@ -53,6 +54,7 @@ export function AiLabScreen() {
   const [suggestions] = useState(() => pickClinicalSearchSuggestions());
   const questionInput = useRef<TextInput>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [threadsOpen, setThreadsOpen] = useState(false);
   const [historyOpening, setHistoryOpening] = useState<string | null>(null);
   const [historyError, setHistoryError] = useState(false);
   const historyRequest = useRef(0);
@@ -62,6 +64,7 @@ export function AiLabScreen() {
   const credits=useQuery({queryKey:["ai-search-wallet",userId],queryFn:searchWalletApi.summary,enabled:userId!==null,retry:false,staleTime:10000});
   const creditBlocked=credits.data?.can_search===false;
   const turns = state.owner === userId ? state.turns : [];
+  const conversationId = state.owner === userId ? state.conversationId : null;
   const archivedTurn = state.owner === userId ? state.archivedTurn : null;
   const displayedTurns = archivedTurn ? [archivedTurn] : turns;
   const active = turns.find((t) => t.status === "running");
@@ -194,11 +197,18 @@ export function AiLabScreen() {
     sending.current = true; setRequestError("");
     const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     startReferenceTiming(id);
-    const history = turns.filter((t) => t.question !== q).slice(-4).map((t) => t.question);
+    const history = conversationId ? [] : turns.filter((t) => t.question !== q).slice(-4).map((t) => t.question);
     useAiLab.setState((s) => ({ turns: [...s.turns, { id, question: q, model: LAB_MODEL, status: "running", stage: "starting" }], draft: "", archivedTurn: null }));
     try {
-      const job = await aiLabApi.ask(q, history, id);
-      if (useAuth.getState().user?.id === userId && useAiLab.getState().owner === userId) useAiLab.getState().patch(id, { jobId: job.job_id });
+      const job = await aiLabApi.ask(q, history, id, conversationId);
+      if (useAuth.getState().user?.id === userId && useAiLab.getState().owner === userId) {
+        useAiLab.getState().patch(id, { jobId: job.job_id });
+        // The first message of a new chat creates its thread; every later
+        // message continues it, and the server reads that thread's history.
+        if (job.conversation_id && !useAiLab.getState().conversationId) {
+          useAiLab.setState({ conversationId: job.conversation_id });
+        }
+      }
     } catch (error) {
       if (!(error instanceof ApiError) || error.code === "AI_LAB_BUSY") {
         try {
@@ -248,7 +258,8 @@ export function AiLabScreen() {
     setFollowingAnswer(true);
     scheduleFollow();
   };
-  useBackInterceptor(historyOpen || !!archivedTurn, historyOpen ? closeHistory : closeArchive);
+  useBackInterceptor(historyOpen || threadsOpen || !!archivedTurn,
+    threadsOpen ? () => setThreadsOpen(false) : historyOpen ? closeHistory : closeArchive);
 
   const openHistoryEntry = async (entry: LabHistoryEntry) => {
     if (userId === null || historyOpening) return;
@@ -271,7 +282,43 @@ export function AiLabScreen() {
   };
 
   const sectionName = (citation: LabCitation) => citation.section_path?.join(" › ") || citation.section;
-  const sourceLink = (citation: LabCitation, number: number) => (
+
+  // A new chat starts with no thread: the server then creates one on the first
+  // message, so nothing from the previous topic reaches the model.
+  const startNewChat = () => {
+    setThreadsOpen(false);
+    if (active) {
+      setRequestError(isFa ? "جست‌وجوی در جریان تمام شود، بعد چت تازه باز کنید." : "Let the running search finish before starting a new chat.");
+      return;
+    }
+    useAiLab.setState({ turns: [], draft: "", archivedTurn: null, conversationId: null });
+    followResults.current = true;
+    setFollowingAnswer(true);
+    scroll.current?.scrollTo({ y: 0, animated: false });
+  };
+
+  const openThread = async (conversation: LabConversation) => {
+    setThreadsOpen(false);
+    if (active) {
+      setRequestError(isFa ? "جست‌وجوی در جریان تمام شود، بعد گفت‌وگوی دیگری باز کنید." : "Let the running search finish before opening another chat.");
+      return;
+    }
+    try {
+      const detail = await aiLabApi.conversation(conversation.id);
+      if (useAuth.getState().user?.id !== userId) return;
+      const loaded: LabTurn[] = detail.turns.map((turn) => ({
+        id: `thread:${turn.job_id}`, jobId: turn.job_id, question: turn.question, model: LAB_MODEL,
+        status: turn.status === "failed" ? "failed" : turn.status === "running" ? "running" : "complete",
+        result: turn.result,
+      }));
+      useAiLab.setState({ turns: loaded, conversationId: conversation.id, archivedTurn: null, draft: "" });
+      followResults.current = false;
+      setFollowingAnswer(false);
+      scroll.current?.scrollTo({ y: 0, animated: false });
+    } catch {
+      setRequestError(isFa ? "این گفت‌وگو باز نشد؛ دوباره تلاش کنید." : "Could not open this chat. Try again.");
+    }
+  };  const sourceLink = (citation: LabCitation, number: number) => (
     <Pressable key={citation.source_id} testID="reference-inline-citation" accessibilityRole="link" onPress={() => open(citation)}
       hitSlop={{ top: 6, bottom: 6, left: 0, right: 0 }}
       accessibilityLabel={`${isFa ? "منبع" : "Source"} ${number} · ${citation.title}${sectionName(citation) ? ` · ${sectionName(citation)}` : ""}`}
@@ -286,6 +333,8 @@ export function AiLabScreen() {
   return <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1, backgroundColor: colors.appBg, paddingBottom: clearance }}>
     {historyOpen ? <SmartSearchHistory userId={userId} visible opening={historyOpening} openError={historyError}
       onClose={closeHistory} onOpen={(entry) => void openHistoryEntry(entry)} /> : null}
+    <SmartSearchThreads userId={userId} visible={threadsOpen} currentId={conversationId}
+      onClose={() => setThreadsOpen(false)} onOpen={(conversation) => void openThread(conversation)} onNew={startNewChat} />
     <View style={{ backgroundColor: colors.cardBg, borderBottomWidth: 1, borderBottomColor: colors.border }}>
       <View style={{ paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, flexDirection: row, alignItems: "center", gap: spacing.sm }}>
         <ChromeButton onPress={archivedTurn ? closeArchive : goBack} accessibilityLabel={isFa ? "بازگشت" : "Back"}><Chevron back color={colors.ink} /></ChromeButton>
@@ -294,13 +343,29 @@ export function AiLabScreen() {
       </View>
       <View style={{ paddingHorizontal: spacing.lg }}>
         <SmartSearchWallet compact refreshKey={`${latest?.jobId ?? ""}:${latest?.status ?? ""}`} running={!!active} />
-        <Pressable testID="smart-search-history-open" accessibilityRole="button" onPress={() => setHistoryOpen(true)}
-          style={{ minHeight: 44, flexDirection: row, alignItems: "center", alignSelf: isFa ? "flex-end" : "flex-start", gap: spacing.sm }}>
-          <Svg width={17} height={17} viewBox="0 0 24 24" fill="none" stroke={colors.accent} strokeWidth={1.7} aria-hidden>
-            <Path d="M3 12a9 9 0 1 1 2.6 6.4M3 12V6m0 6h6m3-5v5l3 2" strokeLinecap="round" strokeLinejoin="round" />
-          </Svg>
-          <AppText size={13} color={colors.accent} weight="700">{isFa ? "تاریخچهٔ جست‌وجو" : "Search history"}</AppText>
-        </Pressable>
+        <View style={{ flexDirection: row, flexWrap: "wrap", alignItems: "center", gap: spacing.md }}>
+          <Pressable testID="smart-search-threads-open" accessibilityRole="button" onPress={() => setThreadsOpen(true)}
+            style={{ minHeight: 44, flexDirection: row, alignItems: "center", gap: spacing.sm }}>
+            <Svg width={17} height={17} viewBox="0 0 24 24" fill="none" stroke={colors.accent} strokeWidth={1.7} aria-hidden>
+              <Path d="M21 12a8 8 0 0 1-8 8H7l-4 3v-6.5A8 8 0 0 1 11 4h2a8 8 0 0 1 8 8Z" strokeLinecap="round" strokeLinejoin="round" />
+            </Svg>
+            <AppText size={13} color={colors.accent} weight="700">{isFa ? "گفت‌وگوها" : "Chats"}</AppText>
+          </Pressable>
+          <Pressable testID="smart-search-new-chat" accessibilityRole="button" onPress={startNewChat}
+            style={{ minHeight: 44, flexDirection: row, alignItems: "center", gap: spacing.sm }}>
+            <Svg width={17} height={17} viewBox="0 0 24 24" fill="none" stroke={colors.accent} strokeWidth={1.7} aria-hidden>
+              <Path d="M12 5v14M5 12h14" strokeLinecap="round" />
+            </Svg>
+            <AppText size={13} color={colors.accent} weight="700">{isFa ? "چت جدید" : "New chat"}</AppText>
+          </Pressable>
+          <Pressable testID="smart-search-history-open" accessibilityRole="button" onPress={() => setHistoryOpen(true)}
+            style={{ minHeight: 44, flexDirection: row, alignItems: "center", gap: spacing.sm }}>
+            <Svg width={17} height={17} viewBox="0 0 24 24" fill="none" stroke={colors.accent} strokeWidth={1.7} aria-hidden>
+              <Path d="M3 12a9 9 0 1 1 2.6 6.4M3 12V6m0 6h6m3-5v5l3 2" strokeLinecap="round" strokeLinejoin="round" />
+            </Svg>
+            <AppText size={13} color={colors.accent} weight="700">{isFa ? "تاریخچهٔ جست‌وجو" : "Search history"}</AppText>
+          </Pressable>
+        </View>
       </View>
     </View>
     <ScrollView ref={scroll} scrollEventThrottle={100}

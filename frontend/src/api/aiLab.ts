@@ -95,6 +95,10 @@ async function stream(id: string, after: number | undefined, signal: AbortSignal
   }
 }
 
+export type LabConversation = { id: string; title: string; created_at: string; updated_at: string; message_count: number };
+export type LabConversationTurn = { job_id: string; question: string; status: string; created_at: string; result?: LabResult };
+export type LabConversationDetail = { id: string; title: string; turns: LabConversationTurn[] };
+
 export const aiLabApi = {
   stream,
   cancel: async (id: string): Promise<void> => { await apiClient.post(`/ai-lab/results/${id}/cancel/`); },
@@ -104,8 +108,19 @@ export const aiLabApi = {
   status: async (): Promise<LabStatus> => (await apiClient.get("/ai-lab/status/")).data,
   history: async (cursor?: string): Promise<LabHistoryPage> =>
     (await apiClient.get("/ai-lab/history/", { params: cursor ? { cursor } : undefined })).data,
-  ask: async (question: string, history: string[], requestId?: string): Promise<{ job_id: string }> =>
-    (await apiClient.post("/ai-lab/ask/", { question, model: LAB_MODEL, sources: ["uptodate"], history, request_id: requestId })).data,
+  conversations: async (): Promise<LabConversation[]> =>
+    (await apiClient.get("/ai-lab/conversations/")).data.results,
+  conversation: async (id: string): Promise<LabConversationDetail> =>
+    (await apiClient.get(`/ai-lab/conversations/${id}/`)).data,
+  renameConversation: async (id: string, title: string): Promise<LabConversation> =>
+    (await apiClient.patch(`/ai-lab/conversations/${id}/`, { title })).data,
+  deleteConversation: async (id: string): Promise<void> => { await apiClient.delete(`/ai-lab/conversations/${id}/`); },
+  // A named thread decides the context: the server reads that thread's own
+  // previous questions. Without one, this message starts a new thread.
+  ask: async (question: string, history: string[], requestId?: string, conversationId?: string | null):
+    Promise<{ job_id: string; conversation_id?: string }> =>
+    (await apiClient.post("/ai-lab/ask/", { question, model: LAB_MODEL, sources: ["uptodate"], history, request_id: requestId,
+      ...(conversationId ? { conversation_id: conversationId } : {}) })).data,
   result: async (id: string, revision?: number): Promise<LabJob> =>
     (await apiClient.get(`/ai-lab/results/${id}/`, { params: revision === undefined ? undefined : { after_revision: revision } })).data,
 };

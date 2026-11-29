@@ -7,11 +7,12 @@ export type LabTurn = LabJob & { id: string; question: string; model: LabModel; 
 /** Memory only, account scoped. Never persist prompts or model responses to disk. */
 export const useAiLab = create<{
   owner: number | null; turns: LabTurn[]; draft: string; archivedTurn: LabTurn | null;
+  conversationId: string | null;
   reset: (owner: number | null) => void;
   patch: (id: string, values: Partial<LabTurn>) => void;
 }>((set) => ({
-  owner: null, turns: [], draft: "", archivedTurn: null,
-  reset: (owner) => set({ owner, turns: [], draft: "", archivedTurn: null }),
+  owner: null, turns: [], draft: "", archivedTurn: null, conversationId: null,
+  reset: (owner) => set({ owner, turns: [], draft: "", archivedTurn: null, conversationId: null }),
   patch: (id, values) => set((s) => ({ turns: s.turns.map((t) => t.id === id ? { ...t, ...values } : t) })),
 }));
 

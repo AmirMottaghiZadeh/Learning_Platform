@@ -461,6 +461,7 @@ class ConversationTurnSerializer(serializers.Serializer):
     question = serializers.CharField(allow_blank=True)
     status = serializers.CharField()
     created_at = serializers.DateTimeField()
+    result = serializers.DictField(required=False)
 
 
 class ConversationDetailSerializer(serializers.Serializer):
@@ -517,14 +518,22 @@ class ConversationDetailView(APIView):
         require_lab(request.user)
         conversation = self._conversation(request, conversation_id)
         turns = []
-        for run in conversation.runs.order_by("created_at").only("id", "status", "created_at", "encrypted_payload"):
+        for run in conversation.runs.order_by("created_at").only(
+                "id", "status", "created_at", "encrypted_payload", "encrypted_result"):
             try:
                 question = job_store.decode(run.encrypted_payload).get("question", "")
             except ProviderError:
                 question = ""
             if not question:
                 continue
-            turns.append({"job_id": run.pk, "question": question, "status": run.status, "created_at": run.created_at})
+            result = {}
+            if run.encrypted_result:
+                try:
+                    result = job_store.decode(run.encrypted_result).get("result") or {}
+                except ProviderError:
+                    result = {}
+            turns.append({"job_id": run.pk, "question": question, "status": run.status,
+                          "created_at": run.created_at, "result": result})
         response = Response(ConversationDetailSerializer({
             "id": conversation.pk, "title": conversation.title, "turns": turns}).data)
         response["Cache-Control"] = "private, no-store"
