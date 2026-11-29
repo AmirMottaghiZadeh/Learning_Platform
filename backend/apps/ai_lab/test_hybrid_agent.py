@@ -164,24 +164,6 @@ class HybridAgentTests(SimpleTestCase):
         self.assertNotIn(dose.id,bindings)
         self.assertFalse(any(p.text==dose.text for p in evidence.values()))
 
-    def test_repair_is_told_which_sentences_the_checker_rejected(self):
-        # The same over-claim was rejected twice and accepted on a later run.
-        # The rewrite must see the rejected wording so it does not repeat it.
-        passage = reference(1, "Original oral 10 mg daily.")
-        claims = [{"id": "A1", "text": "ادعای بی‌پشتوانه دربارهٔ منع مصرف.", "source_ids": ["P1"]}]
-        stages, repairs = [], []
-        def fake_chat(model, system, *args, **kwargs):
-            if system == agent.AGGREGATE_VERIFY:
-                return {"supported": [], "sufficient": False, "coverage": []}, {}
-            repairs.append(args[0])
-            return {"answer": ""}, {}
-        with patch.object(agent, "chat", side_effect=fake_chat):
-            kept, sufficient, coverage = agent.verify_answer(
-                "سؤال", claims, [passage], [], stages, lambda: None)
-        self.assertEqual(kept, [])
-        self.assertEqual(repairs[0]["rejected_sentences"], ["ادعای بی‌پشتوانه دربارهٔ منع مصرف."])
-        self.assertIn("contraindication", agent.REPAIR_PROMPT)
-
     def test_verification_includes_attached_uncited_restriction_but_no_unused_background(self):
         dose=replace(reference(1,"Original oral 10 mg daily."),ordinal=1)
         guard=replace(reference(2,"However, avoid this dose in the excluded population."),ordinal=2)
