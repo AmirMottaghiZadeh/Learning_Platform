@@ -221,7 +221,10 @@ def answer_scoped(question, history, request, *, progress, publish, observe, on_
         kept,sufficient,coverage=agent.verify_answer(original,claims,selected,requirements,stages,check_cancelled,profile=profile)
     retriever.validate();check_cancelled()
     used=list(dict.fromkeys(identifier for claim in kept for identifier in claim["source_ids"]))
-    citations=[agent._citation(evidence_map[identifier]) for identifier in used]
+    # A draft the checker could not confirm is still shown; its citations say
+    # they are the retrieved original text, not a checked claim.
+    unverified = bool(kept) and all(claim.get("unverified") for claim in kept)
+    citations=[agent._citation(evidence_map[identifier], retrieved=unverified) for identifier in used]
     if "requested_media" in requirements and not any(c.get("media") for c in citations):sufficient=False
     if citations:telemetry.mark("first_citation_ms")
     supplemental = [passage for passage in ordered if passage.id not in short_ids]

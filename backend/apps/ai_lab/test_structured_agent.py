@@ -148,18 +148,17 @@ class StructuredAgentTests(SimpleTestCase):
         self.assertEqual(part["items"][0]["quote"], initial.text)
         self.assertEqual(part["answer_blocks"], [{"text_fa": "درمان اول برای زیرگروه ذکرشده داروی نمونه است.", "source_ids": ["P1"]}])
 
-    def test_fully_rejected_draft_is_rewritten_once_and_checked_again(self):
+    def test_rejected_draft_is_shown_partial_without_a_repair_call(self):
+        # The verifier used to erase an answer one run and accept the same
+        # wording on the next. It is advisory now: no rewrite call, and the
+        # cited draft is still shown, marked partial, with retrieved citations.
         retriever = self.retriever([reference(10, "Original adverse reactions with an important source qualification.")])
         raw = "یک ادعای غیرمستند در پیش‌نویس. [P1]"
-        repair = "عارضه با شرط ذکرشده در منبع گزارش شده است. [P1]"
         with patch.object(scoped, "stream_chat", side_effect=[(self.plan(), {}), ({"content": raw}, {})]), \
-                patch.object(agent, "chat", side_effect=[
-                    ({"supported": [], "sufficient": False, "coverage": []}, {}), ({"answer": repair}, {}),
-                    ({"supported": ["A1"], "sufficient": True, "coverage": [
-                        {"requirement": "requested_aspects", "status": "supported", "source_ids": ["P1"]}]}, {}),
-                ]) as calls:
+                patch.object(agent, "chat", return_value=({"supported": [], "sufficient": False, "coverage": []}, {})) as calls:
             part = agent.answer_hybrid("عوارض دارو چیست؟", [], None, retriever=retriever)["parts"][0]
-        self.assertEqual(calls.call_count, 3)
-        self.assertEqual(part["status"], "answered")
-        self.assertNotIn("ادعای غیرمستند", part["overview_fa"])
-        self.assertIn("شرط ذکرشده", part["overview_fa"])
+        self.assertEqual(calls.call_count, 1)
+        self.assertEqual(part["status"], "partial")
+        self.assertIn("ادعای غیرمستند", part["overview_fa"])
+        self.assertEqual([item["source_id"] for item in part["items"]], ["P1"])
+        self.assertEqual(part["items"][0]["verification"], "retrieved")
