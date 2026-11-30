@@ -217,3 +217,20 @@ class StructuredAgentTests(SimpleTestCase):
         self.assertEqual(r.search.call_count, 1)
         self.assertEqual(model.call_count, 2)
         verifier.assert_not_called()
+
+    def test_only_an_explicit_source_instruction_connects_a_general_adult_dose_to_pregnancy(self):
+        from apps.ai_retrieval.regimens import regimen_roles
+        value = profile(kind="disease_question", objectives=["drug_therapy"], medications=[],
+                        constraints=["pregnancy"], conditions=[{"name": "herpes zoster", "status": "reported"}],
+                        regimen_requested=True)
+        source = reference(1, "For herpes zoster in pregnancy, use FixtureA at the standard adult dose.")
+        dose = replace(reference(2, "Oral: 10 mg daily for seven days."), title="FixtureA: Drug information",
+                       heading_path=("Dosing: Adult", "Herpes zoster"),
+                       relations=({"source_id": source.id, "kind": "dose_sweep", "label": "FixtureA"},))
+        def matched(parent):
+            return ("fixturea", "amount") in regimen_roles([parent, dose], ["fixturea"], value).get(dose.id, ())
+        self.assertTrue(matched(source))
+        for text in ("For herpes zoster in pregnancy we recommend FixtureA.",
+                     "For herpes zoster in pregnancy do not use FixtureA at the standard adult dose.",
+                     "For herpes zoster in pregnancy use FixtureB at the standard adult dose."):
+            self.assertFalse(matched(replace(source, text=text)))

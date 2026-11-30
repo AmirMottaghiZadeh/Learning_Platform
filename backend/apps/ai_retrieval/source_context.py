@@ -135,7 +135,7 @@ class SourceContext:
             prefetched=[row for items in grouped.values() for row in items], allow_unretrievable=True)
 
     def add(self, passage, parent, kind, label=""):
-        if passage.id in self.original or passage.id == parent.id:
+        if passage.id == parent.id or (passage.id in self.original and kind != "dose_sweep"):
             return False
         pending, seen = [parent.id], set()
         while pending:
@@ -475,7 +475,8 @@ class SourceContext:
             by_article.setdefault(row.article.source_id, []).append(row)
         rows = [row for group in by_article.values() for row in self.select_indication_rows(group, neighbors)]
         passages = self.passages(rows)
-        roles = regimens.regimen_roles(passages, names, self.profile, self.query, self.audience)
+        roles = regimens.regimen_roles(passages, names, self.profile, self.query, self.audience,
+                                      source_parents=candidates)
         self.reserve = limit * 6
         for identifier, parent in candidates.items():
             group = [p for p in passages if p.article_id == identifier]

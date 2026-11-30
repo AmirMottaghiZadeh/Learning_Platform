@@ -90,9 +90,9 @@ class ProfileValidationTests(SimpleTestCase):
             self.assertIn("intervention_safety", profiles.requirements(value))
             self.assertNotIn("drug_regimen", profiles.requirements(value))
 
-    def test_verification_separates_supported_actions_from_other_sentences_in_the_same_paragraph(self):
+    def test_writer_sentences_keep_their_shared_original_citation(self):
         claims, uncited = agent._claims("دستور اول. دستور متفاوت بدون تأیید در همان ارجاع. [P1]", [reference(1)])
-        self.assertEqual([c["text"] for c in claims], ["دستور اول.", "دستور متفاوت بدون تأیید در همان ارجاع."])
+        self.assertEqual([c["text"] for c in claims], ["دستور اول. دستور متفاوت بدون تأیید در همان ارجاع."])
         self.assertTrue(all(c["source_ids"] == ["P1"] for c in claims))
         self.assertFalse(uncited)
 
@@ -126,7 +126,7 @@ class ProfileValidationTests(SimpleTestCase):
 class ProfileAgentTests(SimpleTestCase):
     retriever = agent_fixtures.HybridAgentTests.retriever
 
-    def test_full_case_understanding_uses_the_existing_first_call_and_reaches_verification(self):
+    def test_full_case_understanding_uses_the_existing_first_call_and_reaches_the_writer(self):
         r = self.retriever([[reference(1)]])
         value = profile()
         messages = [tool("unconscious myocardial infarction prehospital nitroglycerin safety",

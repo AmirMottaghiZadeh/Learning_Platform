@@ -141,7 +141,7 @@ class PreparedSelectionTests(TestCase):
     add_title = fixtures.ReferenceIndexTests.add_title
     build = fixtures.ReferenceIndexTests.build
 
-    def test_full_prepared_path_uses_three_calls_and_cites_original_source_after_sixty_sections(self):
+    def test_full_prepared_path_uses_four_calls_and_cites_original_source_after_sixty_sections(self):
         body = '<div id="topicText">' + ''.join(
             f'<p class="headingAnchor" id="H{n}"><span class="h1">Background {n}</span></p><p>{fixtures.TEXT}</p>'
             for n in range(65))
@@ -158,15 +158,14 @@ class PreparedSelectionTests(TestCase):
                 return {"section_ids":[s["id"] for s in data["sections"] if s["title"] == "Adverse Reactions"]}, {}
             if prompt == services.ANSWER_PROMPT:
                 self.assertEqual(data["paragraphs"][0]["section"], "Adverse Reactions")
-                return {"items": [explanation(data["paragraphs"][0]["id"])]}, {}
-            identifier = data["items"][0]["id"]
-            return decision(supported=(identifier,), answer=(identifier,)), {}
+                return {"complete": True, "items": [explanation(data["paragraphs"][0]["id"])]}, {}
+            self.fail("Unexpected model call after the writer")
         with patch.object(services, "chat", side_effect=model) as chat, \
                 patch.object(services, "search_articles", return_value=[{"id": "3851", "title": "Aripiprazole: Drug information"}]), \
                 patch("apps.ai_retrieval.media.outline_media", return_value=[]), \
                 patch.object(retrieval.utd, "get_topic", side_effect=AssertionError("No source HTML at runtime")):
             result = services.answer("عوارض آریپیپرازول", "luna", ["uptodate"], [], None)
-        self.assertEqual(chat.call_count, 5)
+        self.assertEqual(chat.call_count, 4)
         citation = result["parts"][0]["items"][0]
         self.assertTrue(citation["source_id"].startswith("P"))
         self.assertEqual(citation["target"]["params"]["sectionId"], "H99")

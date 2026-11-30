@@ -18,6 +18,27 @@ LABEL = re.compile(r"^(?:oral|intravenous|intramuscular|subcutaneous|topical|ini
 EXCLUDED = re.compile(r"\b(?:avoid|not recommend(?:ed)?|against|contraindicat\w*|interact\w*|rather than|instead of|compared (?:with|to)|prefer\w* .+?\bover)\b", re.I)
 POSITIVE = re.compile(r"\b(?:recommend(?:ed)?|suggest(?:ed)?|prefer(?:red)?|first.line|treat(?:ed)? with|options? (?:are|include)|we use|alternatives? (?:are|include))\b", re.I)
 
+STANDARD_ADULT_DOSE = re.compile(
+    r"\b(?:usual|standard|same)\s+(?:adult\s+(?:dos(?:e|ing|age)|regimen)|"
+    r"(?:dos(?:e|ing|age)|regimen)\s+as (?:that (?:used )?in |for |in )?(?:non[- ]?pregnant (?:women|adults)|adults))\b",
+    re.I)
+
+
+def uses_adult_regimen(parent, drug, indications):
+    heading = " ".join((parent.title, parent.section, *parent.heading_path))
+    for sentence in re.split(r"(?<=[.;!?])\s+|\n", parent.text):
+        bridge = STANDARD_ADULT_DOSE.search(sentence)
+        if not bridge or EXCLUDED.search(sentence) or re.search(r"\b(?:not|never|uncertain|unclear|whether)\b", sentence, re.I):
+            continue
+        prefix = normalize(sentence[:bridge.start()])
+        if not re.search(r"(?:^| )" + re.escape(drug) + r"(?: (?:at|using|with|in|the|its))*$", prefix):
+            continue
+        text = " " + normalize(heading + " " + sentence) + " "
+        if ("pregnancy" in lexical.scope_words(text)
+                and any(" " + condition + " " in text for condition in indications)):
+            return True
+    return False
+
 
 def mentioned_drugs(text, catalog, class_follow):
     words = normalize(text).split()[:400]
@@ -53,7 +74,7 @@ def treatment_drugs(passage, catalog, class_follow):
             yield from mentioned_drugs(affirmative, catalog, class_follow)
 
 
-def regimen_roles(passages, drugs, profile, query="", audience="general"):
+def regimen_roles(passages, drugs, profile, query="", audience="general", *, source_parents=None):
     """Map original paragraph IDs to (drug, component) pairs for the asked indication."""
     if not profile or not profile.get("regimen_requested"):
         return {}
@@ -65,7 +86,8 @@ def regimen_roles(passages, drugs, profile, query="", audience="general"):
         "renal", "hepatic", "dialysis", "immunocompromised", "immunocompetent", "severe", "mild", "lactation",
         "breastfeeding", "trimester", "neonates", "infants"}]
     roles = {}
-    for p in passages:
+    by_id = {p.id: p for p in passages}
+    for p in by_id.values():
         path = " > ".join(p.heading_path) or p.section
         if p.media or FORMULATION.search(path):
             continue
@@ -88,8 +110,17 @@ def regimen_roles(passages, drugs, profile, query="", audience="general"):
                 continue
             if population or eligibility:
                 words = lexical.scope_words(scope)
-                if population and words & {"pregnancy", "nonpregnant"} != population:
-                    continue
+                stated = words & {"pregnancy", "nonpregnant"}
+                if population and stated != population:
+                    # A recommendation alone cannot qualify a general adult dose.
+                    # An original instruction to use that same adult regimen can.
+                    if population != {"pregnancy"} or stated or not root or age != "adult":
+                        continue
+                    parents = [by_id[r["source_id"]] for r in p.relations if r["source_id"] in by_id]
+                    if source_parents and p.article_id in source_parents:
+                        parents.append(source_parents[p.article_id])
+                    if not any(uses_adult_regimen(parent, root, conditions) for parent in parents):
+                        continue
                 if any(not group <= words for group in eligibility):
                     continue
             targets = names

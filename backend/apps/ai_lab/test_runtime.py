@@ -103,7 +103,7 @@ class ResponseCacheTests(TestCase):
         record["result"]["parts"][0]["items"][0]["summary_fa"] = "یک توضیح فارسی تغییر کرده و تأیید نشده"
         caches["ai_lab"].set(lookup.key, record)
         _, calls = self.answer()
-        self.assertEqual(calls, 5)
+        self.assertEqual(calls, 4)
 
     def test_source_change_and_active_generation_replacement_reject_old_cached_results(self):
         self.answer()
@@ -161,7 +161,7 @@ class ResponseCacheTests(TestCase):
         backend.set.side_effect = RuntimeError("private connection string")
         with patch.object(response_cache, "caches", {"ai_lab": backend}):
             result, calls = self.answer()
-        self.assertEqual(calls, 5)
+        self.assertEqual(calls, 4)
         self.assertEqual(result["parts"][0]["status"], "answered")
         self.assertNotIn("private connection string", json.dumps(result))
 

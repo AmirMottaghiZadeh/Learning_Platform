@@ -245,11 +245,11 @@ def answer_blocks(claims):
     return [{"text_fa": claim["text"], "source_ids": claim["source_ids"]} for claim in claims]
 
 
-def related_citations(passages, verified, *, include_unquoted=False):
-    """Keep original supporting sections/media distinct from verified claims."""
+def related_citations(passages, cited, *, include_unquoted=False):
+    """Keep related original sources separate from the passages cited by the writer."""
     from apps.ai_retrieval.evidence import section_key
 
-    used = set(verified)
+    used = set(cited)
     represented = {section_key(passage) for passage in passages if passage.id in used and not passage.media}
     result = []
     for passage in passages:
@@ -487,7 +487,8 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
         used=list(dict.fromkeys(identifier for claim in kept for identifier in claim["source_ids"]))
         citations=[_citation(evidence[identifier]) for identifier in used]
         sufficient = bool(citations)
-        if "drug_regimen" in requirements:
+        if "drug_regimen" in requirements and (profile and profile["regimen_requested"]
+                or re.search(lexical.INTENTS["dose"][0], original, re.I)):
             from apps.ai_retrieval.evidence import DOSE_NUMBER
             sufficient = sufficient and any(DOSE_NUMBER.search(p.text) for p in evidence.values())
         if "requested_media" in requirements and not any(item.get("media") for item in citations):
