@@ -427,28 +427,100 @@ export function LessonDetailScreen() {
           <Pressable
             accessibilityRole="button"
             onPress={() => setBrandsOpen(true)}
-            style={{ marginTop: 24, backgroundColor: colors.softBg, borderRadius: 16, padding: 16 }}
+            style={{
+              marginTop: 24,
+              backgroundColor: colors.softBg,
+              borderWidth: 1,
+              borderColor: colors.border,
+              borderRadius: 16,
+              padding: 14,
+            }}
           >
-            <View style={{ flexDirection: row, alignItems: "center", justifyContent: "space-between" }}>
+            <View style={{ flexDirection: row, alignItems: "center", justifyContent: "space-between", gap: 10 }}>
               <AppText weight="800" size={14}>
                 {isFa ? "برندهای دارویی ایران" : "Iranian drug brands"}
               </AppText>
               {brandsLoading ? (
                 <ActivityIndicator size="small" color={colors.accent} />
               ) : (
-                <AppText weight="900" size={13} color={colors.accent}>
-                  {isFa ? `${marketBrands?.count ?? 0} برند` : `${marketBrands?.count ?? 0}`}
-                </AppText>
+                <View
+                  style={{
+                    backgroundColor: colors.accent + "1A",
+                    borderRadius: 8,
+                    paddingHorizontal: 9,
+                    paddingVertical: 4,
+                  }}
+                >
+                  <AppText weight="800" size={11} color={colors.accent}>
+                    {isFa ? `${n(marketBrands?.count ?? 0)} برند` : `${n(marketBrands?.count ?? 0)} brands`}
+                  </AppText>
+                </View>
               )}
             </View>
-            <AppText muted weight="600" size={12} style={{ marginTop: 6, lineHeight: 20 }}>
+            <AppText muted weight="600" size={11.5} style={{ marginTop: 5, lineHeight: 19 }}>
               {isFa
-                ? "نام برند، نام ژنریک و شرکت تأمین‌کنندهٔ همین دارو در بازار ایران"
-                : "Brand, generic name and supplier of this drug on the Iranian market"}
+                ? `سه مورد از برندهای ${drugName(drug, true)} در بازار ایران:`
+                : `Three brands of ${drugName(drug, false)} on the Iranian market:`}
             </AppText>
-            <AppText weight="900" size={13} color={colors.accent} style={{ marginTop: 10 }}>
-              {isFa ? "مشاهدهٔ فهرست" : "View the list"}
-            </AppText>
+            {(marketBrands?.results ?? []).slice(0, 3).map((b) => (
+              <View
+                key={b.id}
+                style={{
+                  marginTop: 6,
+                  backgroundColor: colors.cardBg,
+                  borderRadius: 11,
+                  paddingHorizontal: 11,
+                  paddingVertical: 9,
+                  flexDirection: row,
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 10,
+                }}
+              >
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <AppText weight="800" size={12.5}>
+                    {b.brand || b.brand_name}
+                  </AppText>
+                  {b.form ? (
+                    <AppText muted weight="600" size={10.5} style={{ marginTop: 2, lineHeight: 17 }}>
+                      {b.form}
+                    </AppText>
+                  ) : null}
+                </View>
+                {b.company ? (
+                  <AppText muted weight="600" size={10.5} numberOfLines={1} style={{ flexShrink: 1, maxWidth: "48%" }}>
+                    {b.company}
+                  </AppText>
+                ) : null}
+              </View>
+            ))}
+            <View
+              style={{
+                flexDirection: row,
+                alignItems: "center",
+                justifyContent: "space-between",
+                marginTop: 9,
+                paddingTop: 9,
+                borderTopWidth: 1,
+                borderTopColor: colors.border,
+              }}
+            >
+              <AppText muted weight="600" size={11}>
+                {(marketBrands?.count ?? 0) > 3
+                  ? isFa
+                    ? `و ${n((marketBrands?.count ?? 0) - 3)} مورد دیگر`
+                    : `and ${n((marketBrands?.count ?? 0) - 3)} more`
+                  : isFa
+                    ? "فهرست کامل برندها"
+                    : "The full brand list"}
+              </AppText>
+              <View style={{ flexDirection: row, alignItems: "center", gap: 3 }}>
+                <AppText weight="800" size={12.5} color={colors.accent}>
+                  {isFa ? "مشاهدهٔ همه" : "View all"}
+                </AppText>
+                <Chevron color={colors.accent} />
+              </View>
+            </View>
           </Pressable>
         ) : null}
 

@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
+import { LinearGradient } from "expo-linear-gradient";
 import React, { useMemo, useState } from "react";
 import { Pressable, View } from "react-native";
 import { TextInput } from "@/components/primitives/TextInput";
 
-import { lessonsApi } from "@/api/endpoints";
+import { iranBrandsApi, lessonsApi } from "@/api/endpoints";
 import { DrugReviewBadge } from "@/components/DrugReviewBadge";
 import { ScreenChrome } from "@/components/ScreenChrome";
 import { Chevron } from "@/components/primitives/Chevron";
@@ -23,7 +24,7 @@ import { spacing } from "@/theme/tokens";
 import { LessonCategory, groupByCategory } from "@/utils/lessonCategories";
 
 export function LessonsScreen() {
-  const { t, isFa, row } = useLang();
+  const { t, isFa, n, row } = useLang();
   const { colors } = useTheme();
   const [openCategory, setOpenCategory] = useState<string | null>(null);
   const [openTopic, setOpenTopic] = useState<string | null>(null);
@@ -42,6 +43,12 @@ export function LessonsScreen() {
     queryFn: () => lessonsApi.search(query),
     enabled: searching,
     staleTime: 0,
+  });
+  // The banner's "N brands": one page of one row only for its count.
+  const { data: brandTotal } = useQuery({
+    queryKey: ["iran-brands-total"],
+    queryFn: () => iranBrandsApi.list({ pageSize: 1 }).then((page) => page.count),
+    staleTime: 30 * 60_000,
   });
   useTour("lessons", !isLoading && !isError);
 
@@ -104,37 +111,69 @@ export function LessonsScreen() {
           onPress={() => navigate("drugBrands")}
           style={{ marginBottom: spacing.md }}
         >
-          <Card
-            style={{
-              flexDirection: row,
-              alignItems: "center",
-              gap: 12,
-              paddingVertical: 16,
-              paddingHorizontal: 16,
-            }}
+          <LinearGradient
+            colors={[colors.accent, colors.accent2]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={{ borderRadius: 16, padding: 16 }}
           >
+            <View style={{ flexDirection: row, alignItems: "center", gap: 10 }}>
+              <View
+                style={{
+                  width: 34,
+                  height: 34,
+                  borderRadius: 11,
+                  backgroundColor: colors.cardBg,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <IconImage name="spec-general" size={17} />
+              </View>
+              <AppText weight="800" size={15} color={colors.onAccent} style={{ flex: 1 }}>
+                {isFa ? "برندهای دارویی ایران" : "Iranian drug brands"}
+              </AppText>
+              {brandTotal ? (
+                <View
+                  style={{
+                    backgroundColor: colors.onAccentChip,
+                    borderWidth: 1,
+                    borderColor: colors.onAccentChipBorder,
+                    borderRadius: 8,
+                    paddingHorizontal: 9,
+                    paddingVertical: 4,
+                  }}
+                >
+                  <AppText weight="800" size={11} color={colors.onAccent}>
+                    {isFa ? `${n(brandTotal)} برند` : `${n(brandTotal)} brands`}
+                  </AppText>
+                </View>
+              ) : null}
+            </View>
+            <AppText weight="600" size={12} color={colors.onAccentSub} style={{ marginTop: 9, lineHeight: 20 }}>
+              {isFa
+                ? "برند، نام ژنریک و شرکت تأمین‌کننده در بازار ایران — قابل جست‌وجو"
+                : "Brand, generic name and supplier on the Iranian market — searchable"}
+            </AppText>
             <View
               style={{
-                width: 40,
-                height: 40,
-                borderRadius: 14,
-                backgroundColor: colors.accent + "14",
+                alignSelf: "flex-start",
+                marginTop: 12,
+                flexDirection: row,
                 alignItems: "center",
-                justifyContent: "center",
+                gap: 4,
+                backgroundColor: colors.cardBg,
+                borderRadius: 11,
+                paddingHorizontal: 12,
+                paddingVertical: 7,
               }}
             >
-              <IconImage name="spec-general" size={20} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <AppText weight="800" size={15}>
-                {isFa ? "برندها" : "Brands"}
+              <AppText weight="800" size={12} color={colors.accent}>
+                {isFa ? "مشاهدهٔ فهرست" : "View the list"}
               </AppText>
-              <AppText muted weight="600" size={12} style={{ marginTop: 3, lineHeight: 19 }}>
-                {isFa ? "برندهای دارویی ایران، نام ژنریک و شرکت تأمین‌کننده" : "Iranian drug brands with generic name and supplier"}
-              </AppText>
+              <Chevron color={colors.accent} />
             </View>
-            <Chevron color={colors.muted} />
-          </Card>
+          </LinearGradient>
         </Pressable>
       ) : null}
 
