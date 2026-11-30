@@ -23,7 +23,7 @@ class StructuredAgentTests(SimpleTestCase):
         value.update(kwargs)
         return tool("Fixturemed adverse effects",lookup_kind="drug",question_profile=value)
 
-    def test_compact_plan_writer_and_verifier_have_no_intermediate_model_decision(self):
+    def test_compact_plan_and_writer_are_the_only_model_calls(self):
         r=self.retriever([reference(10,"Original important adverse reactions and source-defined qualifications.")])
         calls=[]
         def stream(messages,**kwargs):
@@ -33,7 +33,7 @@ class StructuredAgentTests(SimpleTestCase):
         with patch.object(scoped,"stream_chat",side_effect=stream),patch.object(agent,"chat",side_effect=approved) as verify:
             result=agent.answer_hybrid("عوارض دارو چیست؟",[],None,retriever=r,publish=published.append)
         self.assertEqual(len(calls),2)
-        self.assertEqual(verify.call_count,1)
+        verify.assert_not_called()
         self.assertEqual(calls[1][1]["tool_choice"],"none")
         self.assertNotIn("tools",calls[1][1])
         self.assertLess(len(calls[0][0][0]["content"]),len(agent.AGENT_PROMPT)/2)
@@ -102,7 +102,7 @@ class StructuredAgentTests(SimpleTestCase):
                 agent.answer_hybrid("عوارض دارو چیست؟",[],None,retriever=r)
         verify.assert_not_called()
 
-    def test_stated_case_facts_and_unknowns_survive_into_one_aggregate_verification(self):
+    def test_stated_case_facts_and_unknowns_reach_the_writer(self):
         value=profile()
         r=self.retriever([reference(10,"Emergency initial assessment and source-defined precautions for this condition.")])
         with patch.object(scoped,"stream_chat",side_effect=[
@@ -111,7 +111,8 @@ class StructuredAgentTests(SimpleTestCase):
             result=agent.answer_hybrid("بیمار بیهوش است؛ اقدام مناسب چیست؟",[],None,retriever=r)
         self.assertEqual(r.search.call_args.kwargs["lookup_kind"],"topic")
         self.assertEqual(r.search.call_args.kwargs["intent"],"emergency_care")
-        self.assertEqual(verify.call_args.args[2]["question_profile"],value)
+        verify.assert_not_called()
+        self.assertEqual(r.search.call_args.kwargs["question_profile"], value)
         self.assertNotIn("drug_regimen",result["parts"][0]["requirements"])
         self.assertIn("intervention_safety",result["parts"][0]["requirements"])
 
@@ -129,36 +130,22 @@ class StructuredAgentTests(SimpleTestCase):
         self.assertEqual(result["parts"][0]["status"],"partial")
         self.assertIn("drug_regimen",result["parts"][0]["requirements"])
 
-    def test_first_line_selection_keeps_verified_sentence_without_dose_or_valid_coverage(self):
+    def test_first_line_choice_preserves_writer_blocks_without_a_dosing_search(self):
         initial = replace(reference(10, "We recommend initial therapy with Fixturemed for this subgroup."),
                           section="Initial therapy", heading_path=("Initial therapy",))
         other = reference(20, "A different passage describes management after failure.")
         retriever = self.retriever([other, initial])
         proposal = self.plan(kind="disease_question", objectives=["drug_therapy", "dose"], regimen_requested=True)
         raw = "یک ادعای بدون ارجاع.\n\nدرمان اول برای زیرگروه ذکرشده داروی نمونه است [P1]. درمان دیگری هم اضافه کنید [P2]."
-        decision = {"supported": ["A1"], "sufficient": True,
-                    "coverage": [{"requirement": "requested_aspects", "status": "supported", "source_ids": ["P2"]}]}
         with patch.object(scoped, "stream_chat", side_effect=[(proposal, {}), ({"content": raw}, {})]), \
-                patch.object(agent, "chat", return_value=(decision, {})) as verify:
+                patch.object(agent, "chat", side_effect=AssertionError("Unexpected final review")):
             part = agent.answer_hybrid("آرتریت روماتویید درمان خط اولش چیه", [], None, retriever=retriever)["parts"][0]
-        self.assertEqual(part["status"], "partial")
+        self.assertEqual(part["status"], "answered")
         self.assertNotIn("drug_regimen", part["requirements"])
         self.assertNotIn("dose", retriever.search.call_args.kwargs["question_profile"]["objectives"])
-        self.assertEqual([row["source_ids"] for row in verify.call_args.args[2]["claims"]], [["P1"], ["P2"]])
+        self.assertEqual([row["source_ids"] for row in part["answer_blocks"]], [[], ["P1"], ["P2"]])
         self.assertEqual(part["items"][0]["quote"], initial.text)
-        self.assertEqual(part["answer_blocks"], [{"text_fa": "درمان اول برای زیرگروه ذکرشده داروی نمونه است.", "source_ids": ["P1"]}])
-
-    def test_explicit_rejection_keeps_original_sources_without_republishing_the_claim(self):
-        retriever = self.retriever([reference(10, "Original adverse reactions with an important source qualification.")])
-        raw = "یک ادعای غیرمستند در پیش‌نویس. [P1]"
-        with patch.object(scoped, "stream_chat", side_effect=[(self.plan(), {}), ({"content": raw}, {})]), \
-                patch.object(agent, "chat", return_value=({"supported": [], "sufficient": False, "coverage": []}, {})) as calls:
-            part = agent.answer_hybrid("عوارض دارو چیست؟", [], None, retriever=retriever)["parts"][0]
-        self.assertEqual(calls.call_count, 1)
-        self.assertEqual(part["status"], "not_found")
-        self.assertEqual(part["overview_fa"], "")
-        self.assertEqual(part["items"], [])
-        self.assertEqual(part["related_items"][0]["verification"], "retrieved")
+        self.assertEqual(part["items"][0]["verification"], "cited")
 
     def test_normalized_query_and_population_evidence_reach_the_writer(self):
         question = "دارودرمانی زونا در بارداری"
@@ -195,9 +182,38 @@ class StructuredAgentTests(SimpleTestCase):
         applicable = replace(general, text="For pregnant patients the fixture regimen is 10 mg daily.")
         self.assertNotIn("dose", scoped.missing_facets([applicable], value))
 
-    def test_malformed_review_is_distinct_from_explicit_rejection(self):
-        claims = [{"id": "A1", "text": "متن پیش‌نویس", "source_ids": ["P1"]}]
-        with patch.object(agent, "chat", return_value=({"supported": "invalid"}, {})):
-            kept, sufficient, _ = agent.verify_answer("سؤال", claims, [reference(1)], [], [], lambda: None)
-        self.assertTrue(kept[0]["unverified"])
-        self.assertFalse(sufficient)
+    def test_each_recommended_drug_keeps_its_own_scoped_dose_in_the_writer_budget(self):
+        q = "دارودرمانی زونا در بارداری"
+        query = "herpes zoster treatment in pregnancy"
+        value = profile(kind="disease_question", objectives=["drug_therapy"], regimen_requested=True, focus=query,
+            conditions=[{"name": "herpes zoster", "status": "reported"}], medications=[], findings=[], constraints=["pregnancy"])
+        topic = replace(reference(1, "We recommend FixtureA or FixtureB for herpes zoster in pregnancy."),
+                        title="Herpes zoster", section="Treatment in pregnancy", heading_path=("Treatment in pregnancy",))
+        def dose(n, drug, scope, line):
+            return replace(reference(n, line), title=drug + ": Drug information", article_id=str(n),
+                           section="Dosing", heading_path=("Dosing", scope))
+        a = dose(2, "FixtureA", "Herpes zoster in pregnancy", "Oral: 10 mg daily for seven days.")
+        b = dose(3, "FixtureB", "Herpes zoster in pregnancy", "Oral: 20 mg daily.")
+        other = dose(4, "FixtureB", "Other condition in pregnancy", "Oral: 90 mg daily for seven days.")
+        adult = dose(5, "FixtureB", "Herpes zoster in nonpregnant adults", "Oral: 99 mg daily for seven days.")
+        names = ["fixturea", "fixtureb"]
+        self.assertIn("dose", scoped.missing_facets([topic, a, other, adult], value, query, drugs=names))
+        self.assertNotIn("dose", scoped.missing_facets([topic, a, b], value, query, drugs=names))
+        r = self.retriever([])
+        r.search.return_value = ([adult, other, topic, a, b], {"source_context": {"regimen_drugs": names}})
+        common = {"question": q, "history": [], "question_profile": value,
+                  "requirements": agent._requirements(q, "drug_therapy", value)}
+        budget = (scoped.token_count(scoped.ANSWER_PROMPT) + scoped.token_count(json.dumps(common, ensure_ascii=False))
+                  + 64 + scoped.token_count(json.dumps(agent._evidence_payload([topic, a, b]), ensure_ascii=False)) + 4)
+        with override_settings(AI_LAB_HYBRID_CONTEXT_TOKENS=budget), patch.object(scoped, "stream_chat", side_effect=[
+                (tool(query, question_profile=value), {}), ({"content": "پاسخ مستند. [P1]"}, {})]) as model, \
+                patch.object(agent, "chat", side_effect=approved) as verifier:
+            part = agent.answer_hybrid(q, [], None, retriever=r)["parts"][0]
+        writer = json.loads(model.call_args.args[0][-1]["content"])
+        self.assertEqual({row["text"] for row in writer["evidence"]["sources"]}, {topic.text, a.text, b.text})
+        self.assertEqual(part["retrieval"]["regimen_components_in_writer_input"],
+                         {"fixturea": ["amount", "duration", "interval", "route"],
+                          "fixtureb": ["amount", "interval", "route"]})
+        self.assertEqual(r.search.call_count, 1)
+        self.assertEqual(model.call_count, 2)
+        verifier.assert_not_called()

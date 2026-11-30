@@ -42,7 +42,6 @@ export function ReferenceSearchLoading({ hasResults = false, stage }: { hasResul
   const { row, isFa } = useLang();
   const { pulse, reducedMotion } = useLoadingPulse();
   const label = stage === "answering" ? (isFa ? "در حال نوشتن پاسخ…" : "Writing your answer…")
-    : stage === "verifying" ? (isFa ? "در حال بررسی پاسخ…" : "Checking your answer…")
     : isFa ? hasResults ? "در حال بررسی منابع بیشتر…" : "در حال یافتن بخش‌های مرتبط…"
     : hasResults ? "Checking more sources…" : "Finding relevant passages…";
   return <View testID="reference-streaming-loading" accessible accessibilityRole="progressbar"

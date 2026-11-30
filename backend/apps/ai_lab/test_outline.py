@@ -102,14 +102,12 @@ class OutlinePipelineTests(TestCase):
                 self.assertEqual(table["rows"][2]["group"], "tfoot")
                 self.assertNotIn("Sibling table content", str(table))
                 return {"answer": "عدد مرجع برای گروه الف ۴۲ واحد است. [P1]"}, {}
-            self.assertEqual(prompt, hybrid_agent.AGGREGATE_VERIFY)
-            return {"supported": ["A1"], "sufficient": True,
-                    "coverage": [{"requirement": "requested_aspects", "status": "supported", "source_ids": ["P1"]}]}, {}
+            self.fail("Unexpected table review")
 
         with patch.object(services, "search_articles", return_value=[{"id": "3851", "title": "Fixture syndrome"}]), \
                 patch.object(services, "chat", side_effect=choose), patch.object(hybrid_agent, "chat", side_effect=explain) as model:
             part = services.answer("جدول Fixture syndrome را بخوان و توضیح بده", "luna", ["uptodate"], [], None)["parts"][0]
-        self.assertEqual(model.call_count, 2, part)
+        self.assertEqual(model.call_count, 1, part)
         self.assertEqual(part["status"], "answered")
         self.assertIn("۴۲ واحد", part["overview_fa"])
         item = part["items"][0]
@@ -126,10 +124,8 @@ class OutlinePipelineTests(TestCase):
             self.assertTrue(all(set(s) == {'id','article_id','title','path'} for s in payload['sections']))
             return {'section_ids': [s['id'] for s in payload['sections'][:3]]}, {}
         if 'paragraphs' in payload:
-            return {'items': [{'source_id': p['id'], 'summary_fa': 'توضیح فارسی بر اساس پاراگراف اصلی'} for p in payload['paragraphs']]}, {}
-        ids = [p['id'] for p in payload['items']]
-        return {'supported': ids, 'sufficient': True, 'answer_source_ids': ids,
-                'coverage': [{'requirement': r, 'status':'supported', 'source_ids':ids} for r in payload['requirements']]}, {}
+            return {'complete': True, 'items': [{'source_id': p['id'], 'summary_fa': 'توضیح فارسی بر اساس پاراگراف اصلی'} for p in payload['paragraphs']]}, {}
+        self.fail("Unexpected model call after writing")
 
     def test_outline_queries_no_paragraph_table_until_selection_and_reads_only_selected_sections(self):
         self.write_article('3851', fixtures.html()[:-6] + '<p class="headingAnchor" id="other"><span class="h1">Other section</span></p><p>Unselected source text that must not be sent as evidence to the model.</p></div>')
@@ -178,7 +174,7 @@ class OutlinePipelineTests(TestCase):
             if system == services.TITLE_PROMPT:
                 return {'section_ids': [h['id'] for h in payload['sections'] if h['title'] == 'Branch 1']}, {}
             if 'paragraphs' in payload:
-                return {'items': [{'source_id': p['id'], 'summary_fa': f'توضیح مستند برای {p["section"]}'}
+                return {'complete': True, 'items': [{'source_id': p['id'], 'summary_fa': f'توضیح مستند برای {p["section"]}'}
                                   for p in payload['paragraphs']]}, {}
             return self.model(alias, system, payload, tokens)
 
@@ -209,7 +205,7 @@ class OutlinePipelineTests(TestCase):
             if system == services.PLAN_PROMPT:
                 return {'queries': ['Fixturemed ConditionY'], 'intent': 'dose', 'requirements': ['dose']}, {}
             if 'paragraphs' in payload:
-                return {'items': [{'source_id': p['id'], 'summary_fa': 'رژیم مستند برای داروی پرسش'}
+                return {'complete': True, 'items': [{'source_id': p['id'], 'summary_fa': 'رژیم مستند برای داروی پرسش'}
                                   for p in payload['paragraphs'] if 'gives a Fixturemed regimen' in p['text']]}, {}
             return self.model(alias, system, payload, tokens)
 
@@ -237,7 +233,7 @@ class OutlinePipelineTests(TestCase):
         self.assertFalse(any('ai_lab_referenceparagraph' in q['sql'].lower() for q in queries))
 
     @patch.object(services, 'search_articles')
-    def test_order_is_plan_article_titles_section_titles_then_answer_and_verification(self, search):
+    def test_order_is_plan_article_titles_section_titles_then_writer_only(self, search):
         self.prepare(); search.return_value=[{'id':'3851','title':'original'}]
         calls=[]
         def model(*args):
@@ -246,7 +242,7 @@ class OutlinePipelineTests(TestCase):
         with patch.object(services, 'chat', side_effect=model):
             result=services.answer('عارضه دارو چیست؟','luna',['uptodate'],[],None)
         self.assertEqual(result['parts'][0]['status'],'answered')
-        self.assertEqual(len(calls),5)
+        self.assertEqual(len(calls),4)
         self.assertEqual([c[1] for c in calls[:3]], [services.PLAN_PROMPT, services.ARTICLE_PROMPT, services.TITLE_PROMPT])
         self.assertNotIn(fixtures.TEXT, str([c[2] for c in calls[:3]]))
         self.assertEqual(calls[3][2]['paragraphs'][0]['text'],fixtures.TEXT)
@@ -291,7 +287,7 @@ class OutlinePipelineTests(TestCase):
         self.prepare()
         def model(*args):
             value,meta=self.model(*args)
-            if 'coverage' in value:value['coverage'][0]['status']='missing'
+            if 'items' in value: value['complete'] = False
             return value,meta
         with patch.object(services,'search_articles',return_value=[{'id':'3851','title':'original'}]),patch.object(services,'chat',side_effect=model):
             part=services.answer('عارضه دارو چیست؟','luna',['uptodate'],[],None)['parts'][0]

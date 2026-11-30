@@ -9,7 +9,7 @@ export type LabCitation = {
   source_id: string; source: LabSource; title: string; section: string;
   quote: string; summary_fa: string; content_hash: string;
   section_path?: string[];
-  verification?: "retrieved" | "verified";
+  verification?: "retrieved" | "cited" | "verified";
   context?: { quote: string; source_anchor: string; ordinal: number }[];
   media?: ReferenceMedia[];
   target: { screen: string; params: Record<string, unknown> };

@@ -8,15 +8,15 @@ from types import SimpleNamespace
 
 from django.conf import settings
 from django.contrib.postgres.search import SearchQuery, SearchVector
-from django.db.models import Q
-from django.db.models.functions import Length
+from django.db.models import F, Q, Window
+from django.db.models.functions import Length, RowNumber
 
 from apps.ai_lab import lexical, telemetry
 from apps.ai_lab.models import ReferenceArticle, ReferenceParagraph, ReferenceSection
 from apps.ai_lab.provider import ProviderError
 from apps.ai_lab.section_tree import balanced_paragraphs, expand_sections, therapy_root
 from apps.uptodate.search_catalog import normalize
-from . import evidence, media, source_links
+from . import evidence, media, regimens, source_links
 from .chunking import source_metadata
 from .models import ReferenceMedia
 
@@ -38,6 +38,9 @@ CLASS_FOLLOW = {"antagonist", "antagonists", "agonist", "agonists", "receptor", 
 
 class SourceContext:
     def __init__(self, retriever, query, question, *, audience, intent, concepts, question_profile=None):
+        self.regimen_attempts = set()
+        self.profile = question_profile
+        self.query = query
         self.r = retriever
         self.audience, self.intent = audience, intent
         self.context = lexical.search_context(question + " " + query, [query], audience=audience, intent=intent,
@@ -107,7 +110,9 @@ class SourceContext:
         """
         if row.retrieval_number is not None:
             return True
-        if not DOSE_TEXT.search(row.text or ""):
+        text = row.text or ""
+        if not (DOSE_TEXT.search(text) or self.profile and self.profile["regimen_requested"]
+                and (regimens.INTERVAL.search(text) or regimens.DURATION.search(text))):
             return False
         if "drug information" not in (row.article.title or "").lower():
             return False
@@ -180,11 +185,18 @@ class SourceContext:
             self.add(passage, parent, kind, label)
 
     def indication_rows(self, base, matches):
+        candidates = self.indication_neighbors(base, matches)
+        return self.select_indication_rows(matches, candidates)
+
+    def indication_neighbors(self, base, matches):
         distance = max(3, settings.AI_LAB_SOURCE_CONTEXT_NEIGHBORS)
         condition = reduce(operator.or_, [Q(section_id=row.section_id,
             ordinal__gte=max(0, row.ordinal-1), ordinal__lte=row.ordinal+distance) for row in matches])
-        candidates = {(row.section_id,row.ordinal):row for row in base.filter(condition)
+        return {(row.section_id,row.ordinal):row for row in base.filter(condition)
                       .select_related("article", "section")}
+
+    def select_indication_rows(self, matches, candidates):
+        distance = max(3, settings.AI_LAB_SOURCE_CONTEXT_NEIGHBORS)
         matched = {row.pk for row in matches}
         selected = {}
         for seed in matches:
@@ -389,6 +401,92 @@ class SourceContext:
                 and not any(row["parent"] == identifier for row in self.r.scope.related.values()):
             self.r.scope.related.pop(identifier,None)
 
+    def complete_regimens(self, catalog, limit):
+        parents = {}
+        for passage in self.result.values():
+            if passage.media or "drug information" in passage.title.lower():
+                continue
+            for name in regimens.treatment_drugs(passage, catalog, CLASS_FOLLOW):
+                parents.setdefault(name, passage)
+
+        names = [" ".join(name) for name in parents]
+        explicit = self.profile.get("medications", ()) if self.profile["kind"] == "drug_question" else ()
+        if explicit:
+            wanted = {normalize(name) for name in explicit}
+            parents = {name: parent for name, parent in parents.items() if " ".join(name) in wanted}
+            names = sorted(wanted)
+        self.stats["regimen_drugs"] = names
+        covered = regimens.regimen_roles(self.result.values(), names, self.profile, self.query, self.audience)
+        parts = set().union(*covered.values())
+        remaining = limit - len(self.regimen_attempts)
+        if remaining <= 0:
+            return
+        candidates = {}
+        for name, parent in parents.items():
+            if all((" ".join(name), part) in parts for part in regimens.PARTS):
+                continue
+            editions = catalog[name]
+            pediatric = self.audience == "pediatric"
+            identifier, _ = min(editions, key=lambda row: (
+                ("pediatric" in row[1].lower()) != pediatric,
+                not row[1].lower().endswith(": drug information"), row[0]))
+            if identifier in self.regimen_attempts or not self.r.permitted(identifier):
+                continue
+            candidates[identifier] = parent
+            if len(candidates) >= remaining:
+                break
+        if not candidates or not self.concepts:
+            return
+
+        # One bounded read per stage for all missing drugs. Match indication
+        # anchors inside their dosing sections before reading adjacent original rows.
+        self.regimen_attempts.update(candidates)
+        self.r.check_cancelled()
+        sections = ReferenceSection.objects.filter(article__generation_id=self.r.generation.source_generation,
+            article__source_id__in=candidates).select_related("article").order_by("ordinal")
+        allowed, indication_headings = [], []
+        for section in sections:
+            path = section.heading_path or [section.heading]
+            if not re.search(lexical.REGIMEN_HEADING, " > ".join(path), re.I):
+                continue
+            parent = candidates[section.article.source_id]
+            age = self.audience
+            if age == "general":
+                age, _ = source_metadata(parent.title, parent.heading_path or [parent.section])
+            actual, _ = source_metadata(section.article.title, path)
+            if actual != "general" and age not in {"general", actual}:
+                continue
+            allowed.append(section.pk)
+            if set(self.concepts) <= set(lexical.tokens(" ".join(path))):
+                indication_headings.append(section.pk)
+        if not allowed:
+            return
+        expression = reduce(operator.and_, [SearchQuery(word, config="english") for word in self.concepts])
+        base = ReferenceParagraph.objects.filter(section_id__in=allowed)
+        matches = list(base.annotate(document=SearchVector("text", config="english"))
+            .filter(Q(document=expression) | Q(section_id__in=indication_headings))
+            .annotate(position=Window(RowNumber(), partition_by=[F("article_id")], order_by=F("ordinal").asc()))
+            .filter(position__lte=8).select_related("article", "section").order_by("ordinal"))
+        if not matches:
+            return
+        neighbors = self.indication_neighbors(base, matches)
+        by_article = {}
+        for row in matches:
+            by_article.setdefault(row.article.source_id, []).append(row)
+        rows = [row for group in by_article.values() for row in self.select_indication_rows(group, neighbors)]
+        passages = self.passages(rows)
+        roles = regimens.regimen_roles(passages, names, self.profile, self.query, self.audience)
+        self.reserve = limit * 6
+        for identifier, parent in candidates.items():
+            group = [p for p in passages if p.article_id == identifier]
+            useful = [p.id for p in group if roles.get(p.id, set()) - parts]
+            if not useful:
+                continue
+            retained = evidence.retain_with_context(group, useful)
+            if retained and self.r.register_related(parent.article_id, identifier, kind="source_mention"):
+                self.add_group(retained, parent, "dose_sweep", retained[0].title.split(":", 1)[0])
+        self.reserve = 0
+
     def sweep_drug_doses(self):
         """Open the monographs of drugs the evidence itself names.
 
@@ -405,6 +503,9 @@ class SourceContext:
         present = {p.article_id for p in self.result.values()}
         added = 0
         limit = max(0, settings.AI_LAB_SOURCE_CONTEXT_DOSE_DRUGS)
+        if self.profile and self.profile["regimen_requested"] and self.concepts and limit:
+            self.complete_regimens(names, limit)
+            return
         self.reserve = limit * 6
 
         def preferred(entries):
@@ -568,11 +669,19 @@ class SourceContext:
             depth = depths.get(group,0)
             depths[group] = depth+1
             balanced.append((priority,depth,score,order,parent,link))
+        # Reserve scoped article slots for missing treatment regimens before
+        # incidental outgoing links can exhaust the shared allowance.
+        targeted = self.profile and self.profile["regimen_requested"] and self.concepts
+        if targeted:
+            self.sweep_drug_doses()
+        topic_ids = {p.id for p in self.result.values() if "drug information" not in p.title.lower()}
         for _, _, _, _, parent, link in sorted(balanced, key=lambda row:row[:4]):
             self.follow(parent, link, counts)
         # The linked sections name drugs the seeds never mentioned (a NSAID
         # list inside the treatment topic). Sweep again over the whole set.
-        self.sweep_drug_doses()
+        if not targeted or any(p.id not in topic_ids and "drug information" not in p.title.lower()
+                               for p in self.result.values()):
+            self.sweep_drug_doses()
         return list(self.result.values()), self.stats
 
 

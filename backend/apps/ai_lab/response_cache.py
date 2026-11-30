@@ -28,7 +28,7 @@ def code_signature():
              "reference_index.py", "document.py", "response_cache.py", "outline.py", "hybrid_agent.py", "structured_agent.py", "question_profile.py", "streaming.py", "transport_pool.py"]
     retrieval = directory.parent / "ai_retrieval"
     return sha256(b"".join((directory / name).read_bytes() for name in names) + b"".join(
-        (retrieval / name).read_bytes() for name in ["retrieval.py", "query_terms.py", "scope.py", "evidence.py", "media.py", "media_catalog.py", "embeddings.py", "local_embeddings.py", "chunking.py", "vectors.py", "source_links.py", "source_context.py"])
+        (retrieval / name).read_bytes() for name in ["retrieval.py", "query_terms.py", "scope.py", "evidence.py", "media.py", "media_catalog.py", "embeddings.py", "local_embeddings.py", "chunking.py", "vectors.py", "source_links.py", "source_context.py", "regimens.py"])
         +(directory.parent/"uptodate"/"media.py").read_bytes()).hexdigest()
 
 
@@ -225,7 +225,7 @@ def load(lookup, request):
     result.update(stages=[])
     for part in result["parts"]:
         identifiers = list(dict.fromkeys(item["target"]["params"]["id"] for item in part["items"]))
-        part["retrieval"] = {"cache_hit": True, "search_engine": "verified_response_cache", "reviewed_articles": 0,
+        part["retrieval"] = {"cache_hit": True, "search_engine": "response_cache", "reviewed_articles": 0,
             "reviewed_passages": 0, "selected_articles": len(identifiers),
             "early_stopped": True, "stop_reason": "validated_cache_hit", "limited": False}
     return result

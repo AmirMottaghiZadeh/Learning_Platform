@@ -1,11 +1,11 @@
-"""One compact plan, source-scoped evidence collection, one writer, one verifier."""
+"""One compact plan, source-scoped evidence collection and one writer."""
 import json
 import re
 
 from django.conf import settings
 from django.core.cache import caches
 
-from apps.ai_retrieval import evidence, media
+from apps.ai_retrieval import evidence, media, regimens
 from apps.ai_retrieval.chunking import token_count
 from apps.ai_retrieval.query_terms import query_text
 from apps.ai_retrieval.retrieval import HybridRetriever
@@ -40,13 +40,15 @@ Preserve the indication, population, severity, eligibility, negation and uncerta
 Read headings, preceding labels, linked parents and restrictions with the paragraph. A linked or compared drug
 is not necessarily recommended. Never transfer a dose, preference or safety conclusion between indications or populations.
 Cover each requested aspect for which evidence exists. For a requested regimen give the supported drug, dose,
-route, schedule, duration and material restrictions as applicable. Distinguish first-line and subsequent care.
+route, schedule, duration and material restrictions for each recommended drug as applicable.
+If only some components are documented, give those and identify the specific missing component. A general adult
+dose and a separate pregnancy recommendation do not establish a pregnancy-specific dose. Distinguish first-line and subsequent care.
 For a case or interaction relate the evidence to the stated facts, retain conditional actions, and keep unknowns unknown.
 If part of the question lacks evidence, identify that gap briefly and answer the supported part.
 For requested media cite the supplied original; never invent pixels or table cells. Return Persian prose."""
 
 
-def missing_facets(passages, profile, query=""):
+def missing_facets(passages, profile, query="", *, drugs=(), audience="general", regimen_roles=None):
     """Retrieval hints only. Presence is never clinical verification or sufficient=true."""
     text = " ".join(p.text + " " + p.section for p in passages)
     missing = []
@@ -58,35 +60,22 @@ def missing_facets(passages, profile, query=""):
             present = bool(re.search(pattern, text, re.I))
         if not present:
             missing.append(objective)
-    named_drugs = [name for name in map(normalize, profile.get("medications", [])) if name]
-    indications = [normalize(c["name"]) for c in profile.get("conditions", []) if c["status"] != "excluded"]
     population = lexical.scope_words(" ".join([query, *profile.get("constraints", [])])) & {"pregnancy", "nonpregnant"}
-    by_id = {p.id: p for p in passages}
-
-    def source_text(p):
-        return " ".join((p.title, p.section, *p.heading_path, p.text, *(label["quote"] for label in p.context)))
-
-    def matches_regimen(p):
-        text = source_text(p)
-        parents = [by_id[r["source_id"]] for r in p.relations if r["source_id"] in by_id]
-        if population and not population <= lexical.scope_words(" ".join([text, *(source_text(q) for q in parents)])):
-            return False
-        source = " " + normalize(text) + " "
-        return all(not names or any(f" {name} " in source for name in names) for names in (named_drugs, indications))
-
-    regimen = any(matches_regimen(p) and evidence.DOSE_NUMBER.search(p.text) and (
-        re.search(lexical.REGIMEN_HEADING, " > ".join(p.heading_path) or p.section,re.I)
-        or re.search(r"\b(?:dose|initial|titration|daily|divided doses|mg/kg/day)\b",p.text,re.I))
-        for p in passages)
-    if population and not any(population <= lexical.scope_words(source_text(p)) for p in passages):
+    if population and not any(population <= lexical.scope_words(" ".join((
+            p.title, p.section, *p.heading_path, p.text, *(label["quote"] for label in p.context)))) for p in passages):
         missing.extend(sorted(population))
-    if profile["regimen_requested"] and not regimen:
-        missing.append("dose")
+    if profile["regimen_requested"]:
+        names = drugs or profile.get("medications", ())
+        if regimen_roles is None:
+            regimen_roles = regimens.regimen_roles(passages, names, profile, query, audience)
+        covered = set().union(*regimen_roles.values())
+        if any((normalize(name), "amount") not in covered for name in (names or [""])):
+            missing.append("dose")
     return list(dict.fromkeys(missing))
 
 
 def ordered_evidence(passages, query, requirements, question="", *, question_profile=None,
-                     intent="general", lookup_kind="topic", audience="general", keywords=()):
+                     intent="general", lookup_kind="topic", audience="general", keywords=(), regimen_roles=None):
     context = lexical.search_context(question or query, [query], question_profile=question_profile,
         intent=intent, lookup_kind=lookup_kind, audience=audience, keywords=keywords)
     needed = set(requirements)
@@ -110,13 +99,19 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
 
     # Reuse text scores. Only marginal coverage changes as the bundle fills.
     result, covered, qualifiers, sections = [], set(), set(), set()
+    remaining = dict(regimen_roles or {})
+    drug_covered = set()
     while rows:
         position = max(range(len(rows)), key=lambda i: (
-            rows[i][1], rows[i][4] + 10 * len(rows[i][2] - qualifiers)
+            rows[i][1],
+            bool(remaining and "treatment_selection" in rows[i][3] - covered),
+            any(part == "amount" for _, part in remaining.get(rows[i][0].id, set()) - drug_covered),
+            len(remaining.get(rows[i][0].id, set()) - drug_covered), rows[i][4] + 10 * len(rows[i][2] - qualifiers)
             + 8 * len(rows[i][3] - covered) + 2 * (rows[i][5] not in sections), -rows[i][6]))
         passage, _, scoped, roles, _, section, _ = rows.pop(position)
         result.append(passage)
         covered.update(roles)
+        drug_covered.update(remaining.pop(passage.id, ()))
         qualifiers.update(scoped)
         sections.add(section)
     return result
@@ -169,7 +164,15 @@ def answer_scoped(question, history, request, *, progress, publish, observe, on_
     searches=[audit];queries=[query]
     explicit_media = media.requested(original)
     found = media.media_answer(original, passages) if explicit_media else {}
-    missing = missing_facets(passages, profile, query) if found.get("status") != "answered" else []
+    def regimen_drugs(searches):
+        names = [name for search in searches for name in search.get("source_context", {}).get("regimen_drugs", ())]
+        return list(dict.fromkeys(names or profile.get("medications", ())))
+
+    drugs = regimen_drugs(searches)
+    audience = arguments["audience"]
+    roles = regimens.regimen_roles(passages, drugs, profile, query, audience)
+    missing = missing_facets(passages, profile, query, drugs=drugs, audience=audience,
+                             regimen_roles=roles) if found.get("status") != "answered" else []
     if (not explicit_media and lexical.initial_treatment_only(original)
             and intent in {"treatment", "drug_therapy", "dose", "renal_dose", "general"}
             and not any(lexical.initial_match(p.heading_path or (p.section,), p.text) > 0 for p in passages)):
@@ -179,6 +182,10 @@ def answer_scoped(question, history, request, *, progress, publish, observe, on_
         hints = {**lexical.HINTS, "initial_treatment": lexical.INITIAL_LOOKUP,
                  "pregnancy": "pregnancy", "nonpregnant": "nonpregnant"}
         suffix = " ".join(hints.get(name, name) for name in missing[:2])
+        if "dose" in missing and drugs:
+            covered = set().union(*roles.values())
+            outstanding = [name for name in drugs if (normalize(name), "amount") not in covered]
+            suffix = " ".join([*outstanding[:3], suffix])
         supplement=query_text(query+" "+suffix)[:240]
         supplement_arguments = {**arguments, **({"intent":"dose"} if "dose" in missing else {})}
         with telemetry.operation("retrieval"):
@@ -186,6 +193,8 @@ def answer_scoped(question, history, request, *, progress, publish, observe, on_
         details["supplement_for"]=missing
         searches.append(details);queries.append(supplement)
         passages=list({p.id:p for p in [*passages,*extra]}.values())
+        drugs = regimen_drugs(searches)
+        roles = regimens.regimen_roles(passages, drugs, profile, query, audience)
         if explicit_media:
             found = media.media_answer(original, passages)
     if found:
@@ -207,10 +216,13 @@ def answer_scoped(question, history, request, *, progress, publish, observe, on_
     common={"question":original,"history":history,"question_profile":profile,"requirements":requirements}
     overhead=token_count(ANSWER_PROMPT)+token_count(json.dumps(common,ensure_ascii=False))+64
     evidence_map,short_ids={},{}
-    ordered = ordered_evidence(passages, query, requirements, original, question_profile=profile, **arguments)
+    ordered = ordered_evidence(passages, query, requirements, original, question_profile=profile, regimen_roles=roles if drugs else None, **arguments)
     agent._admit_evidence(evidence_map,short_ids,ordered,
                           token_budget=max(0,settings.AI_LAB_HYBRID_CONTEXT_TOKENS-overhead))
     selected=list(evidence_map.values())
+    admitted = set().union(*(roles.get(source_id, set()) for source_id in short_ids))
+    regimen_coverage = {name: sorted(part for drug, part in admitted if drug == normalize(name))
+                       for name in drugs} if profile["regimen_requested"] else {}
     if selected:
         observe({"type":"titles","part_index":0,"question_fa":original,"query":query,
             "articles":list({p.article_id:{"id":p.article_id,"title":p.title} for p in selected}.values())})
@@ -233,30 +245,30 @@ def answer_scoped(question, history, request, *, progress, publish, observe, on_
         raw=message.get("content") or ""
         claims,uncited=agent._claims(raw,selected)
         if claims and not re.search(r"[\u0600-\u06ff]",raw):raise ProviderError("INVALID_MODEL_OUTPUT")
-    kept,sufficient,coverage=[],False,[]
-    if claims or (selected and uncited):
-        progress("verifying")
-        kept,sufficient,coverage=agent.verify_answer(original,claims,selected,requirements,stages,check_cancelled,profile=profile)
+    kept = claims
     retriever.validate();check_cancelled()
     used=list(dict.fromkeys(identifier for claim in kept for identifier in claim["source_ids"]))
-    # A malformed verifier response uses the explicitly unverified fallback.
-    unverified = bool(kept) and all(claim.get("unverified") for claim in kept)
-    citations=[agent._citation(evidence_map[identifier], retrieved=unverified) for identifier in used]
+    citations=[agent._citation(evidence_map[identifier]) for identifier in used]
+    sufficient = bool(citations)
+    if profile["regimen_requested"]:
+        expected = drugs or [""]
+        sufficient = sufficient and all((normalize(name), "amount") in admitted for name in expected)
     if "requested_media" in requirements and not any(c.get("media") for c in citations):sufficient=False
     if citations:telemetry.mark("first_citation_ms")
     supplemental = [passage for passage in ordered if passage.id not in short_ids]
     related = agent.related_citations([*selected, *supplemental], used, include_unquoted=not kept)
     part={"question_fa":original,"queries":queries,"lookup_kind":arguments["lookup_kind"],"audience":arguments["audience"],
-        "intent":intent,"requirements":requirements,"coverage":coverage,
+        "intent":intent,"requirements":requirements,"coverage":[],
         "overview_fa":"\n\n".join(re.sub(r"\[(?:P\d+[\s,،;؛]*)+\]","",c["text"]).strip() for c in kept),
         "items":citations,"answer_blocks":agent.answer_blocks(kept),"related_items":related,
-        "status":"answered" if sufficient else "partial" if citations else "not_found",
+        "status":"answered" if sufficient else "partial" if kept else "not_found",
         "clarification_fa":agent.clarification(sufficient,kept,selected),
         "retrieval":{"engine":"tag_scoped","searches":searches,"selected_passages":len(selected),
+            "regimen_components_in_writer_input":regimen_coverage,
             "available_passages":len(ordered), "budget_omitted_passages":len(ordered)-len(selected),
             "selected_articles":len({p.article_id for p in selected}),"context_tokens":token_count(json.dumps(agent._evidence_payload(selected),ensure_ascii=False)),
             "early_stopped":sufficient and len(searches)<settings.AI_LAB_HYBRID_MAX_SEARCH_ROUNDS,
-            "stop_reason":"verified_answer" if sufficient else "claims_not_verified" if selected and not kept else "scoped_evidence_exhausted","uncited_omitted":uncited,
+            "stop_reason":"writer_answer" if kept else "scoped_evidence_exhausted","contains_uncited_text":uncited,
             "question_kind":profile["kind"],"objectives":profile["objectives"],"generation":str(retriever.generation.pk)}}
     for article_id in dict.fromkeys(evidence_map[i].article_id for i in used):
         publish({"part_index":0,"question_fa":original,"article_id":article_id,

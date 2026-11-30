@@ -77,7 +77,7 @@ def retain_with_context(passages, identifiers):
     return [passage for passage in passages if passage.id in selected]
 
 
-def focus_passages(passages, question, query, *, lookup_kind="topic", audience="general", intent="general", keywords=(), question_profile=None):
+def focus_passages(passages, question, query, *, lookup_kind="topic", audience="general", intent="general", keywords=(), question_profile=None, regimen_roles=None):
     """Rank relevance, retain required roles and prune whole original paragraphs.
 
     The passage target is soft: required treatment details and attached source
@@ -159,6 +159,8 @@ def focus_passages(passages, question, query, *, lookup_kind="topic", audience="
             # generic caution alone must not reserve unlimited writer slots.
             covered = set()
             for passage, _, roles, _ in rows:
+                if regimen_roles:
+                    roles = roles | regimen_roles.get(passage.id, set())
                 if roles - covered:
                     selected.add(passage.id)
                     covered.update(roles)

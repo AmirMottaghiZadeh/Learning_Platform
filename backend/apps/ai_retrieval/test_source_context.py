@@ -358,6 +358,54 @@ class DirectMonographNeighbourTests(TestCase):
             article__source_id=source_id,text__contains=contains).first()
         return self.r.passages([SimpleNamespace(source_id=source_id,content_hash=row.article.content_hash,block_ids=[row.pk])],consume=False)
 
+    def test_general_regimen_reads_only_missing_drugs_even_if_their_monograph_was_seen(self):
+        question = "دارودرمانی زونا در بارداری"
+        query = "herpes zoster treatment in pregnancy"
+        self.write_article("3851", """<div id="topicText"><p class="headingAnchor" id="H1">
+            <span class="h1">Treatment in pregnancy</span>
+            We recommend Fixturemed or Fixturebeta for herpes zoster in pregnancy.</p></div>""",
+            title="Herpes zoster treatment")
+        self.add_title("3862")
+        for identifier, drug, markup in [
+            ("3852", "Fixturemed", "<p>Oral: 10 mg daily for seven days.</p>"),
+            ("3862", "Fixturebeta", "<p>Oral: 20 mg daily for seven days.</p>")]:
+            self.write_article(identifier, """<div id="topicText"><p class="headingAnchor" id="H1">
+                <span class="h1">Dosing: Adult</span></p><p>Herpes zoster in pregnancy:</p>""" + markup + """
+                <p>Herpes zoster in nonpregnant adults:</p><p>Oral: 99 mg daily.</p>
+                <p class="headingAnchor" id="H2"><span class="h1">Adverse effects</span>
+                Adverse effects are discussed in this source paragraph for the fixture.</p></div>""",
+                title=drug + ": Drug information")
+        self.build_reference(force=True)
+        call_command("build_hybrid_index", stdout=StringIO())
+        generation = RetrievalGeneration.objects.latest("created_at")
+        self.r = HybridRetriever(self.r.request, generation=generation)
+        self.generation = generation
+        self.r.scope.bind(["3851"])
+        self.r.register_related("3851", "3852")
+        self.r.register_related("3851", "3862")
+        from apps.ai_lab.question_profile import validate
+        from . import regimens
+        value = validate({"kind": "disease_question", "focus": query, "objectives": ["drug_therapy"],
+                          "conditions": [{"name": "herpes zoster", "status": "reported"}],
+                          "constraints": ["pregnancy"], "regimen_requested": True})
+        seeds = [*self.seed_for("3851", "We recommend"), *self.seed_for("3862", "Adverse effects are")]
+        reader = source_context.SourceContext(self.r, query, question, audience="adult",
+            intent="drug_therapy", concepts=["herpes", "zoster"], question_profile=value)
+        reader.result = {p.id: p for p in seeds}
+        with patch("apps.ai_retrieval.embeddings.embed", side_effect=AssertionError("unexpected embedding")), \
+                patch.object(self.r, "lexical_ids", side_effect=AssertionError("unexpected global search")):
+            reader.sweep_drug_doses()
+        self.assertEqual(set(reader.stats["regimen_drugs"]), {"fixturemed", "fixturebeta"})
+        roles = regimens.regimen_roles(reader.result.values(), reader.stats["regimen_drugs"], value, query, "adult")
+        self.assertEqual(set().union(*roles.values()),
+                         {(drug, part) for drug in ("fixturemed", "fixturebeta") for part in regimens.PARTS})
+        self.assertTrue(all("99 mg" not in p.text for p in reader.result.values()))
+        for identifier, expected in (("3852", "10 mg"), ("3862", "20 mg")):
+            dose = next(p for p in reader.result.values() if p.article_id == identifier and expected in p.text)
+            self.assertEqual(dose.relations[0]["source_id"], seeds[0].id)
+        with patch.object(reader, "indication_neighbors", side_effect=AssertionError("complete regimen reread")):
+            reader.sweep_drug_doses()
+
     def test_directly_retrieved_monograph_keeps_the_dose_below_its_indication_label(self):
         # Four distinct seed articles put the drug monograph outside the
         # three "leading" articles; its own dose paragraph must still arrive.

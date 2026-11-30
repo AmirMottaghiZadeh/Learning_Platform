@@ -36,18 +36,18 @@ class HybridAgentTests(SimpleTestCase):
         r.search.side_effect=[(batch,{"engine":"lexical"}) for batch in batches]
         return r
 
-    def test_direct_sources_arrive_before_answer_and_only_one_final_verification(self):
+    def test_direct_sources_arrive_before_answer_without_final_verification(self):
         r=self.retriever([[reference(i) for i in range(1,21)]])
-        messages=[tool(intent="treatment"),{"role":"assistant","content":"پاسخ فارسی مستند با توضیح کافی. [P1]"}]
+        messages=[tool(intent="general"),{"role":"assistant","content":"پاسخ فارسی مستند با توضیح کافی. [P1]"}]
         order=[]
         def stream(*args,**kwargs):
             order.append("model")
             return messages.pop(0),{"latency_ms":1}
         def publish(event):order.append(event["citations"][0]["verification"])
         with patch.object(agent,"stream_chat",side_effect=stream) as upstream,patch.object(agent,"chat",side_effect=approved) as verifier:
-            result=agent.answer_hybrid("درمان چیست؟",[],None,retriever=r,publish=publish)
+            result=agent.answer_hybrid("پاسخ چیست؟",[],None,retriever=r,publish=publish)
         self.assertEqual(upstream.call_count,2)
-        self.assertEqual(verifier.call_count,1)
+        verifier.assert_not_called()
         self.assertEqual(order[:3],["model","retrieved","model"])
         self.assertEqual(result["parts"][0]["status"],"answered")
         self.assertNotIn("[P1]",result["parts"][0]["overview_fa"])
@@ -136,7 +136,7 @@ class HybridAgentTests(SimpleTestCase):
         self.assertNotIn("retain_source_ids",r.search.call_args_list[1].kwargs)
         self.assertEqual(r.search.call_args_list[0].kwargs["question"],"دارودرمانی چیست")
         self.assertEqual({p["source_id"] for p in result["parts"][0]["items"]},{"P1","P3"})
-        self.assertEqual(verifier.call_count,1)
+        verifier.assert_not_called()
 
     def test_unknown_retained_source_fails_before_another_search(self):
         r=self.retriever([[reference(1)]])
@@ -164,11 +164,10 @@ class HybridAgentTests(SimpleTestCase):
         self.assertNotIn(dose.id,bindings)
         self.assertFalse(any(p.text==dose.text for p in evidence.values()))
 
-    def test_verification_includes_attached_uncited_restriction_but_no_unused_background(self):
-        dose=replace(reference(1,"Original oral 10 mg daily."),ordinal=1)
-        guard=replace(reference(2,"However, avoid this dose in the excluded population."),ordinal=2)
-        unused=replace(reference(3,"Unrelated background information."),ordinal=3)
-        claims=[{"id":"A1","text":"دوز مستند.","source_ids":["P1"]}]
-        with patch.object(agent,"chat",side_effect=approved) as verifier:
-            agent._verify("سؤال",claims,[dose,guard,unused],["requested_aspects"],[])
-        self.assertEqual({row["id"] for row in verifier.call_args.args[2]["sources"]},{"P1","P2"})
+    def test_citation_formatting_preserves_uncited_writer_text(self):
+        sources = [reference(1)]
+        blocks, uncited = agent._claims("عنوان پاسخ\n\nمتن مدل. [P1]\n\nمدت مصرف در منبع نیامده است.", sources)
+        self.assertTrue(uncited)
+        self.assertEqual(agent.answer_blocks(blocks), [
+            {"text_fa": "عنوان پاسخ", "source_ids": []}, {"text_fa": "متن مدل.", "source_ids": ["P1"]},
+            {"text_fa": "مدت مصرف در منبع نیامده است.", "source_ids": []}])

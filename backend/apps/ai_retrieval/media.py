@@ -337,10 +337,8 @@ def explain_tables(question, passages, found, stages, progress, *, check_cancell
             stages.append({"stage": "answering", **meta})
             raw = answer.get("answer")
             if isinstance(raw, str) and re.search(r"[\u0600-\u06ff]", raw):
-                claims, _ = agent._claims(raw, sources)
-                if claims:
-                    progress("verifying")
-                    kept, sufficient, _ = agent._verify(question, claims, sources, ["requested_aspects"], stages, check_cancelled)
+                kept, _ = agent._claims(raw, sources)
+                sufficient = any(block["source_ids"] for block in kept)
         except ProviderError:
             check_cancelled()
     if kept:
@@ -348,8 +346,8 @@ def explain_tables(question, passages, found, stages, progress, *, check_cancell
         found = {**found, "answer_blocks": blocks, "overview_fa": "\n\n".join(b["text_fa"] for b in blocks)}
     if not sufficient or len(sources) < len(selected):
         found = {**found, "status": "partial", "clarification_fa": (
-            "توضیح مستند جدول فقط برای بخشی از سؤال تأیید شد." if kept else
-            "نسخهٔ اصلی در دسترس است. توضیح قابل‌تأییدی از سلول‌های جدول به دست نیامد.")}
+            "توضیح جدول بر اساس بخش‌های در دسترس تهیه شد." if kept else
+            "نسخهٔ اصلی در دسترس است. از سلول‌های جدول توضیحی به دست نیامد.")}
     return found
 
 

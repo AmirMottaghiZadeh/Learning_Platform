@@ -99,17 +99,17 @@ class LocalSelectionGroundingTests(SimpleTestCase):
 
 
     @patch.object(services, "chat")
-    def test_requested_first_line_regimen_with_invalid_coverage_keeps_supported_item(self, chat):
+    def test_writer_with_partial_regimen_keeps_cited_item(self, chat):
         for flag in [None, "true", 1]:
             with self.subTest(flag=flag):
-                chat.side_effect = [({"items": [explanation()]}, {}), ({**decision(), "regimen_complete": flag}, {})]
+                chat.return_value = ({"complete": flag, "items": [explanation()]}, {})
                 supported, chosen = services._explain_batch("luna", "خط اول درمان و دوز چیست؟", [passage(1)], [], lambda _: None)
                 self.assertEqual(chosen, [])
                 self.assertEqual(len(supported), 1)
 
     @patch.object(services, "chat")
     def test_nonpharmacologic_first_line_can_finish_without_inventing_a_drug(self, chat):
-        chat.side_effect = [({"items": [explanation()]}, {}), ({**decision(), "regimen_complete": True}, {})]
+        chat.return_value = ({"complete": True, "items": [explanation()]}, {})
         supported, chosen = services._explain_batch("luna", "خط اول درمان چیست؟", [passage(1)], [], lambda _: None)
         self.assertEqual(chosen, ["P1"])
         self.assertEqual(len(supported), 1)

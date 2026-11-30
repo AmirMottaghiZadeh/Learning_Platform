@@ -47,11 +47,8 @@ class ResponseCacheTests(TestCase):
         if prompt == services.TITLE_PROMPT:
             return {"section_ids": [s["id"] for s in data["sections"][:3]]}, {}
         if prompt == services.ANSWER_PROMPT:
-            return {"items": [{"source_id": data["paragraphs"][0]["id"], "summary_fa": "توضیح فارسی مطابق متن اصلی منبع"}]}, {}
-        self.assertEqual(prompt, services.VERIFY_PROMPT)
-        identifier = data["items"][0]["id"]
-        return {"supported": [identifier], "sufficient": True, "answer_source_ids": [identifier],
-                "coverage": [{"requirement":r,"status":"supported","source_ids":[identifier]} for r in data["requirements"]]}, {}
+            return {"complete": True, "items": [{"source_id": data["paragraphs"][0]["id"], "summary_fa": "توضیح فارسی مطابق متن اصلی منبع"}]}, {}
+        self.fail("Unexpected model call after writing")
 
     def answer(self, **kwargs):
         with patch.object(services, "chat", side_effect=self.model) as chat, \
@@ -65,7 +62,7 @@ class ResponseCacheTests(TestCase):
 
     def test_repeat_is_a_zero_request_hit_with_fresh_metrics_and_workflow(self):
         cold, count = self.answer()
-        self.assertEqual(count, 5)
+        self.assertEqual(count, 4)
         self.assertEqual(cold["metrics"]["response_cache"], "miss")
         observed, published = [], []
         warm, count = self.answer(observe=observed.append, publish=published.append)
@@ -184,7 +181,7 @@ class ResponseCacheTests(TestCase):
         with override_settings(AI_LAB_RESPONSE_CACHE_ENABLED=False):
             first, count = self.answer()
             second, second_count = self.answer()
-        self.assertEqual((count, second_count), (5, 5))
+        self.assertEqual((count, second_count), (4, 4))
         self.assertEqual(first["metrics"]["response_cache"], "disabled")
 
     def test_benchmark_uses_ephemeral_account_and_writes_private_cold_hit_report(self):

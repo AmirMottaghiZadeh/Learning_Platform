@@ -347,15 +347,18 @@ class GroundingTests(SimpleTestCase):
 
 
     @patch.object(services, "chat")
-    def test_unverified_or_invented_evidence_cannot_trigger_early_stop(self, chat):
-        chat.side_effect = [({"items": [self.item()]}, {}),
-                            ({"supported": [], "sufficient": True, "answer_source_ids": ["P1"]}, {})]
+    def test_unknown_citation_cannot_complete_the_outline_answer(self, chat):
+        chat.return_value = ({"complete": True, "items": [{**self.item(), "source_id": "P999"}]}, {})
         self.assertEqual(services._explain_batch("luna", "درمان", [passage()], [], lambda _: None), ([], []))
+        chat.assert_called_once()
 
     @patch.object(services, "chat")
-    def test_unsupported_explanation_is_not_rendered(self, chat):
-        chat.side_effect = [({"items": [self.item()]}, {}), (self.decision(supported=(), sufficient=False, answer=()), {})]
-        self.assertEqual(services._explain_batch("luna", "درمان", [passage()], [], lambda _: None), ([], []))
+    def test_cited_writer_summary_is_published_without_review(self, chat):
+        chat.return_value = ({"complete": True, "items": [self.item()]}, {})
+        items, ids = services._explain_batch("luna", "درمان", [passage()], [], lambda _: None)
+        self.assertEqual(ids, ["P1"])
+        self.assertEqual(items[0]["summary_fa"], self.item()["summary_fa"])
+        chat.assert_called_once()
 
 
 

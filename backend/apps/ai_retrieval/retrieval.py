@@ -28,7 +28,7 @@ from apps.ai_lab.provider import ProviderError
 from apps.ai_lab.retrieval import Passage
 from apps.uptodate import services as uptodate
 from apps.uptodate.search_catalog import SearchCatalog, normalize
-from . import embeddings, evidence, indexing, vectors
+from . import embeddings, evidence, indexing, regimens, vectors
 from .models import RetrievalHead, SearchAlias, SearchChunk
 from .chunking import token_count
 from .query_terms import query_text
@@ -471,6 +471,9 @@ class HybridRetriever:
             chosen.append(row); total_tokens += row.token_count
         supplemented = 0
         if (settings.AI_LAB_HYBRID_REGIMEN_ENRICHMENT and lookup_kind == "topic"
+                and not (settings.AI_LAB_SOURCE_CONTEXT_ENABLED and question_profile
+                         and question_profile["regimen_requested"] and question_profile["conditions"]
+                         and settings.AI_LAB_SOURCE_CONTEXT_DOSE_DRUGS > 0)
                 and not lexical.first_line_without_regimen(question or query)
                 and intent in {"treatment", "drug_therapy"}):
             capacity = min(2, max(0, settings.AI_LAB_HYBRID_TOP_K-1))
@@ -499,7 +502,9 @@ class HybridRetriever:
             passages, source_audit = source_context.expand(self, passages, question or query, query,
                 audience=audience, intent=intent, concepts=concept_terms(query, intent), question_profile=question_profile)
         expanded = passages
-        passages, focus = evidence.focus_passages(expanded, question or query, query,
+        drugs = source_audit.get("regimen_drugs", [])
+        regimen_roles = regimens.regimen_roles(expanded, drugs, question_profile, query, audience) if drugs else {}
+        passages, focus = evidence.focus_passages(expanded, question or query, query, regimen_roles=regimen_roles,
             lookup_kind=lookup_kind, audience=audience, intent=intent, keywords=keywords, question_profile=question_profile)
         if original_evidence:
             passages = evidence.retain_with_context(expanded, original_evidence | {p.id for p in passages})

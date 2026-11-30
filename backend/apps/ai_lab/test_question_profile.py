@@ -141,7 +141,7 @@ class ProfileAgentTests(SimpleTestCase):
         self.assertEqual(r.search.call_args.kwargs["lookup_kind"], "topic")
         self.assertEqual(r.search.call_args.kwargs["intent"], "emergency_care")
         self.assertEqual(r.search.call_args.kwargs["question_profile"], value)
-        self.assertEqual(verify.call_args.args[2]["question_profile"], value)
+        verify.assert_not_called()
         part = result["parts"][0]
         self.assertEqual(part["status"], "answered")
         self.assertIn("immediate_actions", part["requirements"])
@@ -161,7 +161,7 @@ class ProfileAgentTests(SimpleTestCase):
         second = r.search.call_args_list[1].kwargs
         self.assertEqual(second["question_profile"], initial)
         self.assertEqual(second["audience"], "adult")
-        self.assertEqual(verify.call_args.args[2]["question_profile"], initial)
+        verify.assert_not_called()
         self.assertNotIn("drug_regimen", result["parts"][0]["requirements"])
 
     def test_an_empty_first_case_query_can_be_repaired_within_the_existing_round_limit(self):
