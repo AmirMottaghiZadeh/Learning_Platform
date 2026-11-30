@@ -402,12 +402,21 @@ class SourceContext:
             self.r.scope.related.pop(identifier,None)
 
     def complete_regimens(self, catalog, limit):
-        parents = {}
+        parents, priorities = {}, {}
+        indications = [normalize(c["name"]) for c in self.profile["conditions"] if c["status"] != "excluded"]
+        population = lexical.scope_words(" ".join((self.query, *self.profile["constraints"]))) & {"pregnancy", "nonpregnant"}
         for passage in self.result.values():
             if passage.media or "drug information" in passage.title.lower():
                 continue
-            for name in regimens.treatment_drugs(passage, catalog, CLASS_FOLLOW):
-                parents.setdefault(name, passage)
+            names = dict.fromkeys(regimens.treatment_drugs(passage, catalog, CLASS_FOLLOW))
+            if not names:
+                continue
+            scoped = lexical.scope_words(" ".join((passage.title, *passage.heading_path, passage.text)))
+            for name in names:
+                priority = (population == {"pregnancy"} and regimens.uses_adult_regimen(passage, " ".join(name), indications),
+                            bool(population and population <= scoped), bool(evidence.RECOMMENDATION.search(passage.text)))
+                if name not in parents or priority > priorities[name]:
+                    parents[name], priorities[name] = passage, priority
 
         names = [" ".join(name) for name in parents]
         explicit = self.profile.get("medications", ()) if self.profile["kind"] == "drug_question" else ()
@@ -422,7 +431,8 @@ class SourceContext:
         if remaining <= 0:
             return
         candidates = {}
-        for name, parent in parents.items():
+        for name in sorted(parents, key=priorities.get, reverse=True):
+            parent = parents[name]
             if all((" ".join(name), part) in parts for part in regimens.PARTS):
                 continue
             editions = catalog[name]

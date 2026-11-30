@@ -8,8 +8,8 @@ from .chunking import source_metadata
 
 
 ROUTE = re.compile(r"\b(?:oral(?:ly)?|intravenous(?:ly)?|intramuscular(?:ly)?|subcutaneous(?:ly)?|topical(?:ly)?|inhaled|rectal|intranasal|IV|IM|PO|SC)\b", re.I)
-INTERVAL = re.compile(r"\b(?:daily|weekly|monthly|once|twice|every\s+\d+|single dose|at bedtime|as needed|q\d+h|bid|tid|qid)\b", re.I)
-DURATION = re.compile(r"\b(?:for\s+(?:\d+(?:\s*(?:to|[-–])\s*\d+)?|one|two|three|four|five|six|seven|ten)\s+(?:days?|weeks?|months?)|single dose|one.time dose|until\b|indefinitely|lifelong)\b", re.I)
+INTERVAL = re.compile(r"\b(?:daily|weekly|monthly|once|twice|(?:three|four|\d+) times (?:a |per )?(?:day|week)|every\s+\d+|single dose|at bedtime|as needed|q\d+h|bid|tid|qid)\b", re.I)
+DURATION = re.compile(r"\b(?:(?:for\s+|duration(?: of (?:therapy|treatment))?\s*:\s*)(?:\d+(?:\s*(?:to|[-–])\s*\d+)?|one|two|three|four|five|six|seven|ten)\s+(?:days?|weeks?|months?)|single dose|one.time dose|until\b|indefinitely|lifelong)\b", re.I)
 PARTS = frozenset(("amount", "route", "interval", "duration"))
 REGIMEN_CUE = re.compile(lexical.REGIMEN_HEADING + r"|\b(?:initial|titration|daily|once|twice|every|oral|intravenous)\b", re.I)
 CONCENTRATION = re.compile(r"\b(?:contains?|available as|supplied as|concentration of)\b", re.I)
@@ -58,7 +58,7 @@ def treatment_drugs(passage, catalog, class_follow):
     path = " > ".join(passage.heading_path) or passage.section
     if re.search(r"to avoid|contraindicat|interaction|adverse effect", path, re.I):
         return
-    therapy_section = bool(re.search(r"therap|treat|regimen|pharmacolog|first.line|medication selection", path, re.I))
+    therapy_section = bool(re.search(r"therap|treat|dosing|regimen|pharmacolog|first.line|medication selection", path, re.I))
     for sentence in re.split(r"(?<=[.;!?])\s+|\n", passage.text):
         # Keep the preferred option before "over", but never promote its comparator.
         sentence = re.split(r"\bover\b", sentence, maxsplit=1, flags=re.I)[0] if re.search(r"\bprefer", sentence, re.I) else sentence

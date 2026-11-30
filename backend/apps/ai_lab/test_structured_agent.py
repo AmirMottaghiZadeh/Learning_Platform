@@ -234,3 +234,15 @@ class StructuredAgentTests(SimpleTestCase):
                      "For herpes zoster in pregnancy do not use FixtureA at the standard adult dose.",
                      "For herpes zoster in pregnancy use FixtureB at the standard adult dose."):
             self.assertFalse(matched(replace(source, text=text)))
+
+    def test_gram_amount_and_separate_duration_line_are_available_for_the_same_indication(self):
+        from apps.ai_retrieval.regimens import regimen_roles
+        value = profile(kind="drug_question", objectives=["dose"], regimen_requested=True,
+                        medications=["Fixturemed"], conditions=[{"name": "ConditionY", "status": "reported"}],
+                        constraints=[])
+        dose = replace(reference(1, "Oral: 1 g three times a day."), title="Fixturemed: Drug information",
+                       heading_path=("Dosing: Adult", "ConditionY"))
+        duration = replace(dose, id="P2", text="Duration: 7 days.")
+        roles = regimen_roles([dose, duration], ["fixturemed"], value)
+        self.assertEqual(roles[dose.id], {("fixturemed", part) for part in ("amount", "route", "interval")})
+        self.assertEqual(roles[duration.id], {("fixturemed", "duration")})
