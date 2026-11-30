@@ -14,6 +14,7 @@ import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 
+from django.conf import settings
 from django.core.management.base import CommandError
 from django.utils import timezone
 
@@ -114,3 +115,59 @@ def rows(conn, sql, params=(), batch=200):
             return
         for row in chunk:
             yield dict(zip(cols, row))
+
+
+# -- moving a file to the server through the Object Storage bucket -----------
+#
+# The backend container has no folder the laptop can copy into, so a reference
+# file travels through the Runflare bucket the app already uses for offline
+# packages (settings OFFLINE_S3_*): exported and uploaded on the laptop, then
+# named as `s3://<bucket>/<key>` on the server and downloaded by the import.
+
+
+def _s3_client():
+    import boto3
+    from botocore.config import Config
+
+    return boto3.client(
+        "s3",
+        endpoint_url=getattr(settings, "OFFLINE_S3_ENDPOINT_URL", "") or None,
+        aws_access_key_id=getattr(settings, "OFFLINE_S3_ACCESS_KEY_ID", "") or None,
+        aws_secret_access_key=getattr(settings, "OFFLINE_S3_SECRET_ACCESS_KEY", "") or None,
+        region_name=getattr(settings, "OFFLINE_S3_REGION", "") or None,
+        config=Config(
+            signature_version="s3v4",
+            s3={"addressing_style": getattr(settings, "OFFLINE_S3_ADDRESSING_STYLE", "path")},
+        ),
+    )
+
+
+def upload_to_bucket(path, key: str) -> str:
+    """Puts a local file under `key` in OFFLINE_S3_BUCKET (after OFFLINE_S3_PREFIX)
+    and returns the `s3://bucket/key` URL the server's import takes."""
+    bucket = getattr(settings, "OFFLINE_S3_BUCKET", "")
+    if not bucket:
+        raise CommandError("OFFLINE_S3_BUCKET is not set, so there is no bucket to upload to.")
+    full_key = (getattr(settings, "OFFLINE_S3_PREFIX", "") or "") + key.lstrip("/")
+    _s3_client().upload_file(str(path), bucket, full_key)
+    return f"s3://{bucket}/{full_key}"
+
+
+def download_from_bucket(url: str, dest: Path) -> Path:
+    """Downloads an `s3://bucket/key` file to `dest` and returns it."""
+    if not url.startswith("s3://"):
+        raise CommandError(f"Not an s3:// URL: {url}")
+    bucket, _, key = url[len("s3://"):].partition("/")
+    if not bucket or not key:
+        raise CommandError(f"s3:// URL needs a bucket and a key: {url}")
+    dest = Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    _s3_client().download_file(bucket, key, str(dest))
+    return dest
+
+
+def local_file(source, dest_dir: Path):
+    """`source` as a local path, downloading it first when it is an s3:// URL."""
+    if str(source).startswith("s3://"):
+        return download_from_bucket(str(source), Path(dest_dir) / Path(str(source)).name)
+    return Path(source)

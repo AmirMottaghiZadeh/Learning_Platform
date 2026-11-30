@@ -64,9 +64,12 @@ def export(conn):
     return counts
 
 
-def load(conn, meta, *, prune=False, log=print):
+def load(conn, meta, *, prune=False, reset=False, log=print):
     """Upserts the file's questions (matched on `source_id`) and replaces, for
     every (drug, section, language) in the file, that group of shared study facts.
+    With `reset`, every bank question already on this database is deleted first,
+    so the bank ends up holding exactly the file's questions; shared study facts
+    are left alone unless the file carries some for that drug/section/language.
     With `prune`, bank questions from study_content that are not in the file,
     and fact groups of drugs/sections the file does not mention, are deleted.
     Everything runs in one transaction. Returns a summary dict."""
@@ -75,6 +78,8 @@ def load(conn, meta, *, prune=False, log=print):
     missing = set()
     with transaction.atomic():
         # -- questions
+        if reset:
+            summary["question reset (deleted first)"] = BankQuestion.objects.all().delete()[0]
         existing = {q.source_id: q.pk for q in BankQuestion.objects.filter(source_id__isnull=False).only("pk", "source_id")}
         created = updated = skipped = 0
         seen = set()

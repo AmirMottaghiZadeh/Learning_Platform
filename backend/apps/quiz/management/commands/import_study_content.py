@@ -44,6 +44,9 @@ TOPIC_TO_FIELD = {
     "indication": "indication",
     "mechanism": "mechanism",
     "adverse_effect": "adverse_effect",
+    "adverse_common": "adr_common",
+    "adverse_serious": "adr_serious",
+    "dosing": "dosing",
     "contraindication": "contra_boxed",
     "interaction": "interaction",
     "class_level": "class_level",
@@ -60,6 +63,11 @@ class Command(BaseCommand):
         parser.add_argument("--source", default=DEFAULT_SOURCE, help=f"Path to study_content.db (default: {DEFAULT_SOURCE}).")
         parser.add_argument("--statuses", default=DEFAULT_STATUSES, help="Comma list of statuses to import.")
         parser.add_argument("--dry-run", action="store_true", help="Read and report, then roll back.")
+        parser.add_argument(
+            "--replace-facts",
+            action="store_true",
+            help="Also delete this database's shared study facts when the file carries no flashcards for them.",
+        )
 
     def handle(self, *args, **options):
         source = Path(options["source"])
@@ -70,6 +78,7 @@ class Command(BaseCommand):
 
         conn = sqlite3.connect(f"file:{source}?mode=ro", uri=True)
         conn.row_factory = sqlite3.Row
+        cards_in_file = conn.execute(f"SELECT COUNT(*) FROM flashcard WHERE status IN ({marks})", statuses).fetchone()[0]
         ingredients = {i.rxcui: i.id for i in Ingredient.objects.only("id", "rxcui")}
         missing = set()
         stats = {"questions": 0, "facts": 0, "cards": 0, "skipped_no_ingredient": 0, "skipped_bad": 0}
@@ -77,7 +86,12 @@ class Command(BaseCommand):
         try:
             with transaction.atomic():
                 BankQuestion.objects.all().delete()
-                StudyFact.objects.all().delete()
+                # A file built from questions alone must not take the shared
+                # study facts with it; only --replace-facts or a file that
+                # actually carries flashcards replaces them.
+                keep_facts = cards_in_file == 0 and not options["replace_facts"]
+                if not keep_facts:
+                    StudyFact.objects.all().delete()
 
                 # -- questions
                 questions = []
@@ -130,6 +144,8 @@ class Command(BaseCommand):
 
         if missing:
             self.stdout.write(self.style.WARNING(f"No Ingredient for rxcui: {sorted(missing)[:10]}{' ...' if len(missing) > 10 else ''}"))
+        if keep_facts:
+            self.stdout.write("shared study facts kept: the file carries no flashcards (use --replace-facts to clear them).")
         self.stdout.write(self.style.SUCCESS(
             "import_study_content %s: %d questions, %d flashcards -> %d facts, skipped %d (no ingredient) + %d (unmapped/invalid)"
             % ("(dry-run)" if options["dry_run"] else "done", stats["questions"], stats["cards"], stats["facts"],

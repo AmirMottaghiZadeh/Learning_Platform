@@ -279,26 +279,40 @@ python manage.py import_study_content --dry-run
 python manage.py import_study_content
 #    یا از پوشهٔ پایپلاین: python3 10_import_to_pharmenta.py [--dry-run] [--statuses verified,approved] [--export]
 
-# ۲) روی لپ‌تاپ: فایل قابل‌حمل
-python manage.py export_study_content_db          # → /home/amir/Documents/pharmenta-reference-data/study_content.db
+# ۲) روی لپ‌تاپ: فایل قابل‌حمل و آپلود آن روی باکت
+python manage.py export_study_content_db --upload
+#    → /home/amir/Documents/pharmenta-reference-data/study_content.db
+#    → uploaded: s3://<OFFLINE_S3_BUCKET>/reference/study_content.db
+#    بدون --upload فقط فایل محلی ساخته می‌شود و باید خودتان روی دیسک سرویس بگذارید.
 
-# ۳) روی سرور، بعد از رساندن فایل
-python manage.py import_study_content_db --source <مسیر>/study_content.db --dry-run
-python manage.py import_study_content_db --source <مسیر>/study_content.db
+# ۳) روی سرور (کنسول سرویس بک‌اند): اول آزمایش، بعد ایمپورت واقعی
+python manage.py import_study_content_db --source s3://<bucket>/reference/study_content.db --reset --dry-run
+python manage.py import_study_content_db --source s3://<bucket>/reference/study_content.db --reset
+#    فایلی که روی دیسک سرویس گذاشته‌اید هم می‌شود: --source /data/study_content.db
 ```
+
+`--reset` همان «حذف سوالات قدیمی، بعد ایمپورت» است: همهٔ `BankQuestion`های بانک
+(هر سؤالی، از هر بیلد قبلی) داخل همان تراکنش ایمپورت پاک می‌شوند و بعد سؤال‌های
+فایل نوشته می‌شوند؛ اگر ایمپورت شکست بخورد، حذف هم برمی‌گردد و بانک قبلی سالم
+می‌ماند. نکته‌های آموزشی (`StudyFact`) را `--reset` پاک نمی‌کند؛ فقط آن گروه‌هایی
+که فایل واقعاً برایشان داده دارد جایگزین می‌شوند — پس فایلی که فلش‌کارت ندارد
+فلش‌کارت‌های سرور را از بین نمی‌برد.
 
 | دستور | گزینه | کار |
 |---|---|---|
 | `import_study_content` | `--source` | پیش‌فرض `/home/amir/Documents/openfda/study_content/study_content.db` |
 | | `--statuses` | وضعیت‌های واردشونده؛ پیش‌فرض `draft,verified,approved` |
 | | `--dry-run` | — |
+| | `--replace-facts` | نکته‌های آموزشی فعلی را هم پاک می‌کند (پیش‌فرض: وقتی فایل فلش‌کارت ندارد، دست‌نخورده می‌مانند) |
 | `export_study_content_db` | `--out` | پیش‌فرض `/home/amir/Documents/pharmenta-reference-data` |
-| `import_study_content_db` | `--source` (الزامی)، `--dry-run`، `--prune` | — |
+| | `--upload` | آپلود روی باکت `OFFLINE_S3_*` زیر `reference/` و چاپ نشانی `s3://` |
+| `import_study_content_db` | `--source` (الزامی؛ مسیر محلی یا `s3://bucket/key`)، `--dry-run`، `--prune`، `--reset` | — |
 
 **تفاوت رفتار:**
-- **`import_study_content`:** جدول‌های سؤال و نکتهٔ آموزشی را **کاملاً جایگزین** می‌کند.
+- **`import_study_content`:** جدول سؤال را **کاملاً جایگزین** می‌کند؛ نکته‌های آموزشی را فقط وقتی جایگزین می‌کند که فایل فلش‌کارت داشته باشد (یا `--replace-facts`).
 - **`import_study_content_db`:** اضافه یا به‌روزرسانی می‌کند؛ سؤال‌ها با شناسهٔ پایپلاین و نکته‌های آموزشی به‌صورت گروه «دارو، بخش، زبان».
   - داروها با RxCUI تطبیق داده می‌شوند. داروی ناموجود روی سرور رد و گزارش می‌شود.
+  - `--reset` بانک سؤال سرور را پیش از نوشتن خالی می‌کند؛ بدون آن سؤال‌های بیلد قبلی که شناسه‌شان در فایل نیست باقی می‌مانند (یا با `--prune` حذف می‌شوند).
   - کل کار در یک تراکنش است.
 
 ## UpToDate

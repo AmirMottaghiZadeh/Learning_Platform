@@ -9,6 +9,7 @@ COUNT_CHOICES = [5, 10, 15, 20]
 # Question topics from the study_content pipeline that are not card sections.
 EXTRA_QUESTION_TOPICS = [
     ("adverse_effect", "عوارض جانبی", "Adverse effects", "caution"),
+    ("dosing", "دوز بندی", "Dosing", "info"),
     ("class_level", "مقایسه در گروه دارویی", "Within the drug class", "info"),
     ("pregnancy", "بارداری و شیردهی", "Pregnancy and lactation", "special"),
     ("counseling", "مشاوره به بیمار", "Patient counseling", "info"),
