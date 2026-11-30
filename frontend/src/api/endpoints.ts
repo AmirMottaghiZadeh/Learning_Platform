@@ -42,6 +42,8 @@ import {
   UptodateSearchPage,
   UptodateSearchResult,
   UptodateSearchSuggestion,
+  IranDrugBrand,
+  IranDrugBrandPage,
   AtcPlanConfig,
   AtcPlanGroup,
   AtcPlanPreview,
@@ -170,6 +172,20 @@ export const meApi = {
 // --- Quiz -----------------------------------------------------------
 
 export type SearchPageArgs = { limit?: number; offset?: number; section?: string; signal?: AbortSignal };
+
+/** Iranian market brands (IFDA stock data): brand, generic name, supplier. */
+export const iranBrandsApi = {
+  list: ({ search = "", ingredient = "", page = 1, pageSize = 30, signal }: {
+    search?: string; ingredient?: string; page?: number; pageSize?: number; signal?: AbortSignal;
+  } = {}) =>
+    apiClient
+      .get<IranDrugBrandPage>("/drugs/brands/", { signal, params: { search, ingredient, page, page_size: pageSize } })
+      .then((r) => r.data),
+  byDrug: (slug: string, signal?: AbortSignal) =>
+    apiClient
+      .get<{ ingredient: string; count: number; results: IranDrugBrand[] }>(`/drugs/brands/by-drug/${slug}/`, { signal })
+      .then((r) => r.data),
+};
 
 export const uptodateApi = {
   search: (search: string, limit = 25) =>

@@ -14,6 +14,8 @@ the screen reads. The full shape repeats every summary already in
 `lesson_sections` and adds the raw label text.
 """
 
+import re
+
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
@@ -22,6 +24,7 @@ from .models import (
     AtcCode,
     Ingredient,
     IngredientProfileSection,
+    IranDrugBrand,
 )
 
 
@@ -195,3 +198,55 @@ class LessonDrugSerializer(IngredientDetailSerializer):
     @extend_schema_field(LessonDrugSectionSerializer(many=True))
     def get_sections(self, obj):
         return super().get_sections(obj)
+
+
+_BRAND_FORM_RE = re.compile(
+    r"\b(TABLET|CAPSULE|INJECTION|SOLUTION|SUSPENSION|CREAM|OINTMENT|GEL|SUPPOSITORY|"
+    r"SUPPOSITORIES|SYRUP|DROPS|SPRAY|POWDER|GRANULE|GRANULES|PATCH|INHALER|AEROSOL|"
+    r"EMULSION|LOTION|SHAMPOO|TINCTURE|ELIXIR|LOZENGE|PASTE|FOAM|SACHET|VIAL|AMPOULE|"
+    r"CONCENTRATE|SYRINGE|PEN|PESSARY|SUPP)\b",
+    re.I,
+)
+
+
+def _split_name(value):
+    """(clean name, dosage form and strength) for display.
+
+    The IFDA strings pack the product name, its form, route and strength into
+    one cell: "DEMETIC   INJECTION PARENTERAL 5 mg/1mL 2 mL". The app renders
+    the name as a heading and the form as a caption, so they are split here
+    instead of breaking the layout on the client.
+    """
+    text = re.sub(r"\s+", " ", str(value or "")).strip()
+    match = _BRAND_FORM_RE.search(text)
+    if not match:
+        return text, ""
+    return text[: match.start()].strip(" ,-"), text[match.start():].strip(" ,-")
+
+
+class IranDrugBrandSerializer(serializers.ModelSerializer):
+    brand = serializers.SerializerMethodField()
+    form = serializers.SerializerMethodField()
+    generic = serializers.SerializerMethodField()
+    strength = serializers.SerializerMethodField()
+
+    class Meta:
+        model = IranDrugBrand
+        fields = (
+            "id", "product_row", "code", "brand", "form", "generic", "strength",
+            "generic_name", "brand_name", "company",
+            "ingredient_name", "ingredient_rxcui", "match_status", "stock",
+            "shortage_universities", "supply_status", "source_date",
+        )
+
+    def get_brand(self, obj):
+        return _split_name(obj.brand_name)[0]
+
+    def get_form(self, obj):
+        return _split_name(obj.brand_name)[1]
+
+    def get_generic(self, obj):
+        return _split_name(obj.generic_name)[0]
+
+    def get_strength(self, obj):
+        return _split_name(obj.generic_name)[1]

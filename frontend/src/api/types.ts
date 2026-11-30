@@ -837,3 +837,34 @@ export type AppAnnouncement = {
 };
 
 export type AnnouncementEvent = "seen" | "click" | "dismiss";
+
+/** One row of the IFDA weekly stock list: a product on the Iranian market. */
+export interface IranDrugBrand {
+  id: number;
+  product_row: number;
+  code: string;
+  /** the product name only ("DEMETIC"), split from its form by the API */
+  brand: string;
+  /** dosage form, route and strength ("INJECTION PARENTERAL 5 mg/1mL 2 mL") */
+  form: string;
+  /** generic name without the form tail */
+  generic: string;
+  strength: string;
+  generic_name: string;
+  brand_name: string;
+  company: string;
+  ingredient_name: string;
+  ingredient_rxcui: string;
+  match_status: string;
+  stock: string;
+  shortage_universities: string;
+  supply_status: string;
+  source_date: string;
+}
+
+export interface IranDrugBrandPage {
+  count: number;
+  next: string | null;
+  previous: string | null;
+  results: IranDrugBrand[];
+}

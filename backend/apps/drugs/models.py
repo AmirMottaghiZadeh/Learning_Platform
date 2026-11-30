@@ -221,3 +221,36 @@ class IngredientProfileSection(models.Model):
     @property
     def has_summary(self):
         return bool((self.summary_fa or "").strip() or (self.summary_en or "").strip())
+
+
+class IranDrugBrand(models.Model):
+    """A product of the Iranian market, from the IFDA weekly stock list.
+
+    Rows come from the standalone ``iran_drug_brands.db`` built by
+    ``tools/export_iran_brands.py`` and are loaded by
+    ``manage.py import_iran_brands``. ``ingredient_name``/``ingredient_rxcui``
+    tie the brand to the clinical profile of the same active ingredient.
+    """
+
+    product_row = models.PositiveIntegerField(unique=True, help_text="Row id in the source workbook.")
+    code = models.CharField(max_length=32, blank=True, db_default="")
+    generic_name = models.CharField(max_length=400, db_index=True, blank=True, db_default="")
+    brand_name = models.CharField(max_length=400, db_index=True, blank=True, db_default="")
+    company = models.CharField(max_length=255, db_index=True, blank=True, db_default="")
+    ingredient_name = models.CharField(max_length=255, db_index=True, blank=True, db_default="")
+    ingredient_rxcui = models.CharField(max_length=16, blank=True, db_default="")
+    match_status = models.CharField(max_length=24, blank=True, db_default="")
+    stock = models.CharField(max_length=32, blank=True, db_default="")
+    shortage_universities = models.CharField(max_length=32, blank=True, db_default="")
+    supply_status = models.CharField(max_length=64, blank=True, db_default="")
+    source_date = models.CharField(max_length=16, blank=True, db_default="")
+
+    class Meta:
+        ordering = ["brand_name", "generic_name"]
+        indexes = [
+            models.Index(fields=["ingredient_name"], name="drugs_brand_ingredient_idx"),
+            models.Index(fields=["ingredient_rxcui"], name="drugs_brand_rxcui_idx"),
+        ]
+
+    def __str__(self):
+        return f"{self.brand_name} ({self.company})"

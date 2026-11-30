@@ -28,6 +28,7 @@ export function LessonsScreen() {
   const [openCategory, setOpenCategory] = useState<string | null>(null);
   const [openTopic, setOpenTopic] = useState<string | null>(null);
   const initialQuery = useNav((s) => s.params.query);
+  const navigate = useNav((s) => s.navigate);
   const [q, setQ] = useState(typeof initialQuery === "string" ? initialQuery : "");
   const query = useDebounced(q.trim(), 250);
   const searching = query.length >= 2;
@@ -96,6 +97,46 @@ export function LessonsScreen() {
         ) : null}
       </View>
       </TourTarget>
+
+      {!searching ? (
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => navigate("drugBrands")}
+          style={{ marginBottom: spacing.md }}
+        >
+          <Card
+            style={{
+              flexDirection: row,
+              alignItems: "center",
+              gap: 12,
+              paddingVertical: 16,
+              paddingHorizontal: 16,
+            }}
+          >
+            <View
+              style={{
+                width: 40,
+                height: 40,
+                borderRadius: 14,
+                backgroundColor: colors.accent + "14",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <IconImage name="spec-general" size={20} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <AppText weight="800" size={15}>
+                {isFa ? "برندها" : "Brands"}
+              </AppText>
+              <AppText muted weight="600" size={12} style={{ marginTop: 3, lineHeight: 19 }}>
+                {isFa ? "برندهای دارویی ایران، نام ژنریک و شرکت تأمین‌کننده" : "Iranian drug brands with generic name and supplier"}
+              </AppText>
+            </View>
+            <Chevron color={colors.muted} />
+          </Card>
+        </Pressable>
+      ) : null}
 
       {searching ? (
         <DrugSearchResults hits={hits} loading={hitsLoading && !hits} failed={hitsError} />

@@ -7,6 +7,7 @@ export type ScreenKey =
   | "onboarding"
   | "lessonList"
   | "lessonDetail"
+  | "drugBrands"
   | "mistakes"
   | "statistics"
   | "planning"

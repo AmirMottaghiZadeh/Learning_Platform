@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import React, { useMemo, useRef, useState } from "react";
-import { NativeScrollEvent, NativeSyntheticEvent, Pressable, ScrollView, View } from "react-native";
+import { ActivityIndicator, Modal, NativeScrollEvent, NativeSyntheticEvent, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { TextInput } from "@/components/primitives/TextInput";
 
-import { lessonsApi } from "@/api/endpoints";
+import { iranBrandsApi, lessonsApi } from "@/api/endpoints";
+import { IranDrugBrand } from "@/api/types";
 import { DrugReviewBadge } from "@/components/DrugReviewBadge";
 import { DrugChemistryCard } from "@/components/DrugChemistryCard";
 import { LessonSection } from "@/api/types";
@@ -237,6 +238,14 @@ export function LessonDetailScreen() {
     enabled: !!drugSlug,
   });
 
+  const [brandsOpen, setBrandsOpen] = useState(false);
+  const { data: marketBrands, isLoading: brandsLoading } = useQuery({
+    queryKey: ["iran-brands-drug", drug?.slug],
+    queryFn: () => iranBrandsApi.byDrug(drug!.slug),
+    enabled: !!drug?.slug,
+    staleTime: 10 * 60_000,
+  });
+
   const markRead = useMutation({
     mutationFn: () => lessonsApi.saveProgress(code, { drug_slug: drugSlug, scroll_pct: 100 }),
     onSuccess: () => {
@@ -414,6 +423,35 @@ export function LessonDetailScreen() {
           })
         )}
 
+        {drug ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => setBrandsOpen(true)}
+            style={{ marginTop: 24, backgroundColor: colors.softBg, borderRadius: 16, padding: 16 }}
+          >
+            <View style={{ flexDirection: row, alignItems: "center", justifyContent: "space-between" }}>
+              <AppText weight="800" size={14}>
+                {isFa ? "برندهای دارویی ایران" : "Iranian drug brands"}
+              </AppText>
+              {brandsLoading ? (
+                <ActivityIndicator size="small" color={colors.accent} />
+              ) : (
+                <AppText weight="900" size={13} color={colors.accent}>
+                  {isFa ? `${marketBrands?.count ?? 0} برند` : `${marketBrands?.count ?? 0}`}
+                </AppText>
+              )}
+            </View>
+            <AppText muted weight="600" size={12} style={{ marginTop: 6, lineHeight: 20 }}>
+              {isFa
+                ? "نام برند، نام ژنریک و شرکت تأمین‌کنندهٔ همین دارو در بازار ایران"
+                : "Brand, generic name and supplier of this drug on the Iranian market"}
+            </AppText>
+            <AppText weight="900" size={13} color={colors.accent} style={{ marginTop: 10 }}>
+              {isFa ? "مشاهدهٔ فهرست" : "View the list"}
+            </AppText>
+          </Pressable>
+        ) : null}
+
         <Pressable
           onPress={() => drug && navigate("quiz", { ingredientSlug: drug.slug })}
           style={{
@@ -436,7 +474,99 @@ export function LessonDetailScreen() {
           </AppText>
         </Pressable>
       </ScrollView>
+
+      <BrandsSheet
+        visible={brandsOpen}
+        onClose={() => setBrandsOpen(false)}
+        brands={marketBrands?.results ?? []}
+        drugLabel={drug ? drugName(drug, isFa) : ""}
+      />
     </View>
+  );
+}
+
+/** The Iranian brands of this drug, in a sheet over the lesson. */
+function BrandsSheet({
+  visible,
+  onClose,
+  brands,
+  drugLabel,
+}: {
+  visible: boolean;
+  onClose: () => void;
+  brands: IranDrugBrand[];
+  drugLabel: string;
+}) {
+  const { isFa, row, n } = useLang();
+  const { colors } = useTheme();
+  const height = useWindowDimensions().height;
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <View style={{ flex: 1, justifyContent: "flex-end", alignItems: "center" }}>
+        <Pressable accessible={false} focusable={false} onPress={onClose}
+          style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, backgroundColor: "rgba(22,39,32,0.25)" }} />
+        <View
+          accessibilityViewIsModal
+          onAccessibilityEscape={onClose}
+          style={{
+            width: "100%",
+            maxWidth: 560,
+            height: Math.min(620, height * 0.82),
+            backgroundColor: colors.cardBg,
+            borderTopLeftRadius: 22,
+            borderTopRightRadius: 22,
+            overflow: "hidden",
+          }}
+        >
+          <View style={{ height: 4, width: 36, alignSelf: "center", borderRadius: 2, marginTop: 10, marginBottom: 12, backgroundColor: colors.trackBg }} />
+          <View style={{ flexDirection: row, alignItems: "center", paddingHorizontal: 20, gap: 12 }}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <AppText weight="900" size={15}>
+                {isFa ? "برندهای دارویی ایران" : "Iranian drug brands"}
+              </AppText>
+              <AppText muted weight="600" size={12} style={{ marginTop: 3 }} numberOfLines={1}>
+                {drugLabel} · {isFa ? `${n(brands.length)} برند` : `${n(brands.length)} brands`}
+              </AppText>
+            </View>
+            <Pressable accessibilityRole="button" onPress={onClose} hitSlop={10}>
+              <AppText weight="700" size={18} muted style={{ lineHeight: 22 }}>
+                ×
+              </AppText>
+            </Pressable>
+          </View>
+          <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 32 }} keyboardShouldPersistTaps="handled">
+            {brands.length === 0 ? (
+              <AppText muted weight="600" size={13} style={{ lineHeight: 22 }}>
+                {isFa ? "برای این دارو برندی در بازار ایران ثبت نشده است." : "No Iranian brand is listed for this drug."}
+              </AppText>
+            ) : (
+              brands.map((brand) => (
+                <View key={brand.id} style={{ backgroundColor: colors.softBg, borderRadius: 14, padding: 12, marginBottom: 8 }}>
+                  <AppText weight="800" size={14} style={{ lineHeight: 22 }}>
+                    {brand.brand || brand.brand_name}
+                  </AppText>
+                  {brand.form ? (
+                    <AppText muted weight="600" size={12} style={{ marginTop: 2, lineHeight: 19 }}>
+                      {brand.form}
+                    </AppText>
+                  ) : null}
+                  <View style={{ marginTop: 6, gap: 3 }}>
+                    <AppText size={12.5} style={{ lineHeight: 20 }}>
+                      {isFa ? "نام ژنریک: " : "Generic: "}
+                      {brand.generic || brand.generic_name}
+                    </AppText>
+                    <AppText size={12.5} style={{ lineHeight: 20 }}>
+                      {isFa ? "شرکت تأمین‌کننده: " : "Supplier: "}
+                      {brand.company}
+                    </AppText>
+                  </View>
+                </View>
+              ))
+            )}
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
   );
 }
 

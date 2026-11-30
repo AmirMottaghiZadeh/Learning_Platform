@@ -23,6 +23,7 @@ import { Screen } from "@/components/primitives/Screen";
 import { LessonDetailScreen } from "@/screens/LessonDetailScreen";
 import { LessonListScreen } from "@/screens/LessonListScreen";
 import { LessonsScreen } from "@/screens/LessonsScreen";
+import { DrugBrandsScreen } from "@/screens/DrugBrandsScreen";
 import { DownloadsScreen } from "@/screens/DownloadsScreen";
 import { SettingsScreen } from "@/screens/SettingsScreen";
 import { PlansScreen } from "@/screens/PlansScreen";
@@ -149,6 +150,8 @@ function CurrentScreen() {
       return <LessonListScreen />;
     case "lessonDetail":
       return <LessonDetailScreen />;
+    case "drugBrands":
+      return <DrugBrandsScreen />;
     case "quiz":
       return <QuizScreen />;
     case "profile":
