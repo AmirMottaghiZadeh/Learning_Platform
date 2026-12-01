@@ -176,3 +176,38 @@ class ReviewAITests(TestCase):
         self.assertEqual(res.status_code, 200)
         self.req.refresh_from_db()
         self.assertEqual(self.req.status, SectionEditRequest.STATUS_PENDING)
+
+    def test_auto_apply_builds_and_writes_in_one_call(self):
+        with patch.object(ai_assist, "provider", return_value=(RESULT, {})):
+            res = self.client_for(self.reviewer).post(
+                reverse("data_quality_center:review_sync", args=[self.req.pk]),
+                json.dumps({"auto": True, "apply": True}), content_type="application/json",
+            )
+        self.assertTrue(res.json()["applied"])
+        self.assertEqual(res.json()["target"], "en")
+        self.req.refresh_from_db()
+        self.assertEqual(self.req.after_en, RESULT["summary_en"])
+        self.assertEqual(self.req.after_fa, FA)
+
+    def test_apply_and_approve_writes_the_section(self):
+        with patch.object(ai_assist, "provider", return_value=(RESULT, {})):
+            res = self.client_for(self.approver).post(
+                reverse("data_quality_center:review_sync", args=[self.req.pk]),
+                json.dumps({"auto": True, "apply": True, "approve": True}), content_type="application/json",
+            )
+        self.assertTrue(res.json()["approved"])
+        self.req.refresh_from_db()
+        self.section.refresh_from_db()
+        self.assertEqual(self.req.status, SectionEditRequest.STATUS_APPROVED)
+        self.assertEqual(self.section.summary_fa, FA)
+        self.assertEqual(self.section.summary_en, RESULT["summary_en"])
+
+    def test_apply_and_approve_needs_the_approval_capability(self):
+        with patch.object(ai_assist, "provider", return_value=(RESULT, {})):
+            res = self.client_for(self.reviewer).post(
+                reverse("data_quality_center:review_sync", args=[self.req.pk]),
+                json.dumps({"auto": True, "apply": True, "approve": True}), content_type="application/json",
+            )
+        self.assertFalse(res.json()["ok"])
+        self.req.refresh_from_db()
+        self.assertEqual(self.req.status, SectionEditRequest.STATUS_PENDING)

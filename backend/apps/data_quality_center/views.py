@@ -496,10 +496,22 @@ def review_sync(request, pk):
         target = None
     try:
         if body.get("apply"):
+            if body.get("auto") or target is None:
+                run = ai_assist.sync_for_review(request.user, req)
+                target = run.target
+                text = run.summary_fa if target == "fa" else run.summary_en
+            else:
+                text = body.get("text") or ""
             if target not in {"fa", "en"}:
                 raise services.WorkflowError("زبان مقصد مشخص نشده است.")
-            services.apply_review_sync(req, request.user, target, body.get("text") or "", http_request=request)
-            response = JsonResponse({"ok": True, "applied": True, "target": target})
+            services.apply_review_sync(req, request.user, target, text, http_request=request)
+            approved = False
+            if body.get("approve"):
+                if not access.can_approve(request.user):
+                    raise services.WorkflowError("مجوز تأیید نهایی را ندارید.")
+                services.approve(req, request.user, "هم‌گام‌سازی با AI و تأیید", http_request=request)
+                approved = True
+            response = JsonResponse({"ok": True, "applied": True, "approved": approved, "target": target})
         else:
             run = ai_assist.sync_for_review(request.user, req, target)
             text = run.summary_fa if run.target == "fa" else run.summary_en

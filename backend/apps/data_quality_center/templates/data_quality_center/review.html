@@ -14,6 +14,11 @@
   .rq-wrap { display: flex; align-items: flex-start; gap: 6px; }
   .rq-wrap > .pick { margin-top: 14px; }
   .rq-wrap .rq { flex: 1; min-width: 0; }
+  .rq-wrap .st { font-size: 10.5px; font-weight: 800; margin: 0 4px 6px; padding: 2px 7px; border-radius: 7px; align-self: flex-end; }
+  .rq-wrap .st.busy { color: var(--accent); background: var(--accent-soft); }
+  .rq-wrap .st.ok { color: var(--ok); background: var(--ok-bg); }
+  .rq-wrap .st.bad { color: var(--danger); background: var(--danger-bg); }
+  .rq-wrap.done .rq { opacity: .6; }
   .sync { border: 1px solid var(--line); border-radius: 13px; background: var(--surface-2); padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
   .sync-h { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .sync-h b { font-size: 13px; }
@@ -50,7 +55,8 @@
     <div class="muted" style="font-size: 12.5px">{% if pending %}{{ pending|length|fa_digits }} درخواست منتظر تصمیم شماست{% else %}درخواستی در انتظار نیست{% endif %}</div>
   </div>
   {% if pending %}
-  <form id="bulk-form" method="post" action="{% url 'data_quality_center:review_bulk' %}">
+  <form id="bulk-form" method="post" action="{% url 'data_quality_center:review_bulk' %}"
+        data-sync-url="{% url 'data_quality_center:review_sync' 0 %}">
     {% csrf_token %}
     <div class="bulk-bar">
       <label class="pick-all"><input type="checkbox" id="pick-all" aria-label="انتخاب همه"> همه</label>
@@ -74,6 +80,7 @@
         </div>
         <div class="meta"><span class="ltr">{{ r.requested_by_username }}</span><span>· {{ r.submitted_at|ago }}</span><span style="flex: 1"></span><span style="color: var(--ok); font-weight: 800">+{{ r.added|fa_digits }}</span><span style="color: var(--danger); font-weight: 800">−{{ r.removed|fa_digits }}</span></div>
       </a>
+      <span class="st" data-for="{{ r.pk }}" hidden></span>
     </div>
   {% empty %}
     <div class="empty" style="padding: 30px 10px"><b>همه بررسی شده‌اند</b>درخواست تازه‌ای نیامده.</div>
@@ -120,6 +127,7 @@
           <span class="notes" id="ai-notes"></span>
           <span style="flex: 1"></span>
           <button class="btn approve" type="button" id="ai-apply">اعمال روی درخواست</button>
+          {% if can_approve %}<button class="btn approve" type="button" id="ai-approve">اعمال و تأیید نهایی</button>{% endif %}
           <button class="btn" type="button" id="ai-cancel">انصراف</button>
         </div>
       </div>
@@ -215,14 +223,62 @@
     syncBulk();
   });
   var bulk = document.getElementById("bulk-form");
+  var bulkBtn = null;
+  function markRow(id, text, tone) {
+    var st = document.querySelector('.st[data-for="' + id + '"]');
+    if (!st) return;
+    st.hidden = !text;
+    st.textContent = text || "";
+    st.className = "st" + (tone ? " " + tone : "");
+  }
   if (bulk) bulk.addEventListener("submit", function (e) {
-    var on = picks().filter(function (c) { return c.checked; }).length;
-    if (!on) { e.preventDefault(); return; }
+    var ids = picks().filter(function (c) { return c.checked; }).map(function (c) { return c.value; });
+    if (!ids.length) { e.preventDefault(); return; }
     var act = e.submitter ? e.submitter.value : "";
-    var text = act === "approve"
-      ? "تأیید و اعمال " + on + " درخواست انتخاب‌شده انجام شود؟"
-      : "نسخهٔ زبان مکمل " + on + " درخواست با AI بازسازی شود؟";
-    if (!confirm(text)) e.preventDefault();
+    if (act !== "sync") {
+      if (!confirm("تأیید و اعمال " + ids.length + " درخواست انتخاب‌شده انجام شود؟")) e.preventDefault();
+      return;
+    }
+    // Bulk AI sync runs one request at a time, in place: no page reload,
+    // each row reports its own state as it goes.
+    e.preventDefault();
+    bulkBtn = e.submitter;
+    if (bulkBtn) bulkBtn.disabled = true;
+    var csrf = bulk.querySelector("input[name=csrfmiddlewaretoken]").value;
+    var url = bulk.dataset.syncUrl;
+    var ok = 0, bad = 0, i = 0;
+    function step() {
+      if (i >= ids.length) {
+        if (bulkBtn) bulkBtn.disabled = false;
+        if (!bad) picks().forEach(function (c) { c.checked = false; });
+        syncBulk();
+        var label = document.getElementById("bulk-count");
+        if (label) label.textContent = "پایان: " + ok + " انجام شد" + (bad ? " · " + bad + " ناموفق" : "");
+        return;
+      }
+      var id = ids[i++];
+      markRow(id, "در حال ساخت…", "busy");
+      fetch(url.replace(/\/0\/ai-sync\/$/, "/" + id + "/ai-sync/"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRFToken": csrf, "X-Requested-With": "fetch" },
+        credentials: "same-origin",
+        body: JSON.stringify({ auto: true, apply: true })
+      }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+        .then(function (res) {
+          if (res.j.ok) {
+            ok++;
+            markRow(id, "هم‌گام شد", "ok");
+            var wrap = document.querySelector('.st[data-for="' + id + '"]').closest(".rq-wrap");
+            if (wrap) wrap.classList.add("done");
+          } else {
+            bad++;
+            markRow(id, res.j.error || "نشد", "bad");
+          }
+        })
+        .catch(function () { bad++; markRow(id, "ارتباط قطع شد", "bad"); })
+        .then(step);
+    }
+    step();
   });
 
   // -- AI sync for the open request -----------------------------------------
@@ -258,19 +314,30 @@
         .then(function () { syncBtn.disabled = false; });
     });
 
-    document.getElementById("ai-apply").addEventListener("click", function () {
-      status.textContent = "در حال اعمال…";
-      fetch(url, {
+    function send(body, done) {
+      return fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-CSRFToken": csrf, "X-Requested-With": "fetch" },
         credentials: "same-origin",
-        body: JSON.stringify({ apply: true, target: target, text: box.value })
-      }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
-        .then(function (res) {
-          if (!res.j.ok) { status.textContent = res.j.error || "اعمال نشد."; return; }
-          window.location.reload();
-        })
-        .catch(function () { status.textContent = "اعمال نشد؛ دوباره تلاش کن."; });
+        body: JSON.stringify(body)
+      }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); }).then(done);
+    }
+
+    document.getElementById("ai-apply").addEventListener("click", function () {
+      status.textContent = "در حال اعمال…";
+      send({ apply: true, target: target, text: box.value }, function (res) {
+        if (!res.j.ok) { status.textContent = res.j.error || "اعمال نشد."; return; }
+        window.location.reload();
+      }).catch(function () { status.textContent = "اعمال نشد؛ دوباره تلاش کن."; });
+    });
+
+    var approveBtn = document.getElementById("ai-approve");
+    if (approveBtn) approveBtn.addEventListener("click", function () {
+      status.textContent = "در حال اعمال و تأیید…";
+      send({ apply: true, target: target, text: box.value, approve: true }, function (res) {
+        if (!res.j.ok) { status.textContent = res.j.error || "انجام نشد."; return; }
+        window.location.reload();
+      }).catch(function () { status.textContent = "انجام نشد؛ دوباره تلاش کن."; });
     });
 
     document.getElementById("ai-cancel").addEventListener("click", function () {
