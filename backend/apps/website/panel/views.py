@@ -150,6 +150,10 @@ def dashboard(request):
 
 # -- statistics ------------------------------------------------------------------------
 
+# Jalali weeks start on Saturday; Python's weekday() starts on Monday.
+_WEEKDAY = {5: "شنبه", 6: "یکشنبه", 0: "دوشنبه", 1: "سه‌شنبه", 2: "چهارشنبه", 3: "پنجشنبه", 4: "جمعه"}
+
+
 @panel_required("dashboard.view")
 def stats(request):
     days = {"7": 7, "30": 30, "90": 90}.get(request.GET.get("range"), 30)
@@ -205,11 +209,15 @@ def stats(request):
     stream = [{"day": jalali_format(d), "views": n, "uniques": unique_by_day.get(d, 0),
                "downloads": downloads_by_day.get(d, 0), "w": round(100 * n / peak),
                "uw": round(100 * unique_by_day.get(d, 0) / peak)} for d, n in reversed(recent)]
-    # oldest first for the heat grid, so today sits in the last cell
+    # newest first, so in the right-to-left grid today sits in the top-right
+    # cell and the days run back the way a Persian calendar is read
     heat = []
-    for d, n in recent:
+    for d, n in reversed(recent):
         level = round(100 * n / peak)
-        heat.append({"day": jalali_format(d), "views": n, "level": level,
+        full = jalali_format(d, with_time=False)
+        _, month, day = full.split("/")
+        heat.append({"day": month + "/" + day, "full": full, "num": day, "views": n, "level": level,
+                     "weekday": _WEEKDAY[d.weekday()],
                      "alpha": round(0.10 + 0.85 * level / 100.0, 2), "light": level < 28})
 
     return render_panel(request, "panel/stats.html", {
