@@ -1,8 +1,9 @@
 """Metadata first. Paragraph text is queried only after the model selects headings."""
 from apps.ai_retrieval import source_links
 from apps.billing.enforcement import require_feature
+from apps.core.exceptions import PlatformAPIError
 from apps.uptodate.search_catalog import normalize
-from . import reference_index
+from . import monographs, reference_index
 from .models import ReferenceArticle, ReferenceParagraph, ReferenceSection
 from .provider import ProviderError
 from .retrieval import Passage
@@ -18,6 +19,15 @@ class OutlineReader:
             raise ProviderError("REFERENCE_INDEX_NOT_READY")
         self.articles = {}
         self.sections = {}
+
+    def monographs(self, query, audience):
+        for identifier, title in monographs.title_candidates(self.generation, query, audience):
+            try:
+                require_feature(self.request, "uptodate", item=identifier, consume=False)
+            except PlatformAPIError:
+                continue
+            return [{"id": identifier, "title": title}]
+        return []
 
     def candidates(self, candidates):
         """Resolve formulation directories using stored link metadata, never bodies."""

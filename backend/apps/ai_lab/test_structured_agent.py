@@ -246,3 +246,21 @@ class StructuredAgentTests(SimpleTestCase):
         roles = regimen_roles([dose, duration], ["fixturemed"], value)
         self.assertEqual(roles[dose.id], {("fixturemed", part) for part in ("amount", "route", "interval")})
         self.assertEqual(roles[duration.id], {("fixturemed", "duration")})
+
+    def test_standalone_persian_drug_uses_its_generic_even_when_the_planner_misnames_it(self):
+        for question, generic in [("سیرولیموس", "sirolimus"), ("سيروليموس؟", "sirolimus"),
+                                  ("تاکرولیموس", "tacrolimus")]:
+            with self.subTest(question=question):
+                p = replace(reference(1, "Original labeled indications and administration information."),
+                            title=generic.title() + " (conventional): Drug information")
+                r = self.retriever([p])
+                with patch.object(scoped, "stream_chat", side_effect=[
+                    (self.plan(), {}), ({"content": "اطلاعات دارو از مونوگراف آن. [P1]"}, {})]) as model:
+                    part = agent.answer_hybrid(question, [], None, retriever=r)["parts"][0]
+                r.search.assert_called_once()
+                args, kwargs = r.search.call_args
+                self.assertEqual(args, (generic,))
+                self.assertEqual(kwargs["lookup_kind"], "drug")
+                self.assertEqual(kwargs["question_profile"]["medications"], [generic])
+                self.assertEqual(part["items"][0]["title"], p.title)
+                self.assertEqual(model.call_count, 2)

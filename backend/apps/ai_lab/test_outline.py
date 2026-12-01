@@ -24,6 +24,22 @@ class OutlinePipelineTests(TestCase):
             part, = services.plan_question("دارودرمانی زونا در بارداری", [], [], "luna")
         self.assertEqual(part["requirements"], ["pregnancy", "treatment_selection", "drug_regimen"])
 
+    def test_bare_sirolimus_finds_conventional_monograph_when_planner_and_tags_provide_no_hits(self):
+        self.write_article("3851", fixtures.html(heading="Use: Labeled indications"),
+                           title="Sirolimus (conventional): Drug information")
+        self.build()
+        def model(alias, system, payload, tokens):
+            if system == services.PLAN_PROMPT:
+                return {"queries": []}, {}
+            return self.model(alias, system, payload, tokens)
+        with patch.object(services, "chat", side_effect=model), \
+                patch("apps.ai_lab.outline.require_feature"), \
+                patch.object(services, "search_articles", side_effect=AssertionError("unexpected tag lookup")):
+            part = services.answer("سیرولیموس", "luna", ["uptodate"], [], None)["parts"][0]
+        self.assertEqual(part["queries"], ["sirolimus"])
+        self.assertEqual(part["status"], "answered")
+        self.assertEqual(part["items"][0]["title"], "Sirolimus (conventional): Drug information")
+
     def prepare(self):
         self.write_article('3851', fixtures.html(heading='Treatment'))
         self.build()

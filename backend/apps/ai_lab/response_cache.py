@@ -25,7 +25,7 @@ MAX_PAYLOAD_BYTES = 512000
 def code_signature():
     directory = Path(__file__).parent
     names = ["services.py", "provider.py", "http_transport.py", "retrieval.py", "lexical.py", "selection.py",
-             "reference_index.py", "document.py", "response_cache.py", "outline.py", "hybrid_agent.py", "structured_agent.py", "question_profile.py", "streaming.py", "transport_pool.py"]
+             "reference_index.py", "document.py", "response_cache.py", "outline.py", "hybrid_agent.py", "structured_agent.py", "monographs.py", "question_profile.py", "streaming.py", "transport_pool.py"]
     retrieval = directory.parent / "ai_retrieval"
     return sha256(b"".join((directory / name).read_bytes() for name in names) + b"".join(
         (retrieval / name).read_bytes() for name in ["retrieval.py", "query_terms.py", "scope.py", "evidence.py", "media.py", "media_catalog.py", "embeddings.py", "local_embeddings.py", "chunking.py", "vectors.py", "source_links.py", "source_context.py", "regimens.py"])

@@ -213,6 +213,34 @@ class HybridRetrievalTests(TestCase):
         self.assertEqual({p.article_id for p in ordinary},{"3851"})
         self.assertEqual(pediatric[0].article_id,"3852")
 
+    @override_settings(AI_LAB_TAG_SCOPED_SEARCH=True, AI_LAB_INITIAL_SEARCH_FALLBACK=False)
+    def test_exact_drug_monograph_survives_wrong_tags_and_separate_formulations(self):
+        titles = {"3851": "Sirolimus (conventional): Drug information",
+                  "3852": "Tacrolimus (systemic): Drug information",
+                  "3853": "Sirolimus (topical): Drug information",
+                  "3854": "Sirolimus (conventional): Pediatric drug information"}
+        for identifier, title in titles.items():
+            if identifier in {"3853", "3854"}:
+                self.add_title(identifier)
+            self.write_article(identifier, fixtures.html("Use: Labeled indications",
+                "The original monograph describes this medication and its labeled indications."), title=title)
+        self.build_reference(force=True)
+        call_command("build_hybrid_index", stdout=StringIO())
+        self.generation = RetrievalGeneration.objects.latest("created_at")
+        concept = SearchConcept.objects.create(generation=self.generation, source_id="wrong-tag",
+                                               topic_lists=["3853", "", "", ""])
+        SearchAlias.objects.create(generation=self.generation, concept=concept, alias="sirolimus", weight=10)
+        self.assertEqual(self.retriever().catalog_ids("sirolimus", "general", lookup_kind="drug"), ["3853"])
+        for name, audience, identifier in [("sirolimus", "general", "3851"), ("tacrolimus", "adult", "3852"),
+                                          ("sirolimus", "pediatric", "3854")]:
+            with self.subTest(name=name, audience=audience):
+                retriever = self.retriever()
+                with patch.object(retriever, "semantic_ids", side_effect=AssertionError("unexpected embedding")):
+                    passages, audit = retriever.search(name, audience=audience, lookup_kind="drug")
+                self.assertEqual(audit["scope"]["roots"], [identifier])
+                self.assertTrue(passages)
+                self.assertEqual({p.title for p in passages if not p.media}, {titles[identifier]})
+
     def test_regimen_enrichment_only_reads_a_source_named_medicine_for_the_same_population(self):
         self.write_article("3851",fixtures.html("Summary and Recommendations",
             "For pediatric ConditionY management we suggest Fixturemed with these original source qualifications."),title="Condition reference")

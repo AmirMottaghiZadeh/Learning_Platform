@@ -7,7 +7,7 @@ from django.conf import settings
 from .provider import MODEL_ALIASES, ProviderError, chat, check_deadline, deadline, request_budget
 from .retrieval import search_articles
 from . import telemetry
-from . import lexical
+from . import lexical, monographs
 from . import selection
 from . import response_cache
 
@@ -21,6 +21,7 @@ List only requirements needed to answer what the user asked, including clinicall
 Do not require alternatives, titration, maximum dose or monitoring for every treatment lookup.
 Intent and keywords describe the requested aspect, never a guessed answer, diagnosis, medication choice or dose.
 Do not add drugs, adverse effects or conclusions that the user did not name.
+A standalone drug name requests an overview of the original drug monograph.
 Use drug only for a question about a SPECIFIC medication (such as its adverse effects, dose or properties).
 Use topic for a disease, symptom or treatment of a condition; drug therapy of a condition is still topic.
 Set pediatric only when children are explicitly requested. Otherwise keep the requested audience or general.
@@ -84,6 +85,12 @@ def plan_question(question, history, stages, model):
         if not isinstance(queries, list) or any(not isinstance(q, str) for q in queries):
             raise ProviderError("INVALID_MODEL_OUTPUT")
         queries = list(dict.fromkeys(q.strip()[:140] for q in queries[:2] if q.strip()))
+        name = monographs.bare_name(original)
+        if name and not history:
+            queries = [name]
+            data = {"lookup_kind": "drug", "intent": "general", "audience": "general"}
+        elif name and data.get("lookup_kind") == "drug":
+            queries = [name]
         if queries:
             kind, audience = data.get("lookup_kind", "topic"), data.get("audience", "general")
             if kind not in {"drug", "topic"} or audience not in {"general", "adult", "pediatric", "patient"}:
@@ -271,14 +278,23 @@ def _answer(question, model, history, request, progress, publish, observe):
         explicit_media = media.requested(part["question_fa"])
         if explicit_media:
             queries = list(dict.fromkeys([*(media.catalog_query(query) for query in queries), *queries]))
-        for query in queries:
-            for article in search_articles([query], request, audit):
-                if article["id"] not in seen:
-                    candidates.append(article); seen.add(article["id"])
+        reader = None
+        if part["lookup_kind"] == "drug" and not explicit_media:
+            reader = OutlineReader(request)
+            for query in queries:
+                direct = reader.monographs(query, part["audience"])
+                if direct:
+                    candidates = direct
+                    break
+        if not candidates:
+            for query in queries:
+                for article in search_articles([query], request, audit):
+                    if article["id"] not in seen:
+                        candidates.append(article); seen.add(article["id"])
         if not candidates:
             results.append(result)
             continue
-        reader = OutlineReader(request)
+        reader = reader or OutlineReader(request)
         candidates = reader.candidates(candidates)
         if not candidates:
             results.append(result); continue

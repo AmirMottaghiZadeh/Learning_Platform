@@ -22,7 +22,7 @@ from django.utils.crypto import salted_hmac
 
 from apps.billing.enforcement import require_feature
 from apps.core.exceptions import PlatformAPIError
-from apps.ai_lab import lexical, question_profile as profiles, reference_index, telemetry
+from apps.ai_lab import lexical, monographs, question_profile as profiles, reference_index, telemetry
 from apps.ai_lab.models import ReferenceArticle, ReferenceParagraph
 from apps.ai_lab.provider import ProviderError
 from apps.ai_lab.retrieval import Passage
@@ -163,6 +163,11 @@ class HybridRetriever:
     def _bind_scope(self, query, audience, intent, lookup_kind, profile):
         if self.scope.established:
             return
+        if lookup_kind == "drug":
+            for identifier, _ in monographs.title_candidates(self.generation.source_generation, query, audience):
+                if self.permitted(identifier):
+                    self.scope.bind([identifier])
+                    return
         identifiers = self.catalog_ids(query, audience, intent, lookup_kind, profile)
         roots = self._choose_roots(identifiers, query, audience, lookup_kind, intent, profile)
         fallback = not roots and settings.AI_LAB_INITIAL_SEARCH_FALLBACK
@@ -191,6 +196,10 @@ class HybridRetriever:
         self.scope.bind(roots, fallback=fallback)
 
     def catalog_ids(self, query, audience, intent="general", lookup_kind="topic", question_profile=None):
+        if lookup_kind == "drug" and not settings.AI_LAB_TAG_SCOPED_SEARCH:
+            exact = monographs.title_candidates(self.generation.source_generation, query, audience)
+            if exact:
+                return [identifier for identifier, _ in exact if self.permitted(identifier)]
         words = normalize(query).split()[:12]
         phrases = [" ".join(words[start:start + size]) for size in range(1, len(words)+1)
                    for start in range(len(words)-size+1)]
@@ -281,6 +290,8 @@ class HybridRetriever:
             context = query_context(query, question=question, audience=audience, intent=intent, question_profile=question_profile)
             objectives = question_profile["objectives"] if question_profile else [intent]
             pattern = "|".join(lexical.INTENTS[name][1] for name in dict.fromkeys([intent,*objectives])).replace(r"\b", r"\y")
+            if intent == "general" and lookup_kind == "drug":
+                pattern += "|" + monographs.OVERVIEW_HEADINGS
             if intent in {"treatment", "drug_therapy"}:
                 pattern += "|dosing|dosage|administration|regimen|pharmacologic|summary.*recommendations"
             heading_rows = tagged.annotate(path_text=Cast("heading_path", TextField())).values(

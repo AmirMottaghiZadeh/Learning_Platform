@@ -10,12 +10,13 @@ from apps.ai_retrieval.chunking import token_count
 from apps.ai_retrieval.query_terms import query_text
 from apps.ai_retrieval.retrieval import HybridRetriever
 from apps.uptodate.search_catalog import normalize
-from . import hybrid_agent as agent, lexical, question_profile, telemetry
+from . import hybrid_agent as agent, lexical, monographs, question_profile, telemetry
 from .provider import ProviderError
 from .streaming import stream_chat
 
 
 PLAN_PROMPT = """Interpret the reference question; do NOT answer it. Call search_references exactly once.
+A standalone medication name requests a general overview of its monograph.
 Use a concise English query with the named medical entities, population and requested objective.
 For treatment of a disease in a specific population, name the disease, treatment intent and population together.
 Put the population in constraints as well; use topic lookup unless the user asks about a named drug.
@@ -54,6 +55,8 @@ def missing_facets(passages, profile, query="", *, drugs=(), audience="general",
     missing = []
     for objective in profile["objectives"]:
         pattern = lexical.INTENTS[objective][1] + "|" + lexical.INTENTS[objective][0]
+        if objective == "general" and profile["kind"] == "drug_question":
+            pattern += "|" + monographs.OVERVIEW_HEADINGS
         if objective in {"treatment", "drug_therapy"}:
             present = bool(evidence.RECOMMENDATION.search(text))
         else:
@@ -143,6 +146,13 @@ def answer_scoped(question, history, request, *, progress, publish, observe, on_
     profile = question_profile.for_question(profile, original)
     arguments.pop("retain_source_ids",None)
     query = query_text(arguments.pop("query"))
+    name = monographs.bare_name(original)
+    if name and not history:
+        query, profile = name, monographs.general_profile(name)
+        arguments.update(lookup_kind="drug", audience="general", keywords=[])
+    elif name and profile["kind"] == "drug_question":
+        query, profile = name, {**profile, "medications": [name]}
+        arguments["lookup_kind"] = "drug"
     # Preserve a qualifier that the planner extracted but left out of its short query.
     # Append complete phrases only, including their original negation.
     for qualifier in profile["constraints"]:

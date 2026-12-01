@@ -6,7 +6,7 @@ from django.core.cache import caches
 from django.utils.crypto import salted_hmac
 
 from django.conf import settings
-from . import lexical, question_profile, telemetry
+from . import lexical, monographs, question_profile, telemetry
 from .provider import ProviderError
 from .transport_pool import pooled
 from .streaming import stream_chat
@@ -391,6 +391,13 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
             candidate_profile = arguments.pop("question_profile",None)
             if not queries:
                 profile = question_profile.for_question(candidate_profile, original) if candidate_profile else None
+                name = monographs.bare_name(original)
+                if name and not history:
+                    profile = monographs.general_profile(name)
+                    arguments.update(query=name, lookup_kind="drug", audience="general", keywords=[])
+                elif name and profile and profile["kind"] == "drug_question":
+                    profile = {**profile, "medications": [name]}
+                    arguments.update(query=name, lookup_kind="drug")
                 if profile is not None:
                     arguments["intent"] = profile["objectives"][0]
                     if set(profile["objectives"]) & {"emergency_care","diagnosis","differential"}:
