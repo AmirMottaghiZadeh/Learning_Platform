@@ -27,6 +27,7 @@ ACTIONS = {
     "rejected": ("رد", "danger"),
     "discarded": ("کنار گذاشته شد", "muted"),
     "revert_requested": ("درخواست بازگردانی", "warn"),
+    "ai_synced": ("هم‌گام‌سازی با AI", "spec"),
 }
 
 

@@ -388,3 +388,39 @@ def start_revert(edit, user, reason, *, http_request=None):
         req.save(update_fields=["checks"])
         _event(req, user, ReviewEvent.REVERT_REQUESTED, note=reason, metadata={"edit_id": edit.pk}, http_request=http_request)
         return req
+
+
+def apply_review_sync(req, user, target, text, *, http_request=None):
+    """Puts an AI translation into the lagging column of a pending request.
+
+    Only a reviewer may do this, and only while the request still waits for
+    a decision; the automatic checks are re-run so the panel reflects the
+    new pair. The change is recorded as `ai_synced` in the audit trail, with
+    the reviewer as actor -- the operator's proposal is thereby edited by
+    someone else, and that must stay visible."""
+    _require_capability(user, access.can_review)
+    if target not in {"fa", "en"}:
+        raise WorkflowError("زبان مقصد معتبر نیست.")
+    text = _clean(text)
+    if not text.strip():
+        raise WorkflowError("متن ترجمه خالی است.")
+    with transaction.atomic():
+        req = SectionEditRequest.objects.select_for_update().select_related("section").get(pk=req.pk)
+        if req.status != SectionEditRequest.STATUS_PENDING:
+            raise WorkflowError("فقط درخواست در انتظار تأیید تغییر می‌کند.")
+        if target == "fa":
+            req.after_fa = text
+        else:
+            req.after_en = text
+        section = req.section
+        req.checks = run_checks(section.raw_text, req.before_fa, req.after_fa, req.before_en, req.after_en)
+        req.save(update_fields=["after_fa", "after_en", "checks", "updated_at"])
+        _event(
+            req,
+            user,
+            ReviewEvent.AI_SYNCED,
+            note="نسخهٔ " + ("فارسی" if target == "fa" else "انگلیسی") + " با AI از زبان دیگر بازسازی شد.",
+            metadata={"target": target, "checked": [c.get("key") for c in req.checks]},
+            http_request=http_request,
+        )
+        return req

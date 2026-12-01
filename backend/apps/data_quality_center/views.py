@@ -4,6 +4,7 @@ services.py and the management shell.
 """
 
 import base64
+import json
 from functools import wraps
 
 from django.contrib import messages
@@ -22,7 +23,7 @@ from apps.accounts.access import platform_admin
 from apps.drugs.models import CLINICAL_FIELD_KEYS, Ingredient, IngredientProfileSection
 from apps.drugs.review import with_review_status
 
-from . import access, services
+from . import access, ai_assist, services
 from .selectors import BROWSE_KEYS, QUEUE_FILTERS, browse_query, drug_catalog, filtered_ingredients, queue_rows
 from .checks import run_checks, warning_count, word_diff
 from .labels import FIELD_FA, section_state
@@ -437,12 +438,17 @@ def review_desk(request):
     context = {"pending": pending, "selected": selected}
     if selected:
         section = selected.section
+        fa_changed = (selected.after_fa or "") != (selected.before_fa or "")
+        en_changed = (selected.after_en or "") != (selected.before_en or "")
         context.update({
             "diff": _diffs(selected.before_fa, selected.after_fa, selected.before_en, selected.after_en),
             "other_sources_diff": _request_extra_diff(selected),
             "events": selected.events.all(),
             "drifted": services.request_has_drifted(selected, section),
             "workspace_url": _workspace_url(section.ingredient.slug, section.field),
+            "fa_changed": fa_changed,
+            "en_changed": en_changed,
+            "sync_lang": ai_assist.sync_target(selected),
         })
     return _render(request, "review.html", "review", context)
 
@@ -472,7 +478,80 @@ def review_action(request, pk):
     return redirect("data_quality_center:review")
 
 
-# -- history & audit ----------------------------------------------------------
+@require_POST
+@reviewer_required
+def review_sync(request, pk):
+    """AI rebuilds the language that lags behind in a pending request.
+    Without `apply` it only proposes the text; with `apply` and the
+    reviewer's text it writes that column and re-runs the checks."""
+    req = get_object_or_404(SectionEditRequest.objects.select_related("section__ingredient"), pk=pk)
+    try:
+        body = json.loads(request.body or b"{}")
+        if not isinstance(body, dict):
+            raise ValueError
+    except (ValueError, TypeError):
+        return JsonResponse({"ok": False, "error": "درخواست معتبر نیست."}, status=400)
+    target = body.get("target") or None
+    if target == "auto":
+        target = None
+    try:
+        if body.get("apply"):
+            if target not in {"fa", "en"}:
+                raise services.WorkflowError("زبان مقصد مشخص نشده است.")
+            services.apply_review_sync(req, request.user, target, body.get("text") or "", http_request=request)
+            response = JsonResponse({"ok": True, "applied": True, "target": target})
+        else:
+            run = ai_assist.sync_for_review(request.user, req, target)
+            text = run.summary_fa if run.target == "fa" else run.summary_en
+            response = JsonResponse({"ok": True, "applied": False, "target": run.target, "text": text, "notes": run.notes})
+    except services.WorkflowError as exc:
+        return JsonResponse({"ok": False, "error": str(exc)}, status=409)
+    except ai_assist.AIError as exc:
+        return JsonResponse({"ok": False, "error": str(exc), "code": exc.code}, status=exc.status)
+    response["Cache-Control"] = "private, no-store"
+    return response
+
+
+@require_POST
+@reviewer_required
+def review_bulk(request):
+    """Approve several pending requests at once, or fill their lagging
+    language with AI first. Each request keeps its own transaction and its
+    own event; one failure never hides the rest -- it is named in the
+    summary."""
+    action = request.POST.get("action")
+    ids = [int(i) for i in request.POST.getlist("ids") if i.isdigit()][:40]
+    if not ids:
+        messages.error(request, "هیچ درخواستی انتخاب نشده است.")
+        return redirect("data_quality_center:review")
+    if action not in {"approve", "sync"}:
+        messages.error(request, "اقدام گروهی نامعتبر است.")
+        return redirect("data_quality_center:review")
+    pending = (SectionEditRequest.objects.filter(pk__in=ids, status=SectionEditRequest.STATUS_PENDING)
+               .select_related("section").order_by("pk"))
+    done, skipped = 0, []
+    for req in pending:
+        try:
+            if action == "approve":
+                services.approve(req, request.user, "تأیید گروهی", http_request=request)
+            else:
+                run = ai_assist.sync_for_review(request.user, req)
+                services.apply_review_sync(
+                    req, request.user, run.target,
+                    run.summary_fa if run.target == "fa" else run.summary_en,
+                    http_request=request,
+                )
+            done += 1
+        except (services.WorkflowError, ai_assist.AIError) as exc:
+            skipped.append(f"#{req.pk}: {exc}")
+    label = "تأیید" if action == "approve" else "هم‌گام‌سازی"
+    if done:
+        messages.success(request, f"{done} درخواست با {label} گروهی انجام شد.")
+    if skipped:
+        messages.warning(request, f"{len(skipped)} درخواست انجام نشد — " + "؛ ".join(skipped[:3])
+                         + ("…" if len(skipped) > 3 else ""))
+    first = pending.first()
+    return redirect(f"{reverse('data_quality_center:review')}?id={first.pk}" if first else "data_quality_center:review")
 
 @operator_required
 def history(request):

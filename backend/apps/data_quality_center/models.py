@@ -227,6 +227,7 @@ class ReviewEvent(models.Model):
     REJECTED = "rejected"
     DISCARDED = "discarded"
     REVERT_REQUESTED = "revert_requested"
+    AI_SYNCED = "ai_synced"
     ACTION_CHOICES = [
         (SUBMITTED, "Submitted"),
         (RESUBMITTED, "Resubmitted"),
@@ -236,6 +237,7 @@ class ReviewEvent(models.Model):
         (REJECTED, "Rejected"),
         (DISCARDED, "Discarded"),
         (REVERT_REQUESTED, "Revert requested"),
+        (AI_SYNCED, "Other language synced with AI"),
     ]
 
     request = models.ForeignKey(

@@ -134,3 +134,59 @@ def suggest(user,section,body):
         raise AIError("ویرایش انجام نشد؛ متن شما تغییر نکرد.","DQC_AI_INTERNAL",503) from None
     finally:
         if cache.get(lock)==str(request_id):cache.delete(lock)
+
+
+def sync_target(req):
+    """Which column the reviewer's AI pass should (re)build: the one whose
+    counterpart changed, or -- when both or neither changed -- the shorter
+    one, since that is the one lagging behind."""
+    fa_changed=(req.after_fa or "")!=(req.before_fa or "")
+    en_changed=(req.after_en or "")!=(req.before_en or "")
+    if fa_changed and not en_changed:return "en"
+    if en_changed and not fa_changed:return "fa"
+    fa,en=(req.after_fa or "").strip(),(req.after_en or "").strip()
+    if not fa:return "fa"
+    if not en:return "en"
+    return "en" if len(fa)/max(1,len(en))>1.6 else "fa"
+
+
+@sensitive_variables()
+def sync_for_review(user,req,target=None):
+    """Rebuild one language of a pending request from the other, for the
+    reviewer. The request is not touched here -- the caller shows the text
+    and applies it only if the reviewer accepts."""
+    if not access.can_review(user):raise AIError("مجوز بازبینی ندارید.","FORBIDDEN",403)
+    config=AISettings.objects.filter(pk=1,enabled=True).first()
+    if config is None or not config.encrypted_api_key:raise AIError("ابتدا سرویس ویرایش را در تنظیمات فعال کنید.","DQC_AI_DISABLED",503)
+    if req.status!=SectionEditRequest.STATUS_PENDING:raise AIError("فقط درخواست‌های در انتظار تأیید هم‌گام می‌شوند.","DQC_AI_STATE",409)
+    section=req.section
+    fa,en=req.after_fa or "",req.after_en or ""
+    target=target or sync_target(req)
+    if target not in {"fa","en"}:raise AIError("زبان مقصد معتبر نیست.")
+    source=en if target=="fa" else fa
+    if not source.strip():raise AIError("ستون دیگر خالی است؛ برای ترجمه به متنی در مبدأ نیاز است.","DQC_AI_EMPTY",400)
+    if max(len(fa),len(en))>30000 or len(section.raw_text or "")>90000:raise AIError("متن برای این درخواست بیش از حد بزرگ است.")
+    action="en_to_fa" if target=="fa" else "fa_to_en"
+    instruction="ترجمهٔ دقیق خلاصهٔ بالینی به زبان مقصد؛ همهٔ قیدها، اعداد و محدودیت‌ها حفظ شود."
+    cache=caches["throttle"];rate="dqc-ai:rate:"+str(user.pk)
+    if cache.add(rate,1,3600):count=1
+    else:count=cache.incr(rate)
+    if count>60:raise AIError("سقف درخواست‌های ساعتی ویرایش پر شده است.","DQC_AI_RATE_LIMIT",429)
+    run=AIEditRun.objects.create(section=section,operator=user,model=config.model,action=action,
+        instruction=instruction,target=target,input_digest=snapshot(section,fa,en))
+    try:
+        result,usage=provider(config,{"task":instruction,"action":action,"target":target,"ingredient":section.ingredient.name,
+            "field":section.field,"raw_openfda":section.raw_text,"summary_fa":fa,"summary_en":en})
+        if not isinstance(result,dict) or any(not isinstance(result.get(k),str) for k in ["summary_fa","summary_en","notes"]):
+            raise AIError("خروجی ویرایش معتبر نیست؛ درخواست تغییری نکرد.","DQC_AI_OUTPUT",502)
+        if max(len(result["summary_fa"]),len(result["summary_en"]))>40000 or len(result["notes"])>6000:
+            raise AIError("خروجی ویرایش بیش از حد بزرگ است.","DQC_AI_OUTPUT",502)
+        run.summary_fa=result["summary_fa"] if target=="fa" else fa
+        run.summary_en=result["summary_en"] if target=="en" else en
+        run.notes=result["notes"];run.usage=usage;run.status="complete";run.finished_at=timezone.now();run.save()
+        return run
+    except Exception as error:
+        run.status="failed";run.error_code=error.code if isinstance(error,AIError) else "DQC_AI_INTERNAL"
+        run.finished_at=timezone.now();run.save(update_fields=["status","error_code","finished_at"])
+        if isinstance(error,AIError):raise
+        raise AIError("ویرایش انجام نشد؛ درخواست تغییری نکرد.","DQC_AI_INTERNAL",503) from None
