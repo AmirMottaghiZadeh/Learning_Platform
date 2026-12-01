@@ -14,6 +14,7 @@
     "test:pediatric-dose": "node --test scripts/pediatric-dose/*.test.cjs",
     "test:reference-timing": "node --test scripts/test-reference-timing.cjs",
     "test:reference-answer": "node --test scripts/test-reference-answer.cjs",
+    "test:lesson-text": "node --test scripts/test-lesson-text.cjs",
     "test:input-zoom": "node scripts/test-input-zoom.cjs",
     "test:nav-glyph": "node --test scripts/test-nav-glyph.cjs",
     "test:reference-service-worker": "node --test scripts/test-reference-service-worker.cjs",
