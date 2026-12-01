@@ -185,6 +185,10 @@ class ReviewAITests(TestCase):
             )
         self.assertTrue(res.json()["applied"])
         self.assertEqual(res.json()["target"], "en")
+        # the desk paints the answer in place, so the reply must carry the
+        # written text and the fresh diff for that column
+        self.assertEqual(res.json()["text"], RESULT["summary_en"])
+        self.assertIn("<ins>50 mg daily</ins>", res.json()["diff"]["en"])
         self.req.refresh_from_db()
         self.assertEqual(self.req.after_en, RESULT["summary_en"])
         self.assertEqual(self.req.after_fa, FA)

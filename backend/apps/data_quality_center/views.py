@@ -505,13 +505,24 @@ def review_sync(request, pk):
             if target not in {"fa", "en"}:
                 raise services.WorkflowError("زبان مقصد مشخص نشده است.")
             services.apply_review_sync(req, request.user, target, text, http_request=request)
+            req.refresh_from_db()
             approved = False
             if body.get("approve"):
                 if not access.can_approve(request.user):
                     raise services.WorkflowError("مجوز تأیید نهایی را ندارید.")
                 services.approve(req, request.user, "هم‌گام‌سازی با AI و تأیید", http_request=request)
                 approved = True
-            response = JsonResponse({"ok": True, "applied": True, "approved": approved, "target": target})
+            # The page paints the new text in place from this answer, so the
+            # reviewer sees what was written without a reload.
+            diffs = _diffs(req.before_fa, req.after_fa, req.before_en, req.after_en)
+            response = JsonResponse({
+                "ok": True, "applied": True, "approved": approved, "target": target,
+                "text": req.after_fa if target == "fa" else req.after_en,
+                "diff": {"fa": diffs["fa"], "en": diffs["en"]},
+                "counts": {"fa": [diffs["fa_added"], diffs["fa_removed"]],
+                           "en": [diffs["en_added"], diffs["en_removed"]]},
+                "added": diffs["added"], "removed": diffs["removed"],
+            })
         else:
             run = ai_assist.sync_for_review(request.user, req, target)
             text = run.summary_fa if run.target == "fa" else run.summary_en

@@ -108,29 +108,29 @@
 
     <section class="sync">
       <div class="sync-h">
-        <b>هم‌گام‌سازی زبان</b>
+        <b>زبان مکمل</b>
         {% if fa_changed and not en_changed %}<span class="chip tone-warn">فقط فارسی تغییر کرده</span>
         {% elif en_changed and not fa_changed %}<span class="chip tone-warn">فقط انگلیسی تغییر کرده</span>
         {% elif fa_changed and en_changed %}<span class="chip tone-teal">هر دو زبان تغییر کرده‌اند</span>
         {% else %}<span class="chip">متنی تغییر نکرده</span>{% endif %}
         <span style="flex: 1"></span>
         {% if not drifted %}
-        <button class="btn" type="button" id="ai-sync" data-target="{{ sync_lang }}"
+        <button class="btn approve" type="button" id="ai-sync" data-target="{{ sync_lang }}"
                 data-url="{% url 'data_quality_center:review_sync' selected.pk %}">
-          {% if sync_lang == 'en' %}ساخت نسخهٔ انگلیسی با AI{% else %}ساخت نسخهٔ فارسی با AI{% endif %}
+          {% if sync_lang == 'en' %}ساخت و نوشتن نسخهٔ انگلیسی{% else %}ساخت و نوشتن نسخهٔ فارسی{% endif %}
         </button>
         {% endif %}
       </div>
-      <div id="ai-out" hidden>
-        <textarea class="textarea" id="ai-text" dir="{% if sync_lang == 'en' %}ltr{% else %}rtl{% endif %}"></textarea>
+      <p class="faint" style="margin: 0; font-size: 11.5px; line-height: 1.9">متن با AI از زبان دیگر ساخته و مستقیم داخل همین درخواست نوشته می‌شود؛ بعد از دیدنش در کادر پایین می‌توانی ویرایش یا تأیید کنی.</p>
+      <details class="edit-text"{% if not drifted %} open{% endif %}>
+        <summary>ویرایش دستی متن {{ sync_lang|default:"مکمل" }} — {{ selected.after_fa|length|add:selected.after_en|length|fa_digits }} نویسه</summary>
+        <textarea id="ai-text" dir="{% if sync_lang == 'en' %}ltr{% else %}rtl{% endif %}" data-target="{{ sync_lang }}"
+                  data-url="{% url 'data_quality_center:review_sync' selected.pk %}">{% if sync_lang == 'en' %}{{ selected.after_en }}{% else %}{{ selected.after_fa }}{% endif %}</textarea>
         <div class="row" style="margin-top: 8px">
-          <span class="notes" id="ai-notes"></span>
-          <span style="flex: 1"></span>
-          <button class="btn approve" type="button" id="ai-apply">اعمال روی درخواست</button>
-          {% if can_approve %}<button class="btn approve" type="button" id="ai-approve">اعمال و تأیید نهایی</button>{% endif %}
-          <button class="btn" type="button" id="ai-cancel">انصراف</button>
+          <button class="btn" type="button" id="ai-apply">ذخیرهٔ ویرایش در درخواست</button>
+          <span class="faint" id="ai-notes" style="font-size: 11.5px"></span>
         </div>
-      </div>
+      </details>
       <span class="faint" id="ai-status" style="font-size: 11.5px"></span>
     </section>
 
@@ -284,35 +284,36 @@
   // -- AI sync for the open request -----------------------------------------
   var syncBtn = document.getElementById("ai-sync");
   if (syncBtn) {
-    var out = document.getElementById("ai-out");
     var box = document.getElementById("ai-text");
     var notes = document.getElementById("ai-notes");
-    var status = document.getElementById("ai-status");
+    var hint = document.getElementById("ai-status");  // not "status": that name collides with window.status
     var csrf = document.querySelector("input[name=csrfmiddlewaretoken]").value;
     var target = syncBtn.dataset.target;
     var url = syncBtn.dataset.url;
 
-    syncBtn.addEventListener("click", function () {
-      syncBtn.disabled = true;
-      status.textContent = "در حال ساخت نسخهٔ زبان دیگر…";
-      fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-CSRFToken": csrf, "X-Requested-With": "fetch" },
-        credentials: "same-origin",
-        body: JSON.stringify({ target: target })
-      }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
-        .then(function (res) {
-          if (!res.j.ok) { status.textContent = res.j.error || "ساخت نسخه ناموفق بود."; return; }
-          target = res.j.target;
-          box.dir = target === "en" ? "ltr" : "rtl";
-          box.value = res.j.text || "";
-          notes.textContent = res.j.notes || "";
-          out.hidden = false;
-          status.textContent = "متن پیشنهادی را ببین؛ اگر درست است اعمال کن.";
-        })
-        .catch(function () { status.textContent = "ارتباط برقرار نشد؛ دوباره تلاش کن."; })
-        .then(function () { syncBtn.disabled = false; });
-    });
+    // the answer carries the text that was written and the fresh diff, so the
+    // reviewer sees the new column in place instead of a detached preview
+    function paint(res) {
+      target = res.target;
+      if (box) { box.dir = target === "en" ? "ltr" : "rtl"; box.value = res.text || ""; }
+      if (notes) notes.textContent = res.notes || "";
+      var pane = document.querySelector('[data-lang-pane="' + target + '"]');
+      if (pane) {
+        var after = pane.querySelector(".ba-row.after .ba-text");
+        if (after && res.diff && res.diff[target]) after.innerHTML = res.diff[target];
+        var seg = document.querySelector('#lang-seg button[data-lang="' + target + '"]');
+        if (seg) seg.click();
+      }
+      var chip = document.querySelector(".sync-h .chip");
+      if (chip) {
+        chip.className = "chip tone-teal";
+        chip.textContent = "هر دو زبان تغییر کرده‌اند";
+      }
+      var sum = document.querySelector(".edit-text summary");
+      if (sum && res.counts && res.counts[target]) {
+        sum.textContent = "ویرایش دستی متن " + (target === "en" ? "انگلیسی" : "فارسی") + " — +" + res.counts[target][0] + " −" + res.counts[target][1];
+      }
+    }
 
     function send(body, done) {
       return fetch(url, {
@@ -323,26 +324,27 @@
       }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); }).then(done);
     }
 
+    syncBtn.addEventListener("click", function () {
+      syncBtn.disabled = true;
+      hint.textContent = "در حال ساخت و نوشتن نسخهٔ زبان دیگر…";
+      send({ auto: true, apply: true }, function (res) {
+        syncBtn.disabled = false;
+        if (!res.j.ok) { hint.textContent = res.j.error || "ساخت نسخه ناموفق بود."; return; }
+        paint(res.j);
+        hint.textContent = "نوشته شد؛ متن جدید در کادر «بعد» پایین است. اگر درست است تأیید کن.";
+      }).catch(function () {
+        syncBtn.disabled = false;
+        hint.textContent = "ارتباط برقرار نشد؛ دوباره تلاش کن.";
+      });
+    });
+
     document.getElementById("ai-apply").addEventListener("click", function () {
-      status.textContent = "در حال اعمال…";
+      hint.textContent = "در حال ذخیره…";
       send({ apply: true, target: target, text: box.value }, function (res) {
-        if (!res.j.ok) { status.textContent = res.j.error || "اعمال نشد."; return; }
-        window.location.reload();
-      }).catch(function () { status.textContent = "اعمال نشد؛ دوباره تلاش کن."; });
-    });
-
-    var approveBtn = document.getElementById("ai-approve");
-    if (approveBtn) approveBtn.addEventListener("click", function () {
-      status.textContent = "در حال اعمال و تأیید…";
-      send({ apply: true, target: target, text: box.value, approve: true }, function (res) {
-        if (!res.j.ok) { status.textContent = res.j.error || "انجام نشد."; return; }
-        window.location.reload();
-      }).catch(function () { status.textContent = "انجام نشد؛ دوباره تلاش کن."; });
-    });
-
-    document.getElementById("ai-cancel").addEventListener("click", function () {
-      out.hidden = true;
-      status.textContent = "";
+        if (!res.j.ok) { hint.textContent = res.j.error || "ذخیره نشد."; return; }
+        paint(res.j);
+        hint.textContent = "ویرایش ذخیره شد و در کادر «بعد» دیده می‌شود.";
+      }).catch(function () { hint.textContent = "ذخیره نشد؛ دوباره تلاش کن."; });
     });
   }
 </script>
