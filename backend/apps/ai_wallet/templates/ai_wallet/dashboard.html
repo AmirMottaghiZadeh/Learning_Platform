@@ -73,7 +73,4 @@
   </table></div>
   {% else %}<p class="empty">هنوز جست‌وجویی با تعرفهٔ دلاری ثبت نشده است.</p>{% endif %}
 </section>
-<section class="card stack credit-section"><div><h2>مصرف‌های نیازمند بررسی</h2><p class="credit-note">usage ارائه‌دهنده نامشخص بوده است. پس از بررسی، مجموع مصرف نهایی را تعیین کنید؛ موجودی کاربر در مدت بررسی قفل نیست.</p></div>
-  {% for reservation in pending %}<div class="credit-summary stack"><b>{{ reservation.wallet.owner|default:"حساب حذف‌شده" }}</b><span>مصرف قطعی ثبت‌شده: {{ reservation.charged|floatformat:"-6"|fa }}؛ بخش نامشخص بدون قفل موجودی بررسی می‌شود.</span><form method="post" action="{% url 'ai_wallet_admin:review' reservation.pk %}" class="stack">{% csrf_token %}<div class="credit-fields">{% for field in review_form %}{% include "ai_wallet/field.html" %}{% endfor %}</div><button class="btn outline" type="submit">ثبت تسویه</button></form></div>{% empty %}<p class="empty">موردی در انتظار بررسی نیست.</p>{% endfor %}
-</section>
 {% endblock %}

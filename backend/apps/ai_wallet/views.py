@@ -68,7 +68,7 @@ class HistoryView(APIView):
             "note": entry.note, "created_at": entry.created_at.isoformat(),
             **(usage(searches[entry.source_key.split(":")[1]]) if entry.kind == "search" and entry.source_key.split(":")[1] in searches else {})} for entry in entries[:20]]
         pending = [{"id": str(row.pk), "status": row.status,
-                    "created_at": row.created_at.isoformat(), **usage(row)} for row in wallet.reservations.exclude(status="settled")[:20]]
+                    "created_at": row.created_at.isoformat(), **usage(row)} for row in wallet.reservations.filter(status="tracking")[:20]]
         return private_response({"transactions": transactions, "pending": pending,
                                  "next_offset": offset+20 if len(entries)>20 else None})
 

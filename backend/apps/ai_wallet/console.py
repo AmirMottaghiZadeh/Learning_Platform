@@ -61,10 +61,9 @@ def dashboard(request):
         "reference_luna":settings.AI_LAB_MODEL == "gpt-6-luna", "reference_small":settings.AI_LAB_EMBEDDING_MODEL == "text-embedding-3-small",
         "fx_ready":fx.quote_ready(config),
         "wallets":Paginator(wallets.order_by("-created_at"),25).get_page(request.GET.get("page")),"q":query,
-        "pending":CreditReservation.objects.filter(status="pending").select_related("wallet__owner")[:30],
         "pricing_matches":not config.enabled or not pricing_issue,
         "pricing_issue":pricing_issue,"engine_ready":settings.AI_LAB_SEARCH_ENGINE == "hybrid",
-        "review_form":ReviewForm(), "usage":usage})
+        "usage":usage})
 
 
 @require_POST
@@ -111,7 +110,8 @@ def user_wallet(request, pk):
         except PlatformAPIError as exc:
             form.add_error(None,str(exc.detail.get("message",exc.detail)) if isinstance(exc.detail,dict) else str(exc.detail))
     return render(request,"ai_wallet/user.html",{"wallet":wallet,"target_user":user,"label":user_label(user),"form":form,
-        "entries":wallet.entries.all()[:50],"reservations":wallet.reservations.all()[:30]})
+        "entries":wallet.entries.all()[:50],"reservations":wallet.reservations.all()[:30],
+        "review_form": ReviewForm(auto_id=False)})
 
 
 @require_POST

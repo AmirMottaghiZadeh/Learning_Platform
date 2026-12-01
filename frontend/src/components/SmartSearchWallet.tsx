@@ -166,9 +166,8 @@ export function SmartSearchWallet({ refreshKey, running, compact=false }: { refr
             {paymentLink ? <Pressable accessibilityRole="button" onPress={() => void Linking.openURL(paymentLink)}><AppText size={13} color={colors.accent}>{isFa ? "ادامهٔ پرداخت در درگاه" : "Continue to payment"}</AppText></Pressable> : null}
             <View style={{ flexDirection: row, alignItems: "center", justifyContent: "space-between" }}><AppText size={14} weight="800">{isFa ? "گردش اعتبار" : "Credit history"}</AppText>
               <Pressable accessibilityRole="button" onPress={refresh} style={{ minHeight: 44, justifyContent: "center" }}><AppText size={12} color={colors.accent}>{isFa ? "به‌روزرسانی" : "Refresh"}</AppText></Pressable></View>
-            {history.data?.pending.map(item => <View key={item.id} style={{ padding: 12, backgroundColor: colors.softBg, borderRadius: 12, gap: 5 }}>
-              <AppText size={12}>{item.status === "pending" ? isFa ? "مصرف در انتظار بررسی" : "Usage awaiting review" : isFa ? "جست‌وجو در حال اجرا" : "Search in progress"}</AppText>
-              <AppText size={12} muted>{isFa ? "موجودی شما برای این بررسی قفل نمی‌شود." : "This review does not lock your balance."}</AppText>
+            {history.data?.pending.filter(item => item.status === "tracking").map(item => <View key={item.id} style={{ padding: 12, backgroundColor: colors.softBg, borderRadius: 12, gap: 5 }}>
+              <AppText size={12}>{isFa ? "جست‌وجو در حال اجرا" : "Search in progress"}</AppText>
             </View>)}
             {history.data?.transactions.map(entry => <View key={entry.id} style={{ paddingVertical: 10, borderBottomWidth: 1, borderColor: colors.border, gap: 5 }}>
               <View style={{ flexDirection: row, justifyContent: "space-between", gap: 10 }}><AppText size={13} weight="700">{isFa ? entry.label : entry.kind === "topup" ? "Credit purchase" : entry.kind === "search" ? "Smart search" : entry.kind === "initial" ? "Welcome credits" : "Credit adjustment"}</AppText>
@@ -177,7 +176,7 @@ export function SmartSearchWallet({ refreshKey, running, compact=false }: { refr
               {entry.note ? <AppText size={11} muted>{entry.note}</AppText> : null}
             </View>)}
             {history.isLoading ? <AppText size={12} muted>{isFa ? "دریافت گردش اعتبار…" : "Loading history…"}</AppText> : history.isError ? <AppText size={12} muted>{isFa ? "دریافت گردش اعتبار انجام نشد." : "Could not load credit history."}</AppText>
-              : !history.data?.transactions.length && !history.data?.pending.length ? <AppText size={12} muted>{isFa ? "هنوز تراکنشی ثبت نشده است." : "No transactions yet."}</AppText> : null}
+              : !history.data?.transactions.length && !history.data?.pending.some(item => item.status === "tracking") ? <AppText size={12} muted>{isFa ? "هنوز تراکنشی ثبت نشده است." : "No transactions yet."}</AppText> : null}
             <View style={{ flexDirection: row, justifyContent: "space-between" }}>{offset > 0 ? <Pressable onPress={() => setOffset(Math.max(0, offset - 20))} accessibilityRole="button" style={{ minHeight: 44, justifyContent: "center" }}><AppText color={colors.accent}>{isFa ? "قبلی" : "Previous"}</AppText></Pressable> : null}
               {history.data?.next_offset !== null && history.data?.next_offset !== undefined ? <Pressable onPress={() => setOffset(history.data!.next_offset!)} accessibilityRole="button" style={{ minHeight: 44, justifyContent: "center" }}><AppText color={colors.accent}>{isFa ? "بعدی" : "Next"}</AppText></Pressable> : null}</View>
           </ScrollView>

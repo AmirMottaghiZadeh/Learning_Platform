@@ -9,7 +9,13 @@
   <div class="scroll-x"><table class="list">
     <thead><tr><th>زمان</th><th>وضعیت</th><th>اعتبار کسرشده</th><th>توکن ورودی / خروجی / پرسش</th><th>هزینهٔ ورودی / خروجی / پرسش (دلار)</th><th>مجموع دلار</th></tr></thead>
     <tbody>{% for item in reservations %}<tr>
-      <td>{{ item.created_at|jdate:"time" }}</td><td>{{ item.get_status_display }}</td><td>{{ item.charged|floatformat:"-6"|fa }}</td>
+      <td>{{ item.created_at|jdate:"time" }}</td><td>{{ item.get_status_display }}
+        {% if item.status == "pending" %}<details><summary>تسویهٔ این جست‌وجو</summary>
+        <form method="post" action="{% url 'ai_wallet_admin:review' item.pk %}" class="stack">{% csrf_token %}
+          {% for field in review_form %}{% include "ai_wallet/field.html" %}{% endfor %}
+          <button class="btn outline" type="submit">ثبت تسویه</button>
+        </form></details>{% endif %}
+      </td><td>{{ item.charged|floatformat:"-6"|fa }}</td>
       <td>{{ item.prompt_tokens|fa }} / {{ item.completion_tokens|fa }} / {{ item.embedding_tokens|fa }}</td>
       {% if item.cost_usd is not None %}
       <td><bdi dir="ltr">{{ item.input_cost_usd|floatformat:"-12u" }} / {{ item.output_cost_usd|floatformat:"-12u" }} / {{ item.embedding_cost_usd|floatformat:"-12u" }}</bdi></td>
