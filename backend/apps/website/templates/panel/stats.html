@@ -1,13 +1,155 @@
 {% extends "panel/base.html" %}
 {% load billing_extras %}
 {% block title %}آمار{% endblock %}
+{% block head %}
+<style>
+/* The flow: days run down the page; the rail keeps today's gauge, the
+   period's rates and the 14-day heatmap in view while you read back. */
+.mx-site .flow{display:grid;grid-template-columns:minmax(0,1fr) 322px;gap:22px;align-items:start}
+.mx-site .stream{display:flex;flex-direction:column;position:relative}
+.mx-site .stream:before{content:"";position:absolute;top:8px;bottom:8px;right:74px;width:2px;background:var(--line)}
+.mx-site .day{display:grid;grid-template-columns:64px 18px minmax(0,1fr) 96px;gap:12px;align-items:center;padding:11px 0;position:relative}
+.mx-site .day .date{font-size:12px;color:var(--muted);text-align:left;font-variant-numeric:tabular-nums}
+.mx-site .day .dot{width:9px;height:9px;border-radius:5px;background:var(--card);border:2px solid var(--accent);justify-self:center;z-index:1}
+.mx-site .day.quiet .dot{border-color:var(--line);background:var(--bg)}
+.mx-site .day .track{display:flex;flex-direction:column;gap:5px;min-width:0}
+.mx-site .day .bar{height:14px;background:var(--soft);border-radius:7px;position:relative;overflow:hidden}
+.mx-site .day .bar i{position:absolute;inset:0 auto 0 0;background:var(--accent);border-radius:7px}
+.mx-site .day .bar.uniq{height:7px;border-radius:4px}
+.mx-site .day .bar.uniq i{opacity:.32}
+.mx-site .day .nums{display:flex;justify-content:space-between;font-size:12.5px;font-weight:800;font-variant-numeric:tabular-nums}
+.mx-site .day .nums small{font-weight:600;color:var(--muted);font-size:11px}
+.mx-site .day .side{text-align:left;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.mx-site .day.today .date{color:var(--accent);font-weight:900}
+.mx-site .day.today .bar i{background:var(--amber)}
+
+.mx-site .rail-sticky{position:sticky;top:16px;display:flex;flex-direction:column;gap:14px}
+.mx-site .card h3{margin:0;font-size:12px;font-weight:800;color:var(--muted)}
+.mx-site .card-h{display:flex;align-items:baseline;gap:8px;margin-bottom:12px}
+.mx-site .card-h .hint{margin-right:auto;font-size:11px;color:var(--muted);font-weight:600}
+
+.mx-site .now{display:flex;align-items:center;gap:16px}
+.mx-site .ring{width:104px;height:104px;flex:none;position:relative}
+.mx-site .ring svg{width:100%;height:100%;transform:rotate(-90deg);display:block}
+.mx-site .ring .track{fill:none;stroke:var(--soft);stroke-width:9}
+.mx-site .ring .val{fill:none;stroke:var(--accent);stroke-width:9;stroke-linecap:round;transition:stroke-dashoffset .6s ease}
+.mx-site .ring .pct{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.1}
+.mx-site .ring .pct b{font-size:20px;font-weight:900;font-variant-numeric:tabular-nums}
+.mx-site .ring .pct small{font-size:10px;color:var(--muted);font-weight:700}
+.mx-site .now .meta .k{font-size:11.5px;color:var(--muted);font-weight:700}
+.mx-site .now .meta .big{font-size:34px;font-weight:900;line-height:1.15;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.mx-site .now .meta .big small{font-size:13px;font-weight:700;color:var(--muted);letter-spacing:0;margin-right:4px}
+.mx-site .now .meta .d{font-size:11.5px;font-weight:700;color:var(--ok)}
+
+.mx-site .gauges{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.mx-site .g{display:flex;flex-direction:column;align-items:center;gap:6px;padding:10px 6px;border:1px solid var(--line);border-radius:14px;background:var(--card)}
+.mx-site .g .ring{width:66px;height:66px}
+.mx-site .g .ring .track,.mx-site .g .ring .val{stroke-width:8}
+.mx-site .g .ring .pct b{font-size:14px}
+.mx-site .g .k{font-size:11px;color:var(--muted);font-weight:700;text-align:center;line-height:1.4}
+.mx-site .g .v{font-size:14px;font-weight:900;font-variant-numeric:tabular-nums}
+.mx-site .g .d{font-size:10.5px;font-weight:800;color:var(--ok)}
+.mx-site .g .d.down{color:var(--bad)}
+
+.mx-site .stack{display:flex;flex-direction:column;border-top:1px solid var(--line);margin-top:12px}
+.mx-site .stack .s{display:flex;align-items:baseline;gap:10px;padding:8px 0;border-bottom:1px solid var(--line);font-size:12.5px}
+.mx-site .stack .s:last-child{border:0}
+.mx-site .stack .s .k{flex:1;color:var(--muted)}
+.mx-site .stack .s .v{font-weight:900;font-variant-numeric:tabular-nums}
+
+.mx-site .heat{display:grid;grid-template-columns:repeat(7,1fr);gap:5px}
+.mx-site .hcell{border-radius:8px;padding:6px 5px 5px;min-height:48px;display:flex;flex-direction:column;justify-content:space-between;color:#fff;font-size:11px}
+.mx-site .hcell.light{color:var(--ink)}
+.mx-site .hcell .d{font-size:9.5px;opacity:.85;font-variant-numeric:tabular-nums}
+.mx-site .hcell .v{font-weight:900;font-variant-numeric:tabular-nums;align-self:flex-start}
+.mx-site .heat-legend{display:flex;align-items:center;gap:5px;justify-content:flex-end;margin-top:9px;font-size:10.5px;color:var(--muted)}
+.mx-site .heat-legend i{width:12px;height:12px;border-radius:3px;display:block}
+.mx-site .top-list{display:flex;flex-direction:column;border-top:1px solid var(--line);margin-top:10px}
+.mx-site .top-list .r{display:flex;align-items:baseline;gap:8px;padding:7px 0;border-bottom:1px solid var(--line);font-size:12.5px}
+.mx-site .top-list .r:last-child{border:0}
+.mx-site .top-list .r .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mx-site .top-list .r .n{font-weight:800;font-variant-numeric:tabular-nums}
+@media (max-width:1100px){.mx-site .flow{grid-template-columns:1fr}.mx-site .rail-sticky{position:static;order:-1}}
+</style>
+{% endblock %}
 {% block content %}
 <div class="hd"><div><h1>آمار</h1><div class="sub">بازدید انسانی؛ ربات‌ها و کارکنان شمرده نمی‌شوند</div></div><div class="acts"><div class="seg"><a class="{% if range == '7' %}on{% endif %}" href="?range=7">۷ روز</a><a class="{% if range == '30' %}on{% endif %}" href="?range=30">۳۰ روز</a><a class="{% if range == '90' %}on{% endif %}" href="?range=90">۹۰ روز</a></div></div></div>
-<div class="grid kpis"><div class="card kpi"><div class="l">بازدید</div><div class="v num">{{ total|num }}</div></div><div class="card kpi"><div class="l">بازدیدکنندهٔ یکتا (IP)</div><div class="v num">{{ uniques|num }}</div><div class="d" style="color:var(--muted)">هر IP در این بازه یک بار</div></div><div class="card kpi"><div class="l">کلیک دانلود</div><div class="v num">{{ downloads|num }}</div></div><div class="card kpi"><div class="l">عضو خبرنامه</div><div class="v num">{{ subs|num }}</div></div><div class="card kpi"><div class="l">پیام تماس · ورود به حساب</div><div class="v num">{{ contacts|num }} · {{ signins|num }}</div></div></div>
-<div class="card"><h2>بازدید روزانه</h2><div class="legend"><span><i style="background:var(--accent)"></i>بازدید</span><span><i style="background:var(--muted)"></i>بازدیدکنندهٔ یکتا</span></div><svg class="chart" viewBox="0 0 560 150" preserveAspectRatio="none" role="img" aria-label="نمودار بازدید"><defs><linearGradient id="g2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--accent)" stop-opacity=".28"/><stop offset="1" stop-color="var(--accent)" stop-opacity="0"/></linearGradient></defs><g stroke="var(--line)"><path d="M0 30H560M0 75H560M0 120H560"/></g><path d="{{ area }}" fill="url(#g2)"/><path d="{{ line }}" fill="none" stroke="var(--accent)" stroke-width="2.2" vector-effect="non-scaling-stroke"/><path d="{{ uline }}" fill="none" stroke="var(--muted)" stroke-width="2" stroke-dasharray="5 4" vector-effect="non-scaling-stroke"/></svg></div>
-<div class="grid" style="grid-template-columns:1fr 1fr">
-  <div class="card"><h2>پربازدیدترین مطالب</h2>{% for p in top_posts %}<div class="task"><a href="{% url 'panel:post_edit' p.pk %}" style="flex:1">{{ p.title }}</a><b class="num">{{ p.n|num }}</b></div>{% empty %}<p class="empty">هنوز بازدیدی ثبت نشده است.</p>{% endfor %}</div>
-  <div class="card"><h2>پربازدیدترین صفحه‌ها</h2>{% for p in top_pages %}<div class="task"><span dir="ltr" style="flex:1;text-align:right">{{ p.key }}</span><b class="num">{{ p.n|num }}</b></div>{% empty %}<p class="empty">هنوز بازدیدی ثبت نشده است.</p>{% endfor %}</div>
+
+<div class="flow">
+  <div class="stream">
+    {% for r in stream %}
+    <div class="day{% if forloop.first %} today{% endif %}{% if not r.views %} quiet{% endif %}">
+      <div class="date">{{ r.day }}</div><span class="dot"></span>
+      <div class="track">
+        <div class="bar"><i style="width:{{ r.w }}%"></i></div>
+        <div class="bar uniq"><i style="width:{{ r.uw }}%"></i></div>
+        <div class="nums"><span>{{ r.views|num }} <small>بازدید</small></span><span>{{ r.uniques|num }} <small>یکتا</small></span></div>
+      </div>
+      <div class="side">{{ r.downloads|num }} دانلود</div>
+    </div>
+    {% empty %}
+    <p class="empty">هنوز بازدیدی ثبت نشده است.</p>
+    {% endfor %}
+  </div>
+
+  <aside class="rail-sticky">
+    <section class="card">
+      <div class="card-h"><h3>امروز</h3><span class="hint">نسبت به میانگین روزانه</span></div>
+      <div class="now">
+        <div class="ring">
+          <svg viewBox="0 0 100 100" pathLength="100" aria-hidden="true"><circle class="track" cx="50" cy="50" r="42"/><circle class="val" cx="50" cy="50" r="42" stroke-dasharray="100" stroke-dashoffset="{{ today_offset }}"/></svg>
+          <div class="pct"><b>{{ today_pct|num }}٪</b><small>از میانگین</small></div>
+        </div>
+        <div class="meta">
+          <div class="k">بازدید امروز</div>
+          <div class="big">{{ today_views|num }} <small>بازدید</small></div>
+          <div class="d">دیروز {{ yesterday|num }} · {{ today_uniques|num }} یکتا</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-h"><h3>{{ range|num }} روز گذشته</h3><span class="hint">درصد از دورهٔ قبل</span></div>
+      <div class="gauges">
+        {% for ring in rings %}
+        <div class="g">
+          <div class="ring">
+            <svg viewBox="0 0 100 100" pathLength="100" aria-hidden="true"><circle class="track" cx="50" cy="50" r="42"/><circle class="val" cx="50" cy="50" r="42" stroke-dasharray="100" stroke-dashoffset="{{ ring.offset }}"/></svg>
+            <div class="pct"><b>{{ ring.pct|num }}٪</b></div>
+          </div>
+          <div class="k">{{ ring.label }}</div><div class="v">{{ ring.value|num }}</div>
+          {% if ring.delta is not None %}<div class="d{% if ring.delta < 0 %} down{% endif %}">{% if ring.delta > 0 %}↑{% elif ring.delta < 0 %}↓{% endif %} {{ ring.delta|num }}٪</div>{% endif %}
+        </div>
+        {% endfor %}
+      </div>
+      <div class="stack">
+        <div class="s"><span class="k">عضو خبرنامه</span><span class="v">{{ subs|num }}</span></div>
+        <div class="s"><span class="k">پیام تماس</span><span class="v">{{ contacts|num }}</span></div>
+        <div class="s"><span class="k">ورود به حساب</span><span class="v">{{ signins|num }}</span></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-h"><h3>۱۴ روز اخیر</h3><span class="hint">هر خانه یک روز</span></div>
+      <div class="heat">
+        {% for h in heat %}<div class="hcell{% if h.light %} light{% endif %}" title="{{ h.day }} · {{ h.views|num }} بازدید" style="background:rgba(15,92,82,{{ h.alpha }})"><span class="d">{{ h.day }}</span><span class="v">{{ h.views|num }}</span></div>{% endfor %}
+      </div>
+      <div class="heat-legend">کم <i style="background:var(--soft)"></i><i style="background:rgba(15,92,82,.35)"></i><i style="background:rgba(15,92,82,.65)"></i><i style="background:var(--accent)"></i> زیاد</div>
+    </section>
+
+    <section class="card">
+      <div class="card-h"><h3>پربازدیدترین صفحه‌ها</h3><span class="hint">{{ range|num }} روز</span></div>
+      <div class="top-list">
+        {% for p in top_pages %}<div class="r"><span class="t" dir="ltr">{{ p.key }}</span><span class="n">{{ p.n|num }}</span></div>{% empty %}<p class="empty">هنوز بازدیدی ثبت نشده است.</p>{% endfor %}
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-h"><h3>پربازدیدترین مطالب</h3><span class="hint">{{ range|num }} روز</span></div>
+      <div class="top-list">
+        {% for p in top_posts %}<div class="r"><a class="t" href="{% url 'panel:post_edit' p.pk %}">{{ p.title }}</a><span class="n">{{ p.n|num }}</span></div>{% empty %}<p class="empty">هنوز بازدیدی ثبت نشده است.</p>{% endfor %}
+      </div>
+    </section>
+  </aside>
 </div>
-<div class="card"><h2>۱۴ روز اخیر</h2><div class="tbl-wrap"><table class="tbl"><thead><tr><th>روز</th><th>بازدید</th><th>بازدیدکنندهٔ یکتا</th><th>دانلود</th></tr></thead><tbody>{% for r in table %}<tr><td>{{ r.day }}</td><td class="num">{{ r.views|num }}</td><td class="num">{{ r.uniques|num }}</td><td class="num">{{ r.downloads|num }}</td></tr>{% endfor %}</tbody></table></div></div>
 {% endblock %}

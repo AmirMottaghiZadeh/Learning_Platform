@@ -153,23 +153,72 @@ def dashboard(request):
 @panel_required("dashboard.view")
 def stats(request):
     days = {"7": 7, "30": 30, "90": 90}.get(request.GET.get("range"), 30)
-    since = timezone.localdate() - timedelta(days=days - 1)
+    today = timezone.localdate()
+    since = today - timedelta(days=days - 1)
     views = _series(DailyStat.VIEW, days)
     uniques = _unique_series(days)
-    top = max([n for _, n in views] + [1])
-    line, area = _paths([n for _, n in views], top=top)
-    uline, _ = _paths([n for _, n in uniques], top=top)
+    downloads = _series(DailyStat.DOWNLOAD, days)
     unique_by_day = dict(uniques)
+    downloads_by_day = dict(downloads)
+
+    # the window before this one: the gauges answer "how much of the last
+    # period did we repeat?"
+    prev_start = since - timedelta(days=days)
+    prev_end = since - timedelta(days=1)
+
+    def prev_total(kind):
+        return DailyStat.objects.filter(kind=kind, day__range=(prev_start, prev_end)).aggregate(n=Sum("count"))["n"] or 0
+
+    def pct(now, before):
+        if not before:
+            return 100 if now else 0
+        return round(100 * now / before)
+
+    total = sum(n for _, n in views)
+    uniq_total = _unique_between(since, today)
+    prev_uniq = _unique_between(prev_start, prev_end)
+    dl_total = sum(n for _, n in downloads)
+    rings = [
+        {"key": "views", "label": "بازدید", "value": total, "pct": pct(total, prev_total(DailyStat.VIEW)),
+         "delta": _delta(total, prev_total(DailyStat.VIEW))},
+        {"key": "uniques", "label": "بازدیدکنندهٔ یکتا", "value": uniq_total, "pct": pct(uniq_total, prev_uniq),
+         "delta": _delta(uniq_total, prev_uniq)},
+        {"key": "downloads", "label": "کلیک دانلود", "value": dl_total, "pct": pct(dl_total, prev_total(DailyStat.DOWNLOAD)),
+         "delta": _delta(dl_total, prev_total(DailyStat.DOWNLOAD))},
+    ]
+    for ring in rings:
+        ring["fill"] = max(2, min(100, ring["pct"]))
+        ring["offset"] = 100 - ring["fill"]
+
+    today_views = views[-1][1] if views else 0
+    avg = round(total / days) if days else 0
+    today_pct = round(100 * today_views / avg) if avg else (100 if today_views else 0)
+    yesterday = views[-2][1] if len(views) > 1 else 0
+
     post_rows = list(DailyStat.objects.filter(kind=DailyStat.POST, day__gte=since).values("key").annotate(n=Sum("count")).order_by("-n")[:10])
     titles = dict(Post.objects.filter(pk__in=[r["key"] for r in post_rows if r["key"].isdigit()]).values_list("pk", "title"))
     top_posts = [{"title": titles.get(int(r["key"]), "(حذف‌شده)"), "n": r["n"], "pk": int(r["key"])} for r in post_rows if r["key"].isdigit()]
     top_pages = list(DailyStat.objects.filter(kind=DailyStat.VIEW, day__gte=since).values("key").annotate(n=Sum("count")).order_by("-n")[:10])
-    downloads_by_day = dict(_series(DailyStat.DOWNLOAD, days))
-    table = [{"day": jalali_format(d), "views": n, "uniques": unique_by_day.get(d, 0), "downloads": downloads_by_day.get(d, 0)} for d, n in reversed(views[-14:])]
+
+    recent = views[-14:]
+    peak = max([n for _, n in recent] + [1])
+    stream = [{"day": jalali_format(d), "views": n, "uniques": unique_by_day.get(d, 0),
+               "downloads": downloads_by_day.get(d, 0), "w": round(100 * n / peak),
+               "uw": round(100 * unique_by_day.get(d, 0) / peak)} for d, n in reversed(recent)]
+    # oldest first for the heat grid, so today sits in the last cell
+    heat = []
+    for d, n in recent:
+        level = round(100 * n / peak)
+        heat.append({"day": jalali_format(d), "views": n, "level": level,
+                     "alpha": round(0.10 + 0.85 * level / 100.0, 2), "light": level < 28})
+
     return render_panel(request, "panel/stats.html", {
-        "range": str(days), "total": sum(n for _, n in views), "line": line, "area": area, "uline": uline,
-        "uniques": _unique_between(since, timezone.localdate()), "top_posts": top_posts, "top_pages": top_pages, "table": table,
-        "downloads": sum(n for _, n in _series(DailyStat.DOWNLOAD, days)), "subs": sum(n for _, n in _series(DailyStat.SUBSCRIBE, days)),
+        "range": str(days), "total": total, "rings": rings, "top_posts": top_posts, "top_pages": top_pages,
+        "stream": stream, "heat": heat, "uniques": uniq_total,
+        "today_views": today_views, "today_pct": max(0, min(100, today_pct)),
+        "today_uniques": uniques[-1][1] if uniques else 0, "yesterday": yesterday,
+        "today_offset": 100 - max(0, min(100, today_pct)),
+        "downloads": dl_total, "subs": sum(n for _, n in _series(DailyStat.SUBSCRIBE, days)),
         "contacts": sum(n for _, n in _series(DailyStat.CONTACT, days)), "signins": sum(n for _, n in _series(DailyStat.SIGNIN, days)),
     }, active="stats")
 

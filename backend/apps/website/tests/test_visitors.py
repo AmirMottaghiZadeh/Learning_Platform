@@ -62,7 +62,7 @@ class UniqueVisitorPanelTests(PanelCase):
         res = self.get("stats", )
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.context["uniques"], 2)
-        self.assertEqual([r["uniques"] for r in res.context["table"]][:3], [1, 1, 1])
+        self.assertEqual([r["uniques"] for r in res.context["stream"]][:3], [1, 1, 1])
         self.assertContains(res, "بازدیدکنندهٔ یکتا")
 
     def test_dashboard_shows_uniques_and_change(self):

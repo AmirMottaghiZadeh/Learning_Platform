@@ -17,7 +17,7 @@
   .nav-pn { display: flex; justify-content: space-between; align-items: center; font-size: 12px; font-weight: 700; color: var(--muted); padding: 0 4px; margin-top: auto; }
 
   .main-col { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-  .main-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 22px 20px; display: flex; flex-direction: column; gap: 14px; }
+  .main-scroll { flex: 1; min-height: 0; overflow: visible; padding: 18px 22px 20px; display: flex; flex-direction: column; gap: 14px; }
   .stepper { display: flex; align-items: center; background: var(--side); border-radius: 12px; padding: 10px 14px; }
   .step { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; color: var(--faint); white-space: nowrap; }
   .step .n { width: 22px; height: 22px; border-radius: 11px; border: 2px solid var(--line); display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 800; }
@@ -27,28 +27,28 @@
   .step-line { flex: 1; height: 2px; background: var(--track); margin: 0 10px; min-width: 16px; }
   .step-line.done { background: var(--accent); opacity: .4; }
 
-  .panes { display: flex; gap: 14px; height: clamp(300px, 48vh, 560px); }
-  .pane { flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 14px; display: flex; flex-direction: column; overflow: hidden; }
+  .panes { display: flex; gap: 14px; align-items: stretch; min-height: 440px; }
+  .pane { flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 14px; display: flex; flex-direction: column; overflow: visible; }
   .pane-head { height: 42px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 14px; background: var(--side); border-bottom: 1px solid var(--line); font-size: 13px; font-weight: 800; }
   .pane-foot { height: 32px; flex: none; display: flex; align-items: center; gap: 14px; padding: 0 14px; border-top: 1px solid var(--line-2); font-size: 11.5px; color: var(--faint); }
-  .pane textarea { flex: 1; border: 0; outline: none; resize: none; padding: 14px 16px; font-size: 14.5px; line-height: 2; color: var(--prose); background: var(--surface); }
+  .pane textarea { flex: 0 0 auto; height: auto; min-height: 420px; border: 0; outline: none; resize: vertical; overflow: hidden; padding: 14px 16px; font-size: 14.5px; line-height: 2; color: var(--prose); background: var(--surface); }
   .pane textarea[readonly] { background: var(--surface-2); }
   .other-sources-editor { flex: none; padding: 10px 14px; border-top: 1px solid var(--line); background: var(--surface-2); }
-  .other-sources-editor textarea { display: block; width: 100%; min-height: 78px; max-height: 160px; flex: none; resize: vertical; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; }
+  .other-sources-editor textarea { display: block; width: 100%; min-height: 78px; flex: none; resize: vertical; overflow: hidden; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; }
   .other-sources-diff { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
-  .panes { min-height: 440px; height: clamp(440px, 60vh, 700px); }
   @media (max-width: 1000px) {
-    .mx-data.flush { flex-direction: column; overflow-y: auto; }
-    .sections-col { width: auto; max-height: 250px; border-left: 0; border-bottom: 1px solid var(--line); }
+    .mx-data.flush { flex-direction: column; overflow: visible; }
+    .sections-col { width: auto; max-height: none; border-left: 0; border-bottom: 1px solid var(--line); }
     .main-col { flex: none; }
     .main-scroll { overflow: visible; padding: 16px; }
     .panes { flex-direction: column; height: auto; }
-    .pane { flex: none; min-height: 480px; }
-    .pane.source { min-height: 300px; max-height: 440px; }
+    .pane { flex: none; min-height: 0; }
+    .pane.source { min-height: 0; max-height: none; }
     .stepper { overflow-x: auto; }
     .actionbar { height: auto; min-height: 64px; flex-wrap: wrap; padding: 12px 16px; }
   }
-  .pane .view { flex: 1; overflow-y: auto; padding: 14px 16px; font-size: 14px; }
+  .pane .view { flex: 0 0 auto; overflow: visible; padding: 14px 16px; font-size: 14px; }
+  .pane.source .view { max-height: 70vh; overflow: auto; }
   .source { background: #FCFBF8; }
   .source .view { direction: ltr; text-align: left; font-size: 13px; line-height: 1.8; color: var(--prose); white-space: pre-wrap; }
   .source mark { background: var(--ok-bg); color: var(--ok); border-radius: 3px; padding: 0 1px; }
@@ -267,9 +267,18 @@
   // -- tabs ----------------------------------------------------------------
   var tabs = form.querySelectorAll(".seg button");
   var panes = form.querySelectorAll("[data-pane]");
+  // -- boxes grow with their text: a long summary is never cut off ----------
+  function fit(box) {
+    if (!box || box.hidden) return;
+    box.style.height = "auto";
+    box.style.height = Math.max(420, box.scrollHeight + 2) + "px";
+  }
+  function fitAll() { [faBox, enBox, otherFaBox, otherEnBox].forEach(fit); }
+
   function show(name) {
     tabs.forEach(function (b) { b.classList.toggle("on", b.dataset.tab === name); });
     panes.forEach(function (p) { p.hidden = p.dataset.pane !== name; });
+    fitAll();
     updateCount();
   }
   tabs.forEach(function (b) { b.addEventListener("click", function () { show(b.dataset.tab); }); });
@@ -324,7 +333,15 @@
   }
 
   markSource();
+  fitAll();
   updateCount();
+  [faBox, enBox, otherFaBox, otherEnBox].forEach(function (box) {
+    if (box) box.addEventListener("input", function () { fit(box); });
+  });
+  window.addEventListener("resize", fitAll);
+  window.addEventListener("load", fitAll);
+  setTimeout(fitAll, 400);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitAll);
 
   // J / K: next / previous ingredient, whenever the cursor isn't in a field.
   document.addEventListener("keydown", function (e) {

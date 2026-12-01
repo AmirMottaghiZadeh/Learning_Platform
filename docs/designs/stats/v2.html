@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>طرح ۲ — روزنامهٔ آمار</title>
+<link rel="stylesheet" href="shell.css">
+<style>
+/* 2. Broadsheet: no cards, no radii. Hairline rules, one lead figure, and
+   the rest set in columns like a printed page of record. */
+.page{display:flex;flex-direction:column;gap:0}
+.lead{display:grid;grid-template-columns:5fr 7fr;gap:0;border-top:2px solid var(--ink);border-bottom:1px solid var(--line);padding:20px 0 22px}
+.lead .figure{padding-left:28px;border-left:1px solid var(--line)}
+.lead .kicker{font-size:12.5px;color:var(--mut);font-weight:600}
+.lead .big{font-size:74px;font-weight:900;line-height:1.05;letter-spacing:-.02em;margin:6px 0 2px}
+.lead .big small{font-size:18px;font-weight:700;color:var(--mut);letter-spacing:0}
+.lead .delta{font-size:13px;font-weight:700;color:var(--ok)}
+.lead .delta i{font-style:normal;color:var(--mut);font-weight:600}
+.lead .note{font-size:12.5px;color:var(--mut);margin-top:10px;line-height:1.9;max-width:34ch}
+.cols{display:grid;grid-template-columns:repeat(30,1fr);gap:4px;align-items:end;height:210px;padding:0 2px}
+.cols .bar{position:relative;background:var(--acc-soft);border-radius:0;min-height:3px}
+.cols .bar b{position:absolute;inset:auto 0 0 0;background:var(--acc);height:var(--u)}
+.cols .bar.today{background:var(--hibg)}
+.cols .bar.today b{background:var(--hi)}
+.chart-foot{display:flex;justify-content:space-between;font-size:11px;color:var(--mut);border-top:1px solid var(--line2);padding-top:6px;margin-top:8px}
+.strip{display:grid;grid-template-columns:repeat(5,1fr);border-bottom:1px solid var(--line)}
+.strip div{padding:12px 14px;border-left:1px solid var(--line2)}
+.strip div:first-child{border-left:0;padding-right:0}
+.strip .k{font-size:11.5px;color:var(--mut)}
+.strip .v{font-size:19px;font-weight:900;margin-top:1px}
+.strip .d{font-size:11px;font-weight:700;color:var(--ok)}
+.strip .d.down{color:var(--bad)}
+.three{display:grid;grid-template-columns:1.2fr 1.2fr 1fr;gap:0;border-bottom:1px solid var(--line)}
+.three section{padding:18px 22px 22px;border-left:1px solid var(--line)}
+.three section:first-child{padding-right:0;border-left:1px solid var(--line)}
+.three section:last-child{border-left:0;padding-left:0}
+.three h3{margin:0 0 12px;font-size:13px;font-weight:900}
+.rank{display:flex;align-items:baseline;gap:10px;padding:7px 0;border-bottom:1px dotted var(--line)}
+.rank:last-child{border:0}
+.rank .i{width:18px;color:var(--mut);font-size:11.5px;font-weight:700}
+.rank .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+.rank .n{font-weight:800;font-size:13px}
+.ledger{width:100%;border-collapse:collapse;font-size:12.5px}
+.ledger th{text-align:right;font-size:11px;color:var(--mut);font-weight:700;padding:0 0 6px;border-bottom:1px solid var(--line)}
+.ledger th.n,.ledger td.n{text-align:left}
+.ledger td{padding:6px 0;border-bottom:1px dotted var(--line)}
+.footline{display:flex;justify-content:space-between;font-size:11.5px;color:var(--mut);padding:14px 0}
+@media(max-width:1100px){.lead{grid-template-columns:1fr}.lead .figure{border-left:0;padding-left:0;padding-bottom:18px}.three{grid-template-columns:1fr}.three section{border-left:0;padding:16px 0}.strip{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+<div class="shell">
+  <nav class="rail">
+    <div class="logo">ف</div>
+    <a class="on"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>سایت</a>
+    <a><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>سیستم</a>
+  </nav>
+  <aside class="col">
+    <h3>سایت</h3>
+    <a>نمای کلی</a><a>مطالب</a><a>برگه‌ها</a><a>رسانه</a><a>نظرات</a><a class="on">آمار سایت</a><a>سئو و تغییر مسیر</a>
+    <div class="foot">ui-review · خروج</div>
+  </aside>
+  <main class="main">
+    <div class="top"><div class="cmd"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>چه کار می‌خواهی بکنی؟ نام صفحه، عنوان مطلب، شمارهٔ کاربر یا نام دارو</div><span class="ghost">مشاهدهٔ سایت ↗</span></div>
+    <div class="content">
+      <div class="hd"><div><h1>آمار</h1><div class="sub">بازدید انسانی؛ ربات‌ها و کارکنان شمرده نمی‌شوند</div></div>
+        <div class="acts"><div class="seg"><a>۷ روز</a><a class="on">۳۰ روز</a><a>۹۰ روز</a></div></div></div>
+
+      <div class="page">
+        <div class="lead">
+          <div class="figure">
+            <div class="kicker">بازدید در ۳۰ روز گذشته</div>
+            <div class="big num">۱۳٬۸۹۰ <small>بازدید</small></div>
+            <div class="delta">↑ ۱۲٪ <i>نسبت به ۳۰ روز پیش</i></div>
+            <p class="note">روزهای پرپیک پس از انتشار مطلب متفورمین بالا رفته‌اند؛ بازدید یکتا در همان روزها عقب‌تر مانده است.</p>
+          </div>
+          <div>
+            <div class="cols" id="cols"></div>
+            <div class="chart-foot"><span>۳۰ روز پیش</span><span>۱۶ روز پیش</span><span>امروز</span></div>
+          </div>
+        </div>
+
+        <div class="strip">
+          <div><div class="k">بازدیدکنندهٔ یکتا</div><div class="v num">۸٬۲۴۰</div><div class="d">↑ ۹٪</div></div>
+          <div><div class="k">کلیک دانلود</div><div class="v num">۹۶۴</div><div class="d down">↓ ۳٪</div></div>
+          <div><div class="k">عضو خبرنامه</div><div class="v num">۱۲۸</div><div class="d">↑ ۲۱٪</div></div>
+          <div><div class="k">پیام تماس</div><div class="v num">۳۱</div><div class="d">↑ ۴٪</div></div>
+          <div><div class="k">ورود به حساب</div><div class="v num">۴۱۷</div><div class="d">↑ ۷٪</div></div>
+        </div>
+
+        <div class="three">
+          <section>
+            <h3>پربازدیدترین مطالب</h3>
+            <div class="rank"><span class="i">۱</span><span class="t">متفورمین: هر چیزی که باید بدانید</span><span class="n num">۸۴۲</span></div>
+            <div class="rank"><span class="i">۲</span><span class="t">ویتامین D و کلسیم</span><span class="n num">۶۱۱</span></div>
+            <div class="rank"><span class="i">۳</span><span class="t">آنتی‌بیوتیک‌ها و مقاومت دارویی</span><span class="n num">۴۰۸</span></div>
+            <div class="rank"><span class="i">۴</span><span class="t">داروهای گیاهی: چه وقت بی‌خطرند؟</span><span class="n num">۳۷۷</span></div>
+          </section>
+          <section>
+            <h3>پربازدیدترین صفحه‌ها</h3>
+            <div class="rank"><span class="i">۱</span><span class="t" dir="ltr">/</span><span class="n num">۲٬۴۱۰</span></div>
+            <div class="rank"><span class="i">۲</span><span class="t" dir="ltr">/blog/</span><span class="n num">۱٬۴۹۵</span></div>
+            <div class="rank"><span class="i">۳</span><span class="t" dir="ltr">/plans/</span><span class="n num">۱٬۰۶۲</span></div>
+            <div class="rank"><span class="i">۴</span><span class="t" dir="ltr">/drugs/</span><span class="n num">۷۰۸</span></div>
+          </section>
+          <section>
+            <h3>۱۴ روز اخیر</h3>
+            <table class="ledger">
+              <thead><tr><th>روز</th><th class="n">بازدید</th><th class="n">یکتا</th></tr></thead>
+              <tbody id="days"></tbody>
+            </table>
+          </section>
+        </div>
+        <div class="footline"><span>داده‌ها از ثبت بازدید انسانی همین سایت</span><span>آخرین به‌روزرسانی: امروز ۰۹:۱۰</span></div>
+      </div>
+    </div>
+  </main>
+</div>
+<script>
+const fa = s => String(s).replace(/[0-9]/g, d => "۰۱۲۳۴۵۶۷۸۹"[d]);
+const views = [210,198,240,262,231,180,166,205,248,271,255,240,300,286,255,268,312,340,298,255,240,262,310,405,512,610,742,690,586,512];
+const max = Math.max(...views);
+const cols = document.getElementById("cols");
+views.forEach((v,i)=>{
+  cols.insertAdjacentHTML("beforeend", `<div class="bar${i===views.length-1?" today":""}" title="${fa(v)} بازدید" style="height:100%"><b style="--u:${Math.round(v/max*100)}%"></b></div>`);
+});
+const labels = ["۰۹/۱۰","۰۹/۰۹","۰۹/۰۸","۰۹/۰۷","۰۹/۰۶","۰۹/۰۵","۰۹/۰۴","۰۹/۰۳","۰۹/۰۲","۰۹/۰۱","۰۸/۳۰","۰۸/۲۹","۰۸/۲۸","۰۸/۲۷"];
+const days = document.getElementById("days");
+labels.forEach((d,i)=>{
+  const idx = views.length - 1 - i;
+  days.insertAdjacentHTML("beforeend", `<tr><td>${d}</td><td class="n">${fa(views[idx])}</td><td class="n">${fa(Math.round(views[idx]*.63))}</td></tr>`);
+});
+</script>
+</body>
+</html>

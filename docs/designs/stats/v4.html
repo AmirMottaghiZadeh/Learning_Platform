@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>طرح ۴ — اتاق کنترل</title>
+<link rel="stylesheet" href="shell.css">
+<style>
+/* 4. Control room: one dark instrument board inside the light shell —
+   gauges for the rates, a calendar heatmap, and spark tiles. */
+.board{background:var(--rail);color:var(--rail-ink);border-radius:22px;padding:24px 26px 26px;display:flex;flex-direction:column;gap:22px;box-shadow:0 24px 48px -30px rgba(4,10,9,.55)}
+.board-head{display:flex;align-items:baseline;gap:12px}
+.board-head h2{margin:0;font-size:15px;font-weight:800;color:#fff}
+.board-head .live{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:#9BE7D6}
+.board-head .live i{width:7px;height:7px;border-radius:4px;background:#39C6A8;box-shadow:0 0 0 4px rgba(57,198,168,.18)}
+.board-head .range{margin-right:auto;display:flex;gap:6px;font-size:11.5px}
+.board-head .range a{padding:3px 10px;border-radius:7px;color:var(--rail-mut)}
+.board-head .range a.on{background:rgba(255,255,255,.1);color:#fff;font-weight:700}
+.gauges{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+.gauge{background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.08);border-radius:16px;padding:16px 18px;display:flex;align-items:center;gap:16px}
+.gauge .ring{width:96px;height:96px;flex:none;position:relative}
+.gauge .ring svg{width:100%;height:100%;transform:rotate(-90deg)}
+.gauge .ring .track{fill:none;stroke:rgba(255,255,255,.1);stroke-width:9}
+.gauge .ring .val{fill:none;stroke:#39C6A8;stroke-width:9;stroke-linecap:round}
+.gauge .ring .pct{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:17px;font-weight:900;color:#fff;font-variant-numeric:tabular-nums}
+.gauge .meta .k{font-size:12px;color:var(--rail-mut)}
+.gauge .meta .v{font-size:23px;font-weight:900;color:#fff;line-height:1.3;font-variant-numeric:tabular-nums}
+.gauge .meta .d{font-size:11.5px;color:#9BE7D6;font-weight:700}
+.heat{display:flex;flex-direction:column;gap:10px}
+.heat-top{display:flex;align-items:baseline;gap:10px;font-size:12.5px;color:var(--rail-mut)}
+.heat-top b{color:#fff;font-weight:800}
+.heat-top .legend{margin-right:auto;display:flex;align-items:center;gap:6px;font-size:11px}
+.heat-top .legend i{width:14px;height:14px;border-radius:4px;display:inline-block}
+.grid14{display:grid;grid-template-columns:repeat(14,1fr);gap:7px}
+.grid14 .d{border-radius:7px;height:52px;display:flex;flex-direction:column;justify-content:flex-end;padding:5px 6px;font-size:10px;color:rgba(255,255,255,.75);position:relative;overflow:hidden}
+.grid14 .d b{position:absolute;inset:auto 0 0 0;background:#2FAE93;opacity:.55}
+.grid14 .d span{position:relative;font-variant-numeric:tabular-nums}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.tile{background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:13px 15px;display:flex;flex-direction:column;gap:6px}
+.tile .k{font-size:11.5px;color:var(--rail-mut)}
+.tile .v{font-size:19px;font-weight:900;color:#fff;font-variant-numeric:tabular-nums}
+.tile svg{width:100%;height:30px;display:block}
+.tile .d{font-size:11px;font-weight:700;color:#9BE7D6}
+.lists{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.list h3{margin:0 0 8px;font-size:12px;color:var(--rail-mut);font-weight:700}
+.list .r{display:flex;align-items:baseline;gap:10px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,.07);font-size:12.5px}
+.list .r:last-child{border:0}
+.list .r .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--rail-ink)}
+.list .r .n{font-weight:800;color:#fff}
+@media(max-width:1100px){.gauges{grid-template-columns:1fr}.tiles{grid-template-columns:1fr 1fr}.lists{grid-template-columns:1fr}.grid14{grid-template-columns:repeat(7,1fr)}}
+</style>
+</head>
+<body>
+<div class="shell">
+  <nav class="rail">
+    <div class="logo">ف</div>
+    <a class="on"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>سایت</a>
+    <a><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>سیستم</a>
+  </nav>
+  <aside class="col">
+    <h3>سایت</h3>
+    <a>نمای کلی</a><a>مطالب</a><a>برگه‌ها</a><a>رسانه</a><a>نظرات</a><a class="on">آمار سایت</a><a>سئو و تغییر مسیر</a>
+    <div class="foot">ui-review · خروج</div>
+  </aside>
+  <main class="main">
+    <div class="top"><div class="cmd"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>چه کار می‌خواهی بکنی؟ نام صفحه، عنوان مطلب، شمارهٔ کاربر یا نام دارو</div><span class="ghost">مشاهدهٔ سایت ↗</span></div>
+    <div class="content">
+      <div class="hd"><div><h1>آمار</h1><div class="sub">بازدید انسانی؛ ربات‌ها و کارکنان شمرده نمی‌شوند</div></div></div>
+
+      <section class="board">
+        <div class="board-head">
+          <h2>۳۰ روز گذشته</h2><span class="live"><i></i>زنده</span>
+          <div class="range"><a>۷</a><a class="on">۳۰</a><a>۹۰</a></div>
+        </div>
+
+        <div class="gauges">
+          <div class="gauge">
+            <div class="ring"><svg viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="42"/><circle class="val" cx="50" cy="50" r="42" stroke-dasharray="264" stroke-dashoffset="58"/></svg><div class="pct">۷۸٪</div></div>
+            <div class="meta"><div class="k">بازدید</div><div class="v num">۱۳٬۸۹۰</div><div class="d">↑ ۱۲٪ · هدف ۱۷٬۸۰۰</div></div>
+          </div>
+          <div class="gauge">
+            <div class="ring"><svg viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="42"/><circle class="val" cx="50" cy="50" r="42" stroke-dasharray="264" stroke-dashoffset="95"/></svg><div class="pct">۶۴٪</div></div>
+            <div class="meta"><div class="k">بازدیدکنندهٔ یکتا</div><div class="v num">۸٬۲۴۰</div><div class="d">↑ ۹٪ · نرخ یکتا ۵۹٪</div></div>
+          </div>
+          <div class="gauge">
+            <div class="ring"><svg viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="42"/><circle class="val" cx="50" cy="50" r="42" stroke-dasharray="264" stroke-dashoffset="184"/></svg><div class="pct">۳۰٪</div></div>
+            <div class="meta"><div class="k">کلیک دانلود</div><div class="v num">۹۶۴</div><div class="d" style="color:#F0A99C">↓ ۳٪ · هدف ۳٬۲۰۰</div></div>
+          </div>
+        </div>
+
+        <div class="heat">
+          <div class="heat-top"><b>۱۴ روز اخیر</b><span>هر خانه یک روز؛ ارتفاع رنگ، بازدید همان روز</span>
+            <span class="legend">کم <i style="background:rgba(47,174,147,.18)"></i><i style="background:rgba(47,174,147,.4)"></i><i style="background:rgba(47,174,147,.7)"></i>زیاد</span></div>
+          <div class="grid14" id="heat"></div>
+        </div>
+
+        <div class="tiles">
+          <div class="tile"><div class="k">عضو خبرنامه</div><div class="v num">۱۲۸</div><svg viewBox="0 0 100 30" preserveAspectRatio="none" id="s1"></svg><div class="d">↑ ۲۱٪</div></div>
+          <div class="tile"><div class="k">پیام تماس</div><div class="v num">۳۱</div><svg viewBox="0 0 100 30" preserveAspectRatio="none" id="s2"></svg><div class="d">↑ ۴٪</div></div>
+          <div class="tile"><div class="k">ورود به حساب</div><div class="v num">۴۱۷</div><svg viewBox="0 0 100 30" preserveAspectRatio="none" id="s3"></svg><div class="d">↑ ۷٪</div></div>
+          <div class="tile"><div class="k">مطلب تازه</div><div class="v num">۶</div><svg viewBox="0 0 100 30" preserveAspectRatio="none" id="s4"></svg><div class="d">۲ در بازبینی</div></div>
+        </div>
+
+        <div class="lists">
+          <div class="list"><h3>پربازدیدترین صفحه‌ها</h3>
+            <div class="r"><span class="t" dir="ltr">/</span><span class="n num">۲٬۴۱۰</span></div>
+            <div class="r"><span class="t" dir="ltr">/blog/</span><span class="n num">۱٬۴۹۵</span></div>
+            <div class="r"><span class="t" dir="ltr">/plans/</span><span class="n num">۱٬۰۶۲</span></div>
+            <div class="r"><span class="t" dir="ltr">/drugs/</span><span class="n num">۷۰۸</span></div>
+          </div>
+          <div class="list"><h3>پربازدیدترین مطالب</h3>
+            <div class="r"><span class="t">متفورمین: هر چیزی که باید بدانید</span><span class="n num">۸۴۲</span></div>
+            <div class="r"><span class="t">ویتامین D و کلسیم</span><span class="n num">۶۱۱</span></div>
+            <div class="r"><span class="t">آنتی‌بیوتیک‌ها و مقاومت دارویی</span><span class="n num">۴۰۸</span></div>
+            <div class="r"><span class="t">داروهای گیاهی: چه وقت بی‌خطرند؟</span><span class="n num">۳۷۷</span></div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+<script>
+const fa = s => String(s).replace(/[0-9]/g, d => "۰۱۲۳۴۵۶۷۸۹"[d]);
+const views = [210,198,240,262,231,180,166,205,248,271,255,240,300,286,255,268,312,340,298,255,240,262,310,405,512,610,742,690,586,512];
+const max = Math.max(...views);
+const labels = ["۰۹/۱۰","۰۹/۰۹","۰۹/۰۸","۰۹/۰۷","۰۹/۰۶","۰۹/۰۵","۰۹/۰۴","۰۹/۰۳","۰۹/۰۲","۰۹/۰۱","۰۸/۳۰","۰۸/۲۹","۰۸/۲۸","۰۸/۲۷"];
+const heat = document.getElementById("heat");
+labels.forEach((d,i)=>{
+  const v = views[views.length-1-i];
+  heat.insertAdjacentHTML("beforeend", `<div class="d" title="${fa(v)} بازدید"><b style="height:${Math.round(v/max*100)}%"></b><span>${fa(v)}</span></div>`);
+});
+function spark(id, arr){
+  const el = document.getElementById(id), mx = Math.max(...arr);
+  const pts = arr.map((v,i)=>`${(i/(arr.length-1)*100).toFixed(1)},${(28 - v/mx*24).toFixed(1)}`).join(" ");
+  el.innerHTML = `<polyline points="${pts}" fill="none" stroke="#39C6A8" stroke-width="1.6" stroke-linejoin="round"/>`;
+}
+spark("s1",[3,5,4,8,7,6,9,11,10,12]);
+spark("s2",[1,0,2,1,3,2,2,4,3,5]);
+spark("s3",[9,12,10,14,13,15,12,18,17,20]);
+spark("s4",[0,1,1,2,1,2,3,2,3,4]);
+</script>
+</body>
+</html>

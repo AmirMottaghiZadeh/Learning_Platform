@@ -89,7 +89,9 @@ body.mg{background:var(--mg-bg);color:var(--mg-ink);font:400 14px/1.65 "Vazirmat
 .mg-flash a{color:inherit;font-weight:800}
 .mg-content{flex:1;min-width:0;padding:22px 28px 48px}
 /* a tool page that is its own full-height workspace (the data-quality desk) */
-.mg-main.fill,.mg-main:has(> .mg-content > .flush){height:100vh;min-height:0}
+/* a desk page still fills the window, but the page itself scrolls: a long
+   summary or a long diff is read top to bottom, never cut inside a box */
+.mg-main.fill,.mg-main:has(> .mg-content > .flush){height:auto;min-height:100vh}
 .mg-main.fill .mg-content,.mg-main:has(> .mg-content > .flush) .mg-content{min-height:0;display:flex;padding:16px 28px 24px}
 
 /* -- the command window -- */
