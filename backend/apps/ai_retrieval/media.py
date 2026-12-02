@@ -1,4 +1,6 @@
 """Caption/table search alongside existing vectors; no new paid embedding."""
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import replace
 import json
 import re
@@ -15,10 +17,10 @@ MEDIA_ASPECTS = {"initial", "management", "treatment", "children", "child", "ped
                  "recommended", "first", "line", "approach", "algorithm", "dose", "dosing"}
 
 
-TABLE_INTENT = re.compile(r"(?<![آ-ی])جدول|\btables?\b", re.I)
+TABLE_INTENT = re.compile(r"(?<![آ-ی])(?:جدول|جداول)|\btables?\b", re.I)
 IMAGE_INTENT = re.compile(
-    r"(?<![آ-ی])(?:تصویر|عکس|نمودار|شکل(?![\s‌-]*دارویی))|\b(?:figures?|images?|pictures?|illustrations?|diagrams?)\b", re.I)
-ALGORITHM_INTENT = re.compile(r"(?<![آ-ی])(?:الگوریتم|فلو[\s‌-]*چارت)|\b(?:algorithms?|flow[ -]?charts?|decision trees?)\b", re.I)
+    r"(?<![آ-ی])(?:تصویر|تصاویر|عکس|نمودار|شکل(?![\s‌-]*دارویی))|\b(?:figures?|images?|pictures?|photos?|photographs?|illustrations?|diagrams?)\b", re.I)
+ALGORITHM_INTENT = re.compile(r"(?<![آ-ی])(?:الگوریتم|درخت[\s‌-]*تصمیم|فلو[\s‌-]*چارت)|\b(?:algorithms?|flow[ -]?charts?|decision trees?)\b", re.I)
 LOOKUP_WORDS = set("show find display table tables figure figures image images picture pictures please give chart diagram text reference original article".split())
 RESULT_LIMIT = 2
 TABLE_READING = re.compile(
@@ -29,8 +31,27 @@ TABLE_READING = re.compile(
 )
 
 
+FORMAT_TABLE = re.compile(
+    r"(?:در قالب|به[‌ ]?(?:صورت|شکل))\s+(?:یک\s+)?جدول|"
+    r"\b(?:in (?:a |an? new )?table|as a table|tabulate|make (?:me )?a table|create a table)\b", re.I)
+
+
+_allow_originals = ContextVar("allow_original_media_lookup", default=True)
+
+
+@contextmanager
+def original_lookup(enabled):
+    """Keep a plain clinical question from being rerouted by incidental media words."""
+    token = _allow_originals.set(enabled)
+    try:
+        yield
+    finally:
+        _allow_originals.reset(token)
+
+
 def requested(question):
-    return any(pattern.search(question) for pattern in (TABLE_INTENT, IMAGE_INTENT, ALGORITHM_INTENT))
+    question = FORMAT_TABLE.sub(" ", question)
+    return _allow_originals.get() and any(pattern.search(question) for pattern in (TABLE_INTENT, IMAGE_INTENT, ALGORITHM_INTENT))
 
 
 def requested_kinds(question):

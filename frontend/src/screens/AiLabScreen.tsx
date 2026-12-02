@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from "react-native";
 import { TextInput } from "@/components/primitives/TextInput";
 import Svg, { Path } from "react-native-svg";
-import { aiLabApi, LAB_MODEL, LabCitation, LabConversation, LabConversationTurn } from "@/api/aiLab";
+import { aiLabApi, LAB_MODEL, LabCitation, LabConversation, LabConversationTurn, ResourceKind } from "@/api/aiLab";
 import { ApiError } from "@/api/client";
 import { searchWalletApi } from "@/api/searchWallet";
 import { ChromeButton, LangToggleButton } from "@/components/ScreenChrome";
@@ -38,6 +38,12 @@ function savedTurn(turn: LabConversationTurn): LabTurn {
     stage: running ? turn.status : undefined, result: turn.result?.parts ? turn.result : undefined,
     error: turn.error };
 }
+
+const resourceNames: Record<ResourceKind, [string, string]> = {
+  article: ["مقاله", "Article"], guideline: ["گایدلاین", "Guideline"],
+  guideline_directory: ["فهرست گایدلاین‌های انجمن‌های علمی", "Society guideline links"],
+  table: ["جدول", "Table"], image: ["تصویر", "Image"], algorithm: ["الگوریتم", "Algorithm"],
+};
 
 export function AiLabScreen() {
   const { colors } = useTheme();
@@ -386,8 +392,12 @@ export function AiLabScreen() {
           ...(part.status === "not_found" ? (part.related_items ?? []).filter((item) => !item.media?.length).slice(0, 3) : []),
         ])
           ?? (turn.status === "running" ? (turn.findings ?? []).map((finding) => finding.citation) : []);
+        const resourcesOnly = !!turn.result?.parts.length && turn.result.parts.every((p) => p.result_type === "resources");
+        const mediaOnly = resourcesOnly && turn.result!.parts.every((p) =>
+          p.status === "answered" && p.items.length > 0 && p.items.every((item) => item.media?.length));
         const articles = new Map<string, LabCitation>();
         for (const citation of citations) {
+          if (citation.resource_kind && turn.status === "complete") continue;
           const articleId = String(citation.target.params.id);
           if (!articles.has(articleId)) articles.set(articleId, citation);
         }
@@ -407,13 +417,13 @@ export function AiLabScreen() {
             if (source) open(source.citation);
           }} />
         </View> : null}
-        <View testID="reference-answer-summary" onLayout={(event) => {
+        {!mediaOnly ? <View testID="reference-answer-summary" onLayout={(event) => {
           answerPositions.current[turn.id] = event.nativeEvent.layout.y;
           answerHeights.current[turn.id] = event.nativeEvent.layout.height;
           scheduleFollow();
         }}
           style={{ backgroundColor: colors.cardBg, boxShadow: colors.cardShadow, borderRadius: radii.card, padding: spacing.lg, gap: 14 }}>
-          <AppText weight="700" size={15}>{isFa ? "پاسخ فارسی" : "Answer in Persian"}</AppText>
+          <AppText weight="700" size={15}>{resourcesOnly ? (isFa ? "منابع درخواستی" : "Requested resources") : (isFa ? "پاسخ فارسی" : "Answer in Persian")}</AppText>
           {turn.status === "running" && !draft ? <ReferenceAnswerSkeleton /> : null}
           {turn.status === "running" && draft ? <View style={{ gap: 6 }}>
             <AppText size={12} muted>{isFa ? "پیش‌نویس در حال بررسی" : "Draft under review"}</AppText>
@@ -422,6 +432,25 @@ export function AiLabScreen() {
           {turn.status === "failed" ? <AppText size={14} color={colors.denyLabel}>{failure(turn.error?.code, turn.error?.provider_status, isFa)}</AppText> : null}
           {turn.result?.parts.length === 0 ? <AppText size={14} muted>{isFa ? "در محدودهٔ منابع انتخاب‌شده پاسخی پیدا نشد." : "No answer was found in the selected references."}</AppText> : null}
           {turn.result?.parts.map((part, i) => {
+            if (part.result_type === "resources") return <View key={i} testID="reference-resource-results" style={{ gap: 8 }}>
+              {part.items.filter((item) => !item.media?.length).map((item) =>
+                <Pressable key={item.source_id} accessibilityRole="link" onPress={() => open(item)}
+                  style={({ pressed }) => ({ flexDirection: row, alignItems: "center", gap: 12, minHeight: 48,
+                    padding: spacing.md, borderRadius: radii.card, backgroundColor: colors.softBg, opacity: pressed ? 0.75 : 1 })}>
+                  <View style={{ flex: 1, gap: 4 }}>
+                    <AppText size={12} color={colors.accent}>{resourceNames[item.resource_kind ?? "article"][isFa ? 0 : 1]} · UpToDate</AppText>
+                    <AppText weight="700" size={14} style={{ writingDirection: "ltr", textAlign: "left" }}>{item.section || item.title}</AppText>
+                    {item.section ? <AppText size={12} muted style={{ writingDirection: "ltr" }}>{item.title}</AppText> : null}
+                  </View>
+                  <Chevron />
+                </Pressable>)}
+              {part.missing_resources?.map((missing, index) => {
+                const label = resourceNames[missing.kind][isFa ? 0 : 1];
+                return <AppText key={index} size={13} muted>{missing.query
+                  ? isFa ? `${label} مرتبط با «${missing.query}» در منابع بررسی‌شده پیدا نشد.` : `No matching ${label.toLowerCase()} for “${missing.query}” was found in the searched references.`
+                  : isFa ? `موضوع ${label} موردنظر را مشخص کنید.` : `Specify the topic of the requested ${label.toLowerCase()}.`}</AppText>;
+              })}
+            </View>;
             const summary = part.overview_fa || [...new Set(part.items.map((item) => item.summary_fa))].join("\n\n");
             return <View key={i} style={{ gap: 10 }}>
               {turn.result!.parts.length > 1 ? <AppText weight="700" size={14}>{part.question_fa}</AppText> : null}
@@ -447,7 +476,7 @@ export function AiLabScreen() {
               {part.status === "not_found" ? <AppText size={14} muted>{isFa ? part.clarification_fa || "متن کافی برای پاسخ مستند پیدا نشد." : "There was insufficient evidence for a sourced answer."}</AppText> : null}
             </View>;
           })}
-        </View>
+        </View> : null}
         {hasSources ? <View testID="reference-source-results" style={{ gap: 12 }}>
           <AppText weight="800" size={13}>{isFa ? turn.status === "running" ? "منابع در حال بررسی" : "منابع اصلی" : turn.status === "running" ? "Sources under review" : "Sources"}</AppText>
           <View style={{ borderRadius: radii.card, backgroundColor: colors.cardBg }}>

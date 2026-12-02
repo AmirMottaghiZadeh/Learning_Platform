@@ -176,28 +176,56 @@ def answer(question, model, selected_sources, history, request, progress=lambda 
             telemetry.mark("first_citation_ms")
         elif event.get("citations"):
             telemetry.mark("first_source_ms")
+    from . import resource_lookup
+    from apps.ai_retrieval import media
+
     with trace.activate(), request_budget(limit=settings.AI_LAB_OUTLINE_MAX_PROVIDER_REQUESTS):
         token = deadline.set(deadline.get())
         try:
             check_cancelled()
             check_deadline()
-            with telemetry.operation("cache_lookup"):
-                lookup = response_cache.prepare(question, model, selected_sources, history, request)
-                result = response_cache.load(lookup, request)
-            if result is not None:
-                response_cache.replay(result, progress, traced_publish, traced_observe)
+            resource_part = None
+            resource_stages = []
+            clinical_question = question
+            resource_candidate = resource_lookup.candidate(question)
+            if resource_candidate:
+                from apps.billing.enforcement import require_feature
+                require_feature(request, "uptodate")
+                progress("planning")
+                specs, clinical = resource_lookup.plan(question, history, model, resource_stages)
+                if specs:
+                    progress("retrieving")
+                    resource_part = resource_lookup.find(question, specs, request, model, resource_stages, check_cancelled)
+                    clinical_question = clinical
+                    check_cancelled()
+                    for item in resource_part["items"] if not clinical else ():
+                        traced_publish({"part_index": 0, "question_fa": question, "article_id": item["target"]["params"]["id"],
+                                        "citations": [item]})
+
+            if resource_part and not clinical_question:
+                result = {"model": model, "pipeline": "reference-discovery", "parts": [resource_part], "warnings": [], "stages": []}
             else:
-                if settings.AI_LAB_SEARCH_ENGINE == "hybrid":
-                    from .hybrid_agent import answer_hybrid
-                    result = answer_hybrid(question,history,request,progress=progress,publish=traced_publish,
-                        observe=traced_observe,on_event=on_event,check_cancelled=check_cancelled)
-                elif settings.AI_LAB_SEARCH_ENGINE == "outline":
-                    result = _answer(question, model, history, request, progress, traced_publish, traced_observe)
+                with telemetry.operation("cache_lookup"):
+                    lookup = response_cache.prepare(clinical_question, model, selected_sources, history, request)
+                    result = response_cache.load(lookup, request)
+                if result is not None:
+                    response_cache.replay(result, progress, traced_publish, traced_observe)
                 else:
-                    raise ProviderError("INVALID_SEARCH_ENGINE")
-                check_deadline()
-                with telemetry.operation("cache_write"):
-                    response_cache.store(lookup, result)
+                    with media.original_lookup(not resource_candidate or media.reading_requested(clinical_question)):
+                        if settings.AI_LAB_SEARCH_ENGINE == "hybrid":
+                            from .hybrid_agent import answer_hybrid
+                            result = answer_hybrid(clinical_question, history, request, progress=progress, publish=traced_publish,
+                                observe=traced_observe, on_event=on_event, check_cancelled=check_cancelled)
+                        elif settings.AI_LAB_SEARCH_ENGINE == "outline":
+                            result = _answer(clinical_question, model, history, request, progress, traced_publish, traced_observe)
+                        else:
+                            raise ProviderError("INVALID_SEARCH_ENGINE")
+                    check_deadline()
+                    with telemetry.operation("cache_write"):
+                        response_cache.store(lookup, result)
+                if resource_part:
+                    result["parts"].append(resource_part)
+            result["stages"] = resource_stages + result["stages"]
             check_cancelled()
             check_deadline()
             result["elapsed_ms"] = round(trace.elapsed())

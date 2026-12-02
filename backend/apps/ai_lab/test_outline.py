@@ -66,17 +66,18 @@ class OutlinePipelineTests(TestCase):
         self.write_article("9002", '<img src="pathway.png" alt="Original pathway">', title="Decision pathway")
         self.build()
 
+        from . import resource_lookup
+
         def model(alias, system, payload, tokens):
-            if system == services.PLAN_PROMPT:
-                return {"queries": ["Fixture syndrome algorithm"], "intent": "general"}, {}
-            if system == services.ARTICLE_PROMPT:
-                return {"article_ids": ["3851"]}, {}
-            self.fail("Explicit original-media lookup must not depend on selecting or paraphrasing a paragraph.")
+            if system == resource_lookup.PLAN:
+                return {"requests": [{"kind": kind, "query": "Fixture syndrome"} for kind in
+                                     ("algorithm", "table", "image")]}, {}
+            if system == resource_lookup.SELECT:
+                return {"matches": [[group["candidates"][0]["id"]] for group in payload["requests"]]}, {}
+            self.fail("Original-media discovery should only normalize the request and select existing resources.")
 
-        def catalog(queries, request, audit):
-            return [{"id": "3851", "title": "Fixture syndrome overview"}] if queries == ["Fixture syndrome"] else []
-
-        with patch.object(services, "search_articles", side_effect=catalog), patch.object(services, "chat", side_effect=model):
+        with patch.object(resource_lookup, "search_articles", return_value=[{"id": "3851", "title": "Fixture syndrome overview"}]), \
+                patch.object(resource_lookup, "chat", side_effect=model):
             part = services.answer("جدول و تصویر و الگوریتم Fixture syndrome را نشان بده", "luna", ["uptodate"], [], None)["parts"][0]
         self.assertEqual(part["status"], "answered")
         self.assertEqual(len(part["items"]), 2)
@@ -120,7 +121,8 @@ class OutlinePipelineTests(TestCase):
                 return {"answer": "عدد مرجع برای گروه الف ۴۲ واحد است. [P1]"}, {}
             self.fail("Unexpected table review")
 
-        with patch.object(services, "search_articles", return_value=[{"id": "3851", "title": "Fixture syndrome"}]), \
+        with patch("apps.ai_lab.resource_lookup.chat", return_value=({"requests": []}, {})), \
+                patch.object(services, "search_articles", return_value=[{"id": "3851", "title": "Fixture syndrome"}]), \
                 patch.object(services, "chat", side_effect=choose), patch.object(hybrid_agent, "chat", side_effect=explain) as model:
             part = services.answer("جدول Fixture syndrome را بخوان و توضیح بده", "luna", ["uptodate"], [], None)["parts"][0]
         self.assertEqual(model.call_count, 1, part)

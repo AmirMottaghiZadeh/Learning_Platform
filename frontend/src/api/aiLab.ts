@@ -5,7 +5,9 @@ export type LabModel = "luna";
 export const LAB_MODEL: LabModel = "luna";
 export type LabSource = "uptodate";
 export type LabStatus = { enabled: boolean; models: Record<LabModel, string>; sources: Record<LabSource, string> };
+export type ResourceKind = "article" | "guideline" | "guideline_directory" | "algorithm" | "image" | "table";
 export type LabCitation = {
+  resource_kind?: ResourceKind;
   source_id: string; source: LabSource; title: string; section: string;
   quote: string; summary_fa: string; content_hash: string;
   section_path?: string[];
@@ -17,6 +19,7 @@ export type LabCitation = {
 export type LabResult = {
   model: LabModel; pipeline: string; elapsed_ms: number;
   parts: { question_fa: string; queries: string[]; status: string; clarification_fa: string; items: LabCitation[];
+    result_type?: "resources"; missing_resources?: { kind: ResourceKind; query: string }[];
     answer_blocks?: { text_fa: string; source_ids: string[] }[]; related_items?: LabCitation[];
     overview_fa?: string; retrieval?: { selected_passages?: number; reviewed_passages?: number; selected_articles?: number;
       reviewed_articles?: number; early_stopped?: boolean; stop_reason?: string; limited?: boolean } }[];
