@@ -37,9 +37,11 @@ SNAPSHOT_ROWS = {
     "supp_ingredient": [
         (1, "Vitamin A", "ویتامین A", "vitamin", '["retinol"]', 0, "supplement"),
         (2, "Zinc", "روی", "mineral", "", 0, "supplement"),
-        (3, "Flavourings", "طعم‌دهنده‌ها", "other", "", 1, "supplement"),
+        (3, "Flavourings", "طعم‌دهنده‌ها", "flavor", "", 1, "excipient"),
         (4, "Ginger", "زنجبیل", "botanical", "", 0, "herbal"),
         (5, "Ginkgo", "ژینکو", "botanical", "", 0, "herbal"),
+        # Labelled "other", and the snapshot gives it no monograph: not imported.
+        (6, "Marketing Term", "واژه بازاریابی", "other", "", 1, "other"),
     ],
     "supp_monograph_fa": [
         (1, "Vitamin A", "ویتامین A", "خلاصهٔ ویتامین آ", "", "کاربرد", "", "• بزرگسالان: ۹۰۰ میکروگرم", "Adults: 900 mcg", "• هشدار", "", "NIH ODS"),
@@ -204,14 +206,23 @@ class ImportExportTests(TestCase):
         cls._dir.cleanup()
         super().tearDownClass()
 
-    def test_import_reads_every_non_excipient_ingredient_and_its_products(self):
+    def test_import_reads_every_ingredient_that_has_a_monograph(self):
         call_command("import_supplements", source=str(self.snapshot), verbosity=0)
-        self.assertEqual(sorted(Ingredient.objects.values_list("external_id", flat=True)), [1, 2, 4, 5])
-        self.assertFalse(Ingredient.objects.filter(external_id=3).exists())  # excipient
+        # 3 is an excipient, and excipients carry monographs too -- imported.
+        self.assertEqual(sorted(Ingredient.objects.values_list("external_id", flat=True)), [1, 2, 3, 4, 5])
+        # 6 has no monograph row: there is nothing to show for it.
+        self.assertFalse(Ingredient.objects.filter(external_id=6).exists())
+        self.assertEqual(Ingredient.objects.get(external_id=3).store, "excipient")
         self.assertEqual(Product.objects.count(), 3)
         self.assertEqual(ProductIngredient.objects.count(), 3)
         # 1: summary, uses, dosage (fa+en), warnings -- 2: summary -- 4: summary, uses, dosage -- 5: uses
         self.assertEqual(MonographSection.objects.count(), 10)
+
+    def test_an_excipient_monograph_is_imported_but_not_on_either_shelf(self):
+        call_command("import_supplements", source=str(self.snapshot), verbosity=0)
+        self.assertTrue(Ingredient.objects.filter(external_id=3).exists())
+        ids = [i["id"] for i in services.monographs("supplement")] + [i["id"] for i in services.monographs("herbal")]
+        self.assertNotIn(3, ids)
 
     def test_import_computes_the_herbal_shelf_from_the_stated_uses(self):
         call_command("import_supplements", source=str(self.snapshot), verbosity=0)
@@ -229,7 +240,7 @@ class ImportExportTests(TestCase):
     def test_re_running_replaces_rather_than_duplicates(self):
         call_command("import_supplements", source=str(self.snapshot), verbosity=0)
         call_command("import_supplements", source=str(self.snapshot), verbosity=0)
-        self.assertEqual(Ingredient.objects.count(), 4)
+        self.assertEqual(Ingredient.objects.count(), 5)
         self.assertEqual(Product.objects.count(), 3)
 
     def test_a_missing_snapshot_is_a_command_error(self):

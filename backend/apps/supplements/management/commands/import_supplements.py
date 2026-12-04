@@ -8,9 +8,12 @@ ingredient, its text in ``<section>_fa`` / ``<section>_en`` columns) and
 ``supp_product`` / ``supp_product_ingredient`` (the Iranian products, each
 tagged to the ingredients it contains).
 
-Excipients are not monographs and are not imported. The herbal shelf is
-computed here from each monograph's stated uses (categories.herbal_category)
-and stored, so a request never re-derives it.
+Every ingredient that carries a monograph is imported, excipients included:
+the snapshot has 98 of them (carrier oils, flavourings, the excipients
+themselves) and they are monographs too, so nothing is dropped. They keep
+their own store, "excipient", which the app's two shelves do not serve yet.
+The herbal shelf is computed here from each monograph's stated uses
+(categories.herbal_category) and stored, so a request never re-derives it.
 
 Re-running replaces the whole dataset -- it is entirely derived from the
 snapshot, and nothing else in the database refers to these rows.
@@ -59,7 +62,6 @@ def read_snapshot(conn, log=print, limit=0):
                i.material_label
         from supp_ingredient i
         join supp_monograph_fa m on m.ingredient_id = i.id
-        where i.is_excipient = 0
         order by i.id
         """ + ("limit ?" if limit else ""),
         (limit,) if limit else (),
