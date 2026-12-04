@@ -50,6 +50,12 @@ export interface ThemeColors {
   /** headerMesh is a gradient in dark mode; treated as a flat colour fallback. */
   headerMesh: string;
   headerMeshGradient: [string, string];
+  /** The apothecary brass: accent text on the green header, and the ink,
+   * wash and hairline of a "notice" card on the paper. */
+  brassOnAccent: string;
+  brassInk: string;
+  brassBg: string;
+  brassBorder: string;
 }
 
 const darkSurfaces = {
@@ -111,6 +117,10 @@ export const THEME: Record<ThemeMode, ThemeColors> = {
     meshBg: "#E7E4DC",
     headerMesh: "#0F5C52",
     headerMeshGradient: ["#0F5C52", "#0F5C52"],
+    brassOnAccent: "#D8B574",
+    brassInk: "#8A6316",
+    brassBg: "#FBF3DF",
+    brassBorder: "#E4CE9C",
   },
   dark: {
     ...darkSurfaces,
@@ -146,6 +156,10 @@ export const THEME: Record<ThemeMode, ThemeColors> = {
     flipFrontSub: "#D2E9DD",
     headerMesh: "#23463B",
     headerMeshGradient: ["#284C3F", "#1B332B"],
+    brassOnAccent: "#E3C079",
+    brassInk: "#F2C772",
+    brassBg: "#332D20",
+    brassBorder: "#625239",
   },
 };
 

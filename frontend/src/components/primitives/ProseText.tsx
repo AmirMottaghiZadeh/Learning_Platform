@@ -10,7 +10,7 @@ import { parseLessonText } from "@/utils/lessonText";
  * content: bulleted lines as bullets, a line that opens on "label:" with
  * that label bold. Shared by the drug lessons and the supplement/herbal
  * monographs, so a monograph reads exactly like a drug lesson. */
-export function ProseText({ text, color }: { text: string; color: string }) {
+export function ProseText({ text, color, bulletColor }: { text: string; color: string; bulletColor?: string }) {
   const { colors } = useTheme();
   const { row } = useLang();
   const blocks = useMemo(() => parseLessonText(text), [text]);
@@ -45,7 +45,7 @@ export function ProseText({ text, color }: { text: string; color: string }) {
         if (!isBullet) return <React.Fragment key={i}>{body}</React.Fragment>;
         return (
           <View key={i} style={{ flexDirection: row, gap: 8 }}>
-            <AppText weight="700" size={size} color={colors.accent}>
+            <AppText weight="700" size={size} color={bulletColor ?? colors.accent}>
               •
             </AppText>
             {body}
