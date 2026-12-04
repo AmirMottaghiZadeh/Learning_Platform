@@ -14,6 +14,17 @@ ENVIRONMENT = config("ENVIRONMENT", default="local")
 APP_VERSION = config("APP_VERSION", default="0.1.0")
 RELEASE_SHA = config("RELEASE_SHA", default="local")
 
+# Operator alerts (Telegram and Bale share the Bot API). Empty values disable
+# a channel, so an unconfigured deployment simply stays silent.
+ALERT_TELEGRAM_BOT_TOKEN = config("ALERT_TELEGRAM_BOT_TOKEN", default="")
+ALERT_TELEGRAM_CHAT_ID = config("ALERT_TELEGRAM_CHAT_ID", default="")
+ALERT_BALE_BOT_TOKEN = config("ALERT_BALE_BOT_TOKEN", default="")
+ALERT_BALE_CHAT_ID = config("ALERT_BALE_CHAT_ID", default="")
+# `manage.py watch_database`: an uptime below this counts as a fresh restart,
+# and the same alert is not repeated within the cooldown window.
+DB_WATCH_MIN_UPTIME_SECONDS = config("DB_WATCH_MIN_UPTIME_SECONDS", default=900, cast=int)
+DB_WATCH_COOLDOWN_SECONDS = config("DB_WATCH_COOLDOWN_SECONDS", default=3600, cast=int)
+
 INSTALLED_APPS = [
     # Django
     "django.contrib.admin",

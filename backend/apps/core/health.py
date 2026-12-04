@@ -34,6 +34,24 @@ def check_database():
     return status, latency
 
 
+def database_uptime_seconds():
+    """Seconds since the PostgreSQL postmaster started.
+
+    Returns ``None`` when the database cannot be reached or when the backend
+    is not PostgreSQL, so the health payload never invents a number.
+    """
+    if connection.vendor != "postgresql":
+        return None
+    try:
+        connection.ensure_connection()
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT EXTRACT(EPOCH FROM (now() - pg_postmaster_start_time()))")
+            row = cursor.fetchone()
+    except Exception:
+        return None
+    return round(float(row[0]), 3) if row and row[0] is not None else None
+
+
 def check_cache(alias="default"):
     """Round-trip a unique value so a misconfigured backend cannot pass."""
     probe_key = f"ops:readiness:{uuid.uuid4().hex}"

@@ -1,9 +1,12 @@
 import gzip
+import tempfile
 from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
 
 from django.conf import settings
 from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.test import override_settings
 from django.test import Client, TestCase
 
@@ -17,6 +20,8 @@ class HealthCheckTests(TestCase):
         self.assertEqual(response.json()["status"], "ok")
         self.assertEqual(response.json()["checks"]["database"], "ok")
         self.assertIn("database_latency_ms", response.json()["checks"])
+        self.assertIsInstance(response.json()["checks"]["database_uptime_seconds"], (int, float))
+        self.assertGreater(response.json()["checks"]["database_uptime_seconds"], 0)
         self.assertIn("X-Request-ID", response)
 
     def test_liveness_check_does_not_require_database_probe(self):
@@ -110,3 +115,66 @@ class ResponseCompressionTests(TestCase):
         response = Client().get(self.URL)
         self.assertEqual(response.status_code, 200)
         self.assertFalse(response.has_header("Content-Encoding"))
+
+
+class DatabaseWatchTests(TestCase):
+    """`watch_database` turns the health probe into a messenger alert."""
+
+    COMMAND = "apps.core.management.commands.watch_database"
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.state = Path(directory.name) / "state.json"
+
+    def run_watch(self, *extra):
+        output = StringIO()
+        call_command("watch_database", "--state-file", str(self.state), *extra, stdout=output)
+        return output.getvalue()
+
+    @patch(f"{COMMAND}.send_alert", return_value=["telegram"])
+    @patch(f"{COMMAND}.database_uptime_seconds", return_value=30.0)
+    @patch(f"{COMMAND}.check_database", return_value=("ok", 0.4))
+    def test_alerts_when_the_database_just_restarted(self, _check, _uptime, send):
+        text = self.run_watch()
+
+        self.assertIn("sent (restarted)", text)
+        self.assertIn("ری‌استارت", send.call_args.args[0])
+
+    @patch(f"{COMMAND}.send_alert", return_value=["telegram"])
+    @patch(f"{COMMAND}.database_uptime_seconds", return_value=86400.0)
+    @patch(f"{COMMAND}.check_database", return_value=("ok", 0.4))
+    def test_stays_quiet_while_the_database_keeps_running(self, _check, _uptime, send):
+        text = self.run_watch()
+
+        send.assert_not_called()
+        self.assertIn("status=ok", text)
+
+    @patch(f"{COMMAND}.send_alert", return_value=["bale"])
+    @patch(f"{COMMAND}.database_uptime_seconds", return_value=None)
+    @patch(f"{COMMAND}.check_database", return_value=("unavailable", 0.2))
+    def test_alerts_when_the_database_is_down(self, _check, _uptime, send):
+        text = self.run_watch()
+
+        self.assertIn("sent (down) via bale", text)
+        self.assertIn("در دسترس نیست", send.call_args.args[0])
+
+    @patch(f"{COMMAND}.send_alert", return_value=["telegram"])
+    @patch(f"{COMMAND}.database_uptime_seconds", side_effect=[30.0, 10.0])
+    @patch(f"{COMMAND}.check_database", return_value=("ok", 0.4))
+    def test_a_second_restart_inside_the_cooldown_is_skipped(self, _check, _uptime, send):
+        self.run_watch()
+        text = self.run_watch()
+
+        self.assertEqual(send.call_count, 1)
+        self.assertIn("skip: restarted", text)
+
+    @override_settings(
+        ALERT_TELEGRAM_BOT_TOKEN="",
+        ALERT_TELEGRAM_CHAT_ID="",
+        ALERT_BALE_BOT_TOKEN="",
+        ALERT_BALE_CHAT_ID="",
+    )
+    def test_test_flag_requires_a_configured_channel(self):
+        with self.assertRaises(CommandError):
+            call_command("watch_database", "--test", stdout=StringIO())

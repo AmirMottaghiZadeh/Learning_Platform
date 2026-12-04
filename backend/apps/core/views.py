@@ -5,7 +5,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .health import check_broker, check_cache, check_database
+from .health import check_broker, check_cache, check_database, database_uptime_seconds
 from .serializers import HealthCheckSerializer, ReadinessCheckSerializer
 
 
@@ -29,8 +29,10 @@ class HealthCheckView(APIView):
     def get(self, request):
         if self.include_database:
             database_status, database_latency_ms = check_database()
+            database_uptime = database_uptime_seconds() if database_status == "ok" else None
         else:
             database_status, database_latency_ms = "not_checked", None
+            database_uptime = None
 
         overall_status = "ok" if database_status in {"ok", "not_checked"} else "degraded"
 
@@ -40,6 +42,7 @@ class HealthCheckView(APIView):
                 checks={
                     "database": database_status,
                     "database_latency_ms": database_latency_ms,
+                    "database_uptime_seconds": database_uptime,
                 },
             ),
             status=200 if overall_status == "ok" else 503,
