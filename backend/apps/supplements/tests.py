@@ -1,7 +1,7 @@
-"""The supplement/herbal endpoints read a snapshot that lives outside the
-project's database, so these tests build a throwaway snapshot with the same
-shape (only the columns the services read) and point SUPPLEMENTS_DB_PATH at
-it. Nothing here writes to it: the services open it read-only.
+"""The supplement and herbal endpoints read the app's own tables, filled by
+`import_supplements` from the pipeline snapshot. These tests build the tables
+directly; the command tests at the end build a small snapshot file and run the
+whole import -> export -> import path over it.
 """
 
 import sqlite3
@@ -9,51 +9,31 @@ import tempfile
 from pathlib import Path
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase, override_settings
+from django.core.management import call_command
+from django.test import TestCase
 from rest_framework.test import APIClient
 
 from . import services
+from .models import Ingredient, Monograph, MonographSection, Product, ProductIngredient
 
-SCHEMA = """
+SNAPSHOT_SCHEMA = """
 create table supp_ingredient (
-    id integer primary key,
-    name_en text,
-    name_fa text,
-    category text,
-    aliases_json text,
-    is_excipient integer default 0,
-    material_label text
+    id integer primary key, name_en text, name_fa text, category text, aliases_json text,
+    is_excipient integer default 0, material_label text
 );
 create table supp_monograph_fa (
-    ingredient_id integer primary key,
-    name_en text,
-    name_fa text,
-    summary_fa text,
-    summary_en text,
-    uses_fa text,
-    uses_en text,
-    dosage_fa text,
-    dosage_en text,
-    warnings_fa text,
-    warnings_en text,
-    source_note_fa text
+    ingredient_id integer primary key, name_en text, name_fa text,
+    summary_fa text, summary_en text, uses_fa text, uses_en text,
+    dosage_fa text, dosage_en text, warnings_fa text, warnings_en text, source_note_fa text
 );
 create table supp_product (
-    kind text,
-    irc_no text,
-    fa_name text,
-    en_name text,
-    producer text,
+    kind text, irc_no text, fa_name text, en_name text, producer text,
     primary key (kind, irc_no)
 );
-create table supp_product_ingredient (
-    ingredient_id integer,
-    kind text,
-    irc_no text
-);
+create table supp_product_ingredient (ingredient_id integer, kind text, irc_no text);
 """
 
-ROWS = {
+SNAPSHOT_ROWS = {
     "supp_ingredient": [
         (1, "Vitamin A", "ویتامین A", "vitamin", '["retinol"]', 0, "supplement"),
         (2, "Zinc", "روی", "mineral", "", 0, "supplement"),
@@ -81,11 +61,11 @@ ROWS = {
 }
 
 
-def _build_snapshot(path):
+def build_snapshot(path):
     conn = sqlite3.connect(path)
     try:
-        conn.executescript(SCHEMA)
-        for table, rows in ROWS.items():
+        conn.executescript(SNAPSHOT_SCHEMA)
+        for table, rows in SNAPSHOT_ROWS.items():
             placeholders = ", ".join("?" for _ in rows[0])
             conn.executemany(f"insert into {table} values ({placeholders})", rows)
         conn.commit()
@@ -93,45 +73,51 @@ def _build_snapshot(path):
         conn.close()
 
 
-class SnapshotTestCase(TestCase):
-    @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
-        cls._dir = tempfile.TemporaryDirectory()
-        cls._path = Path(cls._dir.name) / "supplements_herbal.db"
-        _build_snapshot(cls._path)
-        cls._override = override_settings(SUPPLEMENTS_DB_PATH=str(cls._path))
-        cls._override.enable()
+def _ingredient(external_id, store, name_fa, name_en, shelf, category="", aliases="", source="", sections=None):
+    ingredient = Ingredient.objects.create(
+        external_id=external_id, store=store, name_fa=name_fa, name_en=name_en,
+        shelf=shelf, category=category or shelf, aliases=aliases,
+    )
+    monograph = Monograph.objects.create(ingredient=ingredient, source_note=source)
+    for key, (text_fa, text_en) in (sections or {}).items():
+        MonographSection.objects.create(monograph=monograph, key=key, text_fa=text_fa, text_en=text_en)
+    return ingredient
 
-    @classmethod
-    def tearDownClass(cls):
-        cls._override.disable()
-        cls._dir.cleanup()
-        super().tearDownClass()
 
+def _product(kind, irc_no, name_fa, name_en, producer, *ingredients):
+    product = Product.objects.create(kind=kind, irc_no=irc_no, name_fa=name_fa, name_en=name_en, producer=producer)
+    for ingredient in ingredients:
+        ProductIngredient.objects.create(product=product, ingredient=ingredient)
+    return product
+
+
+class FixtureMixin:
     def setUp(self):
-        self.user = get_user_model().objects.create_user(username="supp", password="x")
-        self.client = APIClient()
-        self.client.force_authenticate(self.user)
+        vitamin = _ingredient(
+            1, "supplement", "ویتامین A", "Vitamin A", "vitamin", category="vitamin",
+            aliases='["retinol"]', source="NIH ODS",
+            sections={"summary": ("خلاصهٔ ویتامین آ", ""), "uses": ("کاربرد", ""), "dosage": ("• دوز", "Adults: 900 mcg")},
+        )
+        zinc = _ingredient(2, "supplement", "روی", "Zinc", "mineral", sections={"summary": ("خلاصهٔ روی", "")})
+        ginger = _ingredient(
+            4, "herbal", "زنجبیل", "Ginger", "digestive", category="botanical",
+            sections={"summary": ("خلاصهٔ زنجبیل", ""), "uses": ("• تهوع", ""), "dosage": ("• ۱ گرم", "")},
+        )
+        ginkgo = _ingredient(5, "herbal", "ژینکو", "Ginkgo", "calm", category="botanical", sections={"uses": ("• خواب", "")})
+        _product("supplement", "IRC-1", "درای ویتامین آ", "DRY VITAMIN A", "BASF", vitamin)
+        _product("supplement", "IRC-2", "کپسول مولتی‌ویتامین", "MULTIVITAMIN CAPSULE", "Daru", vitamin)
+        _product("herbal", "IRC-3", "کپسول زنجبیل", "GINGER CAPSULE", "Gol", ginger)
+        self.vitamin, self.zinc, self.ginger, self.ginkgo = vitamin, zinc, ginger, ginkgo
 
 
-class StoreServiceTests(SnapshotTestCase):
+class StoreServiceTests(FixtureMixin, TestCase):
     def test_a_supplement_shelf_counts_only_its_own_monographs(self):
         shelves = services.categories("supplement")
-        self.assertEqual(
-            [(s["key"], s["count"]) for s in shelves],
-            [("vitamin", 1), ("mineral", 1)],
-        )
+        self.assertEqual([(s["key"], s["count"]) for s in shelves], [("vitamin", 1), ("mineral", 1)])
         self.assertEqual(shelves[0]["title_fa"], "ویتامین‌ها")
 
-    def test_excipients_are_not_monographs(self):
-        ids = [item["id"] for item in services.monographs("supplement")]
-        self.assertNotIn(3, ids)
-
-    def test_herbal_shelves_come_from_the_monographs_own_uses(self):
+    def test_herbal_shelves_are_the_stored_ones(self):
         shelves = {s["key"]: s["count"] for s in services.categories("herbal")}
-        # Ginger states nausea/digestion; ginkgo states sleep -- both on the
-        # shelf their own uses name, not one shared "botanical" bucket.
         self.assertEqual(shelves, {"digestive": 1, "calm": 1})
 
     def test_search_matches_persian_english_and_aliases(self):
@@ -142,10 +128,9 @@ class StoreServiceTests(SnapshotTestCase):
     def test_a_category_narrows_the_list(self):
         self.assertEqual([i["id"] for i in services.monographs("supplement", category="mineral")], [2])
 
-    def test_a_monograph_carries_its_non_empty_sections_and_products(self):
+    def test_a_monograph_carries_its_sections_in_reading_order_and_its_products(self):
         monograph = services.monograph("supplement", 1)
-        keys = [s["key"] for s in monograph["sections"]]
-        self.assertEqual(keys, ["summary", "uses", "dosage", "warnings"])
+        self.assertEqual([s["key"] for s in monograph["sections"]], ["summary", "uses", "dosage"])
         self.assertEqual(monograph["category_title_fa"], "ویتامین‌ها")
         self.assertEqual(monograph["product_count"], 2)
         self.assertEqual(len(monograph["products"]), 2)
@@ -159,8 +144,18 @@ class StoreServiceTests(SnapshotTestCase):
         with self.assertRaises(services.UnknownStore):
             services.categories("pharmacy")
 
+    def test_an_empty_database_is_unavailable_not_an_empty_store(self):
+        Ingredient.objects.all().delete()
+        with self.assertRaises(services.StoreUnavailable):
+            services.categories("supplement")
 
-class StoreViewTests(SnapshotTestCase):
+
+class StoreViewTests(FixtureMixin, TestCase):
+    def setUp(self):
+        super().setUp()
+        self.client = APIClient()
+        self.client.force_authenticate(get_user_model().objects.create_user(username="supp", password="x"))
+
     def test_categories_requires_a_store(self):
         self.assertEqual(self.client.get("/api/v1/supplements/categories/").status_code, 400)
 
@@ -185,11 +180,99 @@ class StoreViewTests(SnapshotTestCase):
         self.assertEqual(response.status_code, 404)
 
     def test_requires_authentication(self):
-        anonymous = APIClient()
-        response = anonymous.get("/api/v1/supplements/categories/", {"store": "supplement"})
+        response = APIClient().get("/api/v1/supplements/categories/", {"store": "supplement"})
         self.assertIn(response.status_code, (401, 403))
 
-    def test_a_missing_snapshot_is_a_503_not_a_500(self):
-        with override_settings(SUPPLEMENTS_DB_PATH="/nonexistent/supplements.db"):
-            response = self.client.get("/api/v1/supplements/categories/", {"store": "supplement"})
+    def test_an_unimported_dataset_is_a_503_not_a_500(self):
+        Ingredient.objects.all().delete()
+        response = self.client.get("/api/v1/supplements/categories/", {"store": "supplement"})
         self.assertEqual(response.status_code, 503)
+
+
+class ImportExportTests(TestCase):
+    """The three commands, over a small snapshot: import -> export -> import."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls._dir = tempfile.TemporaryDirectory()
+        cls.snapshot = Path(cls._dir.name) / "supplements_herbal.db"
+        build_snapshot(cls.snapshot)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._dir.cleanup()
+        super().tearDownClass()
+
+    def test_import_reads_every_non_excipient_ingredient_and_its_products(self):
+        call_command("import_supplements", source=str(self.snapshot), verbosity=0)
+        self.assertEqual(sorted(Ingredient.objects.values_list("external_id", flat=True)), [1, 2, 4, 5])
+        self.assertFalse(Ingredient.objects.filter(external_id=3).exists())  # excipient
+        self.assertEqual(Product.objects.count(), 3)
+        self.assertEqual(ProductIngredient.objects.count(), 3)
+        # 1: summary, uses, dosage (fa+en), warnings -- 2: summary -- 4: summary, uses, dosage -- 5: uses
+        self.assertEqual(MonographSection.objects.count(), 10)
+
+    def test_import_computes_the_herbal_shelf_from_the_stated_uses(self):
+        call_command("import_supplements", source=str(self.snapshot), verbosity=0)
+        self.assertEqual(Ingredient.objects.get(external_id=4).shelf, "digestive")
+        self.assertEqual(Ingredient.objects.get(external_id=5).shelf, "calm")
+
+    def test_import_keeps_the_snapshot_id_as_the_address(self):
+        call_command("import_supplements", source=str(self.snapshot), verbosity=0)
+        self.assertEqual([i["id"] for i in services.monographs("herbal")], [4, 5])
+
+    def test_a_dry_run_writes_nothing(self):
+        call_command("import_supplements", source=str(self.snapshot), dry_run=True, verbosity=0)
+        self.assertEqual(Ingredient.objects.count(), 0)
+
+    def test_re_running_replaces_rather_than_duplicates(self):
+        call_command("import_supplements", source=str(self.snapshot), verbosity=0)
+        call_command("import_supplements", source=str(self.snapshot), verbosity=0)
+        self.assertEqual(Ingredient.objects.count(), 4)
+        self.assertEqual(Product.objects.count(), 3)
+
+    def test_a_missing_snapshot_is_a_command_error(self):
+        with self.assertRaises(Exception):
+            call_command("import_supplements", source="/nonexistent/supplements.db", verbosity=0)
+
+    def test_export_then_import_reproduces_the_same_dataset(self):
+        call_command("import_supplements", source=str(self.snapshot), verbosity=0)
+        before = {
+            "ingredients": list(Ingredient.objects.order_by("external_id").values_list("external_id", "store", "shelf", "name_fa")),
+            "sections": MonographSection.objects.count(),
+            "products": Product.objects.count(),
+            "tags": ProductIngredient.objects.count(),
+        }
+        out = Path(self._dir.name) / "parts"
+        call_command("export_supplements_db", out=str(out), max_mb=5, verbosity=0)
+        self.assertEqual([p.name for p in sorted(out.glob("supplements.part*.db"))], ["supplements.part01.db"])
+
+        Ingredient.objects.all().delete()
+        Product.objects.all().delete()
+        self.assertEqual(Ingredient.objects.count(), 0)
+
+        call_command("import_supplements_db", source=str(out), verbosity=0)
+        self.assertEqual(
+            list(Ingredient.objects.order_by("external_id").values_list("external_id", "store", "shelf", "name_fa")),
+            before["ingredients"],
+        )
+        self.assertEqual(MonographSection.objects.count(), before["sections"])
+        self.assertEqual(Product.objects.count(), before["products"])
+        self.assertEqual(ProductIngredient.objects.count(), before["tags"])
+        # The addresses survive the round trip, so the app's URLs still work.
+        self.assertEqual(services.monograph("herbal", 4)["name_fa"], "زنجبیل")
+
+    def test_import_db_refuses_a_file_meant_for_another_dataset(self):
+        out = Path(self._dir.name) / "wrong"
+        out.mkdir()
+        conn = sqlite3.connect(out / "supplements.part01.db")
+        conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        conn.executemany("INSERT INTO meta VALUES (?, ?)", [
+            ("format", "pharmenta-reference"), ("schema_version", "1"), ("dataset", "openfda"),
+            ("export_id", "x"), ("part", "1"), ("parts", "1"),
+        ])
+        conn.commit()
+        conn.close()
+        with self.assertRaises(Exception):
+            call_command("import_supplements_db", source=str(out), verbosity=0)

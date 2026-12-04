@@ -17,6 +17,7 @@ python manage.py <دستور> [گزینه‌ها]                # کنسول س
 | داده | منبع روی لپ‌تاپ | چطور به سرور می‌رسد | کجا ذخیره می‌شود |
 |---|---|---|---|
 | داروها و خلاصه‌های بالینی | `/home/amir/Documents/openfda/pipeline_v2/pipeline_v2.db` (پایپلاین openFDA، حدود ۲٫۳ گیگ) | روی لپ‌تاپ `import_openfda`، بعد `export_openfda_db` ← `import_openfda_db` روی سرور ([بالا](#انتقال-داروها-به-سرور-با-فایل-قابل‌حمل))، یا `import_openfda` مستقیم با `DATABASE_URL` سرور | Postgres: `drugs_*` |
+| مکمل‌ها و گیاهان دارویی | `/home/amir/Documents/openfda/pipeline_v2/supplements_herbal/supplements_herbal.db` (حدود ۳۶ مگ) | روی لپ‌تاپ `import_supplements`، بعد `export_supplements_db` ← `import_supplements_db` روی سرور | Postgres: `supplements_*` |
 | گروه‌های ATC سطح ۱ و ۲ | `backend/apps/drugs/atc_reference.py` (داخل کد) | خودکار، هر شروع کانتینر | Postgres: `drugs_atccategory` |
 | کد ATC تکمیلی | `backend/apps/drugs/data/atc_supplement` | `apply_atc_supplement` | Postgres |
 | ماشین‌حساب‌ها | `backend/data/calculators.sqlite` (پایپلاین ترجمه) | `export_reference_db` ← `import_calculators_db` | Postgres: `calculators_*` |
@@ -60,6 +61,8 @@ python manage.py <دستور> [گزینه‌ها]                # کنسول س
 | `fix_profile_text` | drugs | گروه‌های عوارض در خط جدا، و حذف توضیح دربارهٔ متن منبع | دستی |
 | `standardize_pipeline_units` | drugs | واحدهای خلاصه‌های فارسی در فایل پایپلاین به‌صورت نماد انگلیسی | دستی |
 | `export_openfda_db` / `import_openfda_db` | drugs | فایل‌های قابل‌حمل داروها (برای سرور بدون فایل پایپلاین) | دستی |
+| `import_supplements` | supplements | مونوگراف مکمل و گیاه از اسنپ‌شات پایپ‌لاین | دستی، روی لپ‌تاپ |
+| `export_supplements_db` / `import_supplements_db` | supplements | فایل‌های قابل‌حمل مکمل و گیاه | دستی |
 | `import_calculators` | calculators | ماشین‌حساب‌ها از پایپلاین ترجمه | دستی، روی لپ‌تاپ |
 | `import_medscape_articles` | medscape | مقاله‌ها از JSON خام اسکرپر | دستی، روی لپ‌تاپ |
 | `export_reference_db` | core | فایل قابل‌حمل ماشین‌حساب، گایدلاین و بیماری | دستی، روی لپ‌تاپ |
@@ -203,6 +206,53 @@ python manage.py import_openfda_db --source <پوشه>
 - **قاعده:** واحدها در متن فارسی هم با نماد استاندارد انگلیسی نوشته می‌شوند: «۱۰ میلی‌گرم بر کیلوگرم در روز» ← «۱۰ mg/kg/day»، «میلی‌لیتر در دقیقه بر ۱٫۷۳ متر مربع» ← «mL/min/1.73 m²». عددی که واحد اندازه‌اش را می‌گیرد، همراه بازه یا فهرستش، با رقم لاتین نوشته می‌شود: «۲۵ تا ۵۰ میلی‌گرم» ← «25 تا 50 mg». بقیهٔ جمله و عددهای دیگر عوض نمی‌شوند. مدت‌ها («۷ روز»، «هر ۸ ساعت») فارسی می‌مانند.
 - **کجا:** قواعد در `apps/core/units_fa.py` است. `import_openfda` و هر دو ایمپورتر ماشین‌حساب آن را روی متن فارسی اجرا می‌کنند. migrationهای `drugs.0006` و `calculators.0007` داده‌های موجود را تبدیل کرده‌اند.
 - **`standardize_pipeline_units`:** همین تبدیل را در خود فایل پایپلاین openFDA انجام می‌دهد (`--source`، `--dry-run`). متن قبلی هر خانه در جدول `units_fa_backup_<تاریخ>` همان فایل می‌ماند. بعد از هر تغییری در فایل پایپلاین، `import_openfda --only-summaries` را اجرا کنید تا به Postgres برسد.
+
+## مکمل‌نامه و گیاه‌نامه
+
+مونوگراف‌های مکمل و گیاه از اسنپ‌شات پایپ‌لاین `supplements_herbal.db` می‌آیند: یک ردیف برای هر ماده (`supplement`، `herbal` یا `other`)، متن فارسی هر مونوگراف در جدول `supp_monograph_fa`، و محصولات ایرانی که به هر ماده برچسب خورده‌اند. اپ از این فایل نمی‌خواند؛ فقط این دستورها آن را می‌خوانند و داده در Postgres می‌نشیند.
+
+### `import_supplements`
+
+```bash
+python manage.py import_supplements --dry-run
+python manage.py import_supplements
+python manage.py import_supplements --source <مسیر اسنپ‌شات>
+```
+
+| گزینه | پیش‌فرض | کار |
+|---|---|---|
+| `--source` | `SUPPLEMENTS_DB_PATH` از `.env` | فایل اسنپ‌شات |
+| `--limit` | `0` (همه) | حداکثر تعداد ماده |
+| `--dry-run` | — | گزارش و برگرداندن همهٔ تغییرات |
+
+- **مواد جانبی (excipient) وارد نمی‌شوند:** مونوگراف ندارند.
+- **دستهٔ گیاهان:** در اسنپ‌شات همهٔ گیاهان یک دستهٔ `botanical` دارند، پس قفسهٔ هر گیاه از کاربردهای خودش در `apps/supplements/categories.py` استخراج و همان‌جا ذخیره می‌شود؛ هر درخواست دوباره حسابش نمی‌کند.
+- **بایت NUL و برچسب تکراری:** متن اسنپ‌شات یک بایت NUL دارد (Postgres نمی‌پذیرد) و بعضی برچسب‌های محصول تکراری‌اند؛ هر دو در ایمپورت پاک می‌شوند.
+- **اجرای دوباره:** کل مجموعه جایگزین می‌شود. این داده کاملاً از اسنپ‌شات مشتق شده و چیز دیگری در دیتابیس به آن وابسته نیست.
+
+### انتقال مکمل و گیاه به سرور با فایل قابل‌حمل
+
+```bash
+# روی لپ‌تاپ
+python manage.py export_supplements_db                 # → /home/amir/Documents/pharmenta-reference-data/supplements/
+
+# روی سرور، بعد از رساندن همهٔ بخش‌ها به یک پوشه
+python manage.py import_supplements_db --source <پوشه> --dry-run
+python manage.py import_supplements_db --source <پوشه>
+```
+
+| دستور | گزینه | کار |
+|---|---|---|
+| `export_supplements_db` | `--out` | پیش‌فرض `/home/amir/Documents/pharmenta-reference-data/supplements` |
+| | `--max-mb` | بیشترین حجم هر بخش؛ پیش‌فرض ۲۰۰ |
+| `import_supplements_db` | `--source` | پوشهٔ بخش‌ها یا یک بخش؛ پیش‌فرض همان پوشهٔ بالا |
+| | `--dry-run` | ایمپورت کامل و برگرداندن |
+
+- **کلید ردیف‌ها شناسهٔ خود اسنپ‌شات است، نه id پستگرس:** پس آدرس مونوگراف‌ها در اپ بعد از انتقال هم همان می‌ماند.
+- **حجم فعلی:** حدود ۱۲ مگابایت، یعنی یک بخش (۲۸۶ ماده، ۲۳٬۴۰۸ محصول، ۲۶٬۹۱۰ برچسب، ۴٬۵۷۶ بخش متن).
+- **ایمپورت کل مجموعه را جایگزین می‌کند** (برخلاف داروها که فقط اضافه/به‌روزرسانی می‌کند)، چون چیزی مثل سؤال و پیشرفت به این ردیف‌ها وابسته نیست.
+- **حالت خالی:** تا وقتی این دستور اجرا نشده، دو اندپوینت مکمل و گیاه ۵۰۳ می‌دهند، نه فهرست خالی.
+
 
 ## ماشین‌حساب، گایدلاین و بیماری
 
