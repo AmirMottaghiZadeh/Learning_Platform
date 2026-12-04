@@ -13,14 +13,16 @@ from pathlib import Path
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
+from django.utils import timezone
 
+from apps.core import ops_report
 from apps.core.alerts import api_call, bots
 from apps.core.health import check_database, database_uptime_seconds
 
 
 HELP = (
     "دستورهای فارمنتا:\n"
-    "/status — وضعیت دیتابیس، تأخیر و عمر سرویس\n"
+    "/status — گزارش کامل: دیتابیس، کش، صف‌ها، سرعت، بکاپ\n"
     "/uptime — فقط عمر دیتابیس\n"
     "/version — نسخه، محیط و کامیت مستقر\n"
     "/help — همین راهنما"
@@ -104,8 +106,8 @@ class Command(BaseCommand):
     def _reply(self, command):
         if command in {"/start", "/help"}:
             return HELP
-        if command == "/status":
-            return self._status_text()
+        if command in {"/status", "/health"}:
+            return ops_report.format_report(ops_report.collect(), timezone.now())
         if command == "/uptime":
             status, latency_ms = check_database()
             if status != "ok":
@@ -118,20 +120,6 @@ class Command(BaseCommand):
                 f"کامیت: {settings.RELEASE_SHA}"
             )
         return f"دستور ناشناخته: {command}\n\n{HELP}"
-
-    def _status_text(self):
-        status, latency_ms = check_database()
-        uptime = database_uptime_seconds() if status == "ok" else None
-        stamp = datetime.now(dt_timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-        if status != "ok":
-            return f"🔴 دیتابیس در دسترس نیست\nوضعیت: {status} | تأخیر: {latency_ms} ms\nزمان: {stamp}"
-        return (
-            f"📊 وضعیت فارمنتا\n"
-            f"دیتابیس: {status} ({latency_ms} ms)\n"
-            f"عمر دیتابیس: {self._format_age(uptime)}\n"
-            f"نسخه: {settings.APP_VERSION} | محیط: {settings.ENVIRONMENT}\n"
-            f"زمان: {stamp}"
-        )
 
     @staticmethod
     def _format_age(seconds):

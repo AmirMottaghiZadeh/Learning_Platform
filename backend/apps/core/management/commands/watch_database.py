@@ -8,15 +8,15 @@ suppressed by a cooldown.
 import json
 import os
 import time
-from datetime import datetime, timezone as dt_timezone
+from datetime import datetime
 from pathlib import Path
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
+from apps.core import ops_report
 from apps.core.alerts import configured, send_alert
-from apps.core.health import check_database, database_uptime_seconds
 
 
 class Command(BaseCommand):
@@ -77,98 +77,78 @@ class Command(BaseCommand):
         state = self._read_state(state_file)
         now = timezone.now()
 
-        status, latency_ms = check_database()
-        uptime = database_uptime_seconds() if status == "ok" else None
+        report = ops_report.collect(state)
+        database = report["database"]
+        uptime = database.get("uptime_seconds")
 
-        kind, message = self._decide(status, latency_ms, uptime, state, options["min_uptime"], now)
+        restarted = (
+            database.get("raw") == "ok"
+            and uptime is not None
+            and uptime < options["min_uptime"]
+            and self._restarted(uptime, state)
+        )
+        unhealthy = ops_report.problems(report)
+        fingerprint = ",".join(unhealthy + (["restarted"] if restarted else []))
 
-        if kind:
-            last_kind = state.get("last_alert_kind")
+        message = ops_report.format_report(report, now)
+        if restarted:
+            message += f"\n🟠 دیتابیس ری‌استارت شد — عمر فعلی {int(uptime)} ثانیه"
+
+        if fingerprint:
             last_at = self._parse_time(state.get("last_alert_at"))
-            within_cooldown = (
-                last_kind == kind
+            cooling = (
+                state.get("last_fingerprint") == fingerprint
                 and last_at is not None
                 and (now - last_at).total_seconds() < options["cooldown"]
             )
-            if within_cooldown:
-                self.stdout.write(f"skip: {kind} already alerted at {last_at.isoformat()}")
+            if cooling:
+                self.stdout.write(f"skip: same problem already alerted at {last_at.isoformat()}")
             elif options["dry_run"]:
-                self.stdout.write(f"would send ({kind}):\n{message}")
+                self.stdout.write(f"would send ({report['status']}):\n{message}")
             else:
                 delivered = send_alert(message)
                 if delivered:
-                    self.stdout.write(self.style.SUCCESS(f"sent ({kind}) via {', '.join(delivered)}"))
-                    state["last_alert_kind"] = kind
+                    self.stdout.write(self.style.SUCCESS(f"sent ({report['status']}) via {', '.join(delivered)}"))
+                    state["last_fingerprint"] = fingerprint
                     state["last_alert_at"] = now.isoformat()
                 else:
-                    self.stdout.write(self.style.WARNING(f"no channel accepted the ({kind}) alert"))
+                    self.stdout.write(self.style.WARNING("no channel accepted the alert"))
         else:
-            state["last_alert_kind"] = None
+            state["last_fingerprint"] = None
             state["last_alert_at"] = None
             if options["notify_ok"]:
-                self._send_status(status, latency_ms, uptime, now, options["dry_run"])
+                self._send(message, "ok", options["dry_run"])
 
         if not options["dry_run"]:
             state.update(
-                last_status=status,
+                last_status=database.get("raw", "unknown"),
                 last_uptime_seconds=uptime,
+                db_size_bytes=database.get("size_bytes"),
+                db_size_at=now.timestamp(),
+                checkpoint=database.get("checkpoint_raw"),
                 checked_at=now.isoformat(),
             )
             self._write_state(state_file, state)
 
-        self.stdout.write(f"status={status} latency_ms={latency_ms} uptime_s={uptime}")
+        self.stdout.write(
+            f"status={report['status']} db={database.get('raw')} uptime_s={uptime} "
+            f"problems={fingerprint or '-'}"
+        )
 
-    def _decide(self, status, latency_ms, uptime, state, min_uptime, now):
-        """Return the alert kind and message, or (None, "")."""
-        stamp = now.astimezone(dt_timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-        if status != "ok":
-            return (
-                "down",
-                f"🔴 دیتابیس فارمنتا در دسترس نیست\n"
-                f"وضعیت: {status} (تأخیر {latency_ms} ms)\n"
-                f"زمان: {stamp}",
-            )
-        if uptime is None or uptime >= min_uptime:
-            return None, ""
+    @staticmethod
+    def _restarted(uptime, state):
         previous = state.get("last_uptime_seconds")
-        # A rising uptime means the same instance; only a reset is a restart.
-        if isinstance(previous, (int, float)) and uptime >= previous:
-            return None, ""
-        return (
-            "restarted",
-            f"🟠 دیتابیس فارمنتا ری‌استارت شد\n"
-            f"عمر فعلی: {int(uptime)} ثانیه\n"
-            f"زمان: {stamp}",
-        )
+        return not isinstance(previous, (int, float)) or uptime < previous
 
-    def _send_status(self, status, latency_ms, uptime, now, dry_run):
-        """Heartbeat message: proves the scheduler and the channels both work."""
-        stamp = now.astimezone(dt_timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-        age = "نامشخص" if uptime is None else self._format_age(uptime)
-        message = (
-            f"✅ دیتابیس فارمنتا سالم است\n"
-            f"عمر: {age} | تأخیر: {latency_ms} ms\n"
-            f"زمان: {stamp}"
-        )
+    def _send(self, message, label, dry_run):
         if dry_run:
-            self.stdout.write(f"would send (status):\n{message}")
+            self.stdout.write(f"would send ({label}):\n{message}")
             return
         delivered = send_alert(message)
         if delivered:
-            self.stdout.write(self.style.SUCCESS(f"sent (status) via {', '.join(delivered)}"))
+            self.stdout.write(self.style.SUCCESS(f"sent ({label}) via {', '.join(delivered)}"))
         else:
-            self.stdout.write(self.style.WARNING("no channel accepted the status message"))
-
-    @staticmethod
-    def _format_age(seconds):
-        seconds = int(seconds)
-        if seconds < 120:
-            return f"{seconds} ثانیه"
-        if seconds < 7200:
-            return f"{seconds // 60} دقیقه"
-        if seconds < 172800:
-            return f"{seconds // 3600} ساعت"
-        return f"{seconds // 86400} روز"
+            self.stdout.write(self.style.WARNING(f"no channel accepted the {label} message"))
 
     def _send_test(self, dry_run):
         if not configured():

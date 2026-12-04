@@ -118,7 +118,7 @@ class ResponseCompressionTests(TestCase):
 
 
 class DatabaseWatchTests(TestCase):
-    """`watch_database` turns the health probe into a messenger alert."""
+    """`watch_database` turns the ops report into a messenger alert."""
 
     COMMAND = "apps.core.management.commands.watch_database"
 
@@ -132,51 +132,74 @@ class DatabaseWatchTests(TestCase):
         call_command("watch_database", "--state-file", str(self.state), *extra, stdout=output)
         return output.getvalue()
 
+    @staticmethod
+    def fake(status="ok", raw="ok", uptime=86400.0):
+        return {
+            "database": {"status": "ok" if status == "ok" else status, "raw": raw, "uptime_seconds": uptime},
+            "cache": {"status": "ok"},
+            "broker": {"status": "ok"},
+            "queues": {"status": "ok", "depths": {}},
+            "reference": {"status": "ok"},
+            "app": {"status": "ok", "requests": 0},
+            "backup": {"status": "ok"},
+            "status": status,
+        }
+
     @patch(f"{COMMAND}.send_alert", return_value=["telegram"])
-    @patch(f"{COMMAND}.database_uptime_seconds", return_value=30.0)
-    @patch(f"{COMMAND}.check_database", return_value=("ok", 0.4))
-    def test_alerts_when_the_database_just_restarted(self, _check, _uptime, send):
+    @patch(f"{COMMAND}.ops_report.format_report", return_value="REPORT")
+    @patch(f"{COMMAND}.ops_report.collect")
+    def test_alerts_when_the_database_is_down(self, collect, _format, send):
+        collect.return_value = self.fake("bad", "unavailable", None)
+
         text = self.run_watch()
 
-        self.assertIn("sent (restarted)", text)
-        self.assertIn("ری‌استارت", send.call_args.args[0])
+        self.assertIn("sent (bad)", text)
+        self.assertEqual(send.call_args.args[0], "REPORT")
 
     @patch(f"{COMMAND}.send_alert", return_value=["telegram"])
-    @patch(f"{COMMAND}.database_uptime_seconds", return_value=86400.0)
-    @patch(f"{COMMAND}.check_database", return_value=("ok", 0.4))
-    def test_stays_quiet_while_the_database_keeps_running(self, _check, _uptime, send):
+    @patch(f"{COMMAND}.ops_report.format_report", return_value="REPORT")
+    @patch(f"{COMMAND}.ops_report.collect")
+    def test_stays_quiet_while_everything_is_healthy(self, collect, _format, send):
+        collect.return_value = self.fake()
+
         text = self.run_watch()
 
         send.assert_not_called()
         self.assertIn("status=ok", text)
 
     @patch(f"{COMMAND}.send_alert", return_value=["telegram"])
-    @patch(f"{COMMAND}.database_uptime_seconds", return_value=86400.0)
-    @patch(f"{COMMAND}.check_database", return_value=("ok", 0.4))
-    def test_notify_ok_sends_a_heartbeat(self, _check, _uptime, send):
+    @patch(f"{COMMAND}.ops_report.format_report", return_value="REPORT")
+    @patch(f"{COMMAND}.ops_report.collect")
+    def test_notify_ok_sends_the_report_as_a_heartbeat(self, collect, _format, send):
+        collect.return_value = self.fake()
+
         text = self.run_watch("--notify-ok")
 
-        self.assertIn("sent (status)", text)
-        self.assertIn("سالم است", send.call_args.args[0])
-
-    @patch(f"{COMMAND}.send_alert", return_value=["bale"])
-    @patch(f"{COMMAND}.database_uptime_seconds", return_value=None)
-    @patch(f"{COMMAND}.check_database", return_value=("unavailable", 0.2))
-    def test_alerts_when_the_database_is_down(self, _check, _uptime, send):
-        text = self.run_watch()
-
-        self.assertIn("sent (down) via bale", text)
-        self.assertIn("در دسترس نیست", send.call_args.args[0])
+        self.assertIn("sent (ok)", text)
+        send.assert_called_once()
 
     @patch(f"{COMMAND}.send_alert", return_value=["telegram"])
-    @patch(f"{COMMAND}.database_uptime_seconds", side_effect=[30.0, 10.0])
-    @patch(f"{COMMAND}.check_database", return_value=("ok", 0.4))
-    def test_a_second_restart_inside_the_cooldown_is_skipped(self, _check, _uptime, send):
+    @patch(f"{COMMAND}.ops_report.format_report", return_value="REPORT")
+    @patch(f"{COMMAND}.ops_report.collect")
+    def test_a_fresh_database_is_reported_as_a_restart(self, collect, _format, send):
+        collect.return_value = self.fake("ok", "ok", 30.0)
+
+        text = self.run_watch()
+
+        self.assertIn("sent (ok)", text)
+        self.assertIn("ری‌استارت", send.call_args.args[0])
+
+    @patch(f"{COMMAND}.send_alert", return_value=["telegram"])
+    @patch(f"{COMMAND}.ops_report.format_report", return_value="REPORT")
+    @patch(f"{COMMAND}.ops_report.collect")
+    def test_the_same_problem_is_not_repeated_inside_the_cooldown(self, collect, _format, send):
+        collect.return_value = self.fake("bad", "unavailable", None)
+
         self.run_watch()
         text = self.run_watch()
 
         self.assertEqual(send.call_count, 1)
-        self.assertIn("skip: restarted", text)
+        self.assertIn("skip: same problem", text)
 
     @override_settings(
         ALERT_TELEGRAM_BOT_TOKEN="",
@@ -204,13 +227,10 @@ class OpsBotTests(TestCase):
         self.assertIn("/uptime", self.bot()._reply("/start"))
         self.assertIn("ناشناخته", self.bot()._reply("/rm-rf"))
 
-    @patch(f"{COMMAND}.database_uptime_seconds", return_value=7200)
-    @patch(f"{COMMAND}.check_database", return_value=("ok", 0.4))
-    def test_status_reports_latency_and_age(self, _check, _uptime):
-        text = self.bot()._reply("/status")
-
-        self.assertIn("ok (0.4 ms)", text)
-        self.assertIn("2 ساعت", text)
+    @patch(f"{COMMAND}.ops_report.format_report", return_value="FULL REPORT")
+    @patch(f"{COMMAND}.ops_report.collect", return_value={})
+    def test_status_returns_the_full_report(self, _collect, _format):
+        self.assertEqual(self.bot()._reply("/status"), "FULL REPORT")
 
     @patch(f"{COMMAND}.api_call")
     def test_ignores_a_chat_that_is_not_the_operator(self, api):

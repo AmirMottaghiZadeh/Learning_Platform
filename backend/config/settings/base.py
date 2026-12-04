@@ -25,6 +25,17 @@ ALERT_BALE_CHAT_ID = config("ALERT_BALE_CHAT_ID", default="")
 DB_WATCH_MIN_UPTIME_SECONDS = config("DB_WATCH_MIN_UPTIME_SECONDS", default=900, cast=int)
 DB_WATCH_COOLDOWN_SECONDS = config("DB_WATCH_COOLDOWN_SECONDS", default=3600, cast=int)
 
+# Thresholds for the ops heartbeat (`manage.py watch_database`).
+OPS_CONNECTION_WARN_RATIO = config("OPS_CONNECTION_WARN_RATIO", default=0.8, cast=float)
+OPS_LONG_QUERY_SECONDS = config("OPS_LONG_QUERY_SECONDS", default=60, cast=int)
+OPS_DB_GROWTH_WARN_MB = config("OPS_DB_GROWTH_WARN_MB", default=1024, cast=int)
+OPS_CHECKPOINT_WRITE_WARN_MS = config("OPS_CHECKPOINT_WRITE_WARN_MS", default=2000, cast=int)
+OPS_QUEUE_WARN_DEPTH = config("OPS_QUEUE_WARN_DEPTH", default=50, cast=int)
+OPS_ERROR_RATE_WARN = config("OPS_ERROR_RATE_WARN", default=0.02, cast=float)
+OPS_P95_WARN_MS = config("OPS_P95_WARN_MS", default=2000, cast=int)
+OPS_BACKUP_MAX_AGE_HOURS = config("OPS_BACKUP_MAX_AGE_HOURS", default=48, cast=int)
+OPS_BACKUP_DIR = config("OPS_BACKUP_DIR", default=str(BASE_DIR / "backups"))
+
 INSTALLED_APPS = [
     # Django
     "django.contrib.admin",
@@ -81,6 +92,9 @@ MIDDLEWARE = [
     # host keeps the default one.
     "apps.website.middleware.SiteHostMiddleware",
     "apps.core.logging.RequestIdMiddleware",
+    # Counts requests for the ops heartbeat. In-process only; a thread folds
+    # the numbers into the cache once a minute.
+    "apps.core.metrics.RequestMetricsMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     # Compress API responses (JSON compresses 4-5x; nothing in front of the
     # app does it -- Runflare's proxy passes responses through as-is). Below
