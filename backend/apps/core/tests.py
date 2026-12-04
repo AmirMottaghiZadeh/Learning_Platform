@@ -150,6 +150,15 @@ class DatabaseWatchTests(TestCase):
         send.assert_not_called()
         self.assertIn("status=ok", text)
 
+    @patch(f"{COMMAND}.send_alert", return_value=["telegram"])
+    @patch(f"{COMMAND}.database_uptime_seconds", return_value=86400.0)
+    @patch(f"{COMMAND}.check_database", return_value=("ok", 0.4))
+    def test_notify_ok_sends_a_heartbeat(self, _check, _uptime, send):
+        text = self.run_watch("--notify-ok")
+
+        self.assertIn("sent (status)", text)
+        self.assertIn("سالم است", send.call_args.args[0])
+
     @patch(f"{COMMAND}.send_alert", return_value=["bale"])
     @patch(f"{COMMAND}.database_uptime_seconds", return_value=None)
     @patch(f"{COMMAND}.check_database", return_value=("unavailable", 0.2))
@@ -178,3 +187,48 @@ class DatabaseWatchTests(TestCase):
     def test_test_flag_requires_a_configured_channel(self):
         with self.assertRaises(CommandError):
             call_command("watch_database", "--test", stdout=StringIO())
+
+
+class OpsBotTests(TestCase):
+    """The command bot answers only the operator chat, and only read-only facts."""
+
+    COMMAND = "apps.core.management.commands.ops_bot"
+
+    def bot(self):
+        from apps.core.management.commands.ops_bot import Command
+
+        return Command()
+
+    def test_help_lists_the_commands_and_unknown_ones_are_rejected(self):
+        self.assertIn("/status", self.bot()._reply("/help"))
+        self.assertIn("/uptime", self.bot()._reply("/start"))
+        self.assertIn("ناشناخته", self.bot()._reply("/rm-rf"))
+
+    @patch(f"{COMMAND}.database_uptime_seconds", return_value=7200)
+    @patch(f"{COMMAND}.check_database", return_value=("ok", 0.4))
+    def test_status_reports_latency_and_age(self, _check, _uptime):
+        text = self.bot()._reply("/status")
+
+        self.assertIn("ok (0.4 ms)", text)
+        self.assertIn("2 ساعت", text)
+
+    @patch(f"{COMMAND}.api_call")
+    def test_ignores_a_chat_that_is_not_the_operator(self, api):
+        self.bot()._handle(
+            "https://api.example", "token", "111",
+            {"update_id": 1, "message": {"chat": {"id": 222}, "text": "/status"}},
+            False,
+        )
+
+        api.assert_not_called()
+
+    @patch(f"{COMMAND}.api_call")
+    def test_answers_the_operator_chat(self, api):
+        self.bot()._handle(
+            "https://api.example", "token", "111",
+            {"update_id": 1, "message": {"chat": {"id": 111}, "text": "/version"}},
+            False,
+        )
+
+        self.assertEqual(api.call_args.args[2], "sendMessage")
+        self.assertIn("نسخه", api.call_args.args[3]["text"])

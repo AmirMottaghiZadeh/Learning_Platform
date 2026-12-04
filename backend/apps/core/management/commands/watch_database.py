@@ -7,6 +7,7 @@ suppressed by a cooldown.
 
 import json
 import os
+import time
 from datetime import datetime, timezone as dt_timezone
 from pathlib import Path
 
@@ -40,12 +41,38 @@ class Command(BaseCommand):
             help="Do not repeat the same alert within this many seconds.",
         )
         parser.add_argument("--dry-run", action="store_true", help="Print the decision without sending.")
+        parser.add_argument(
+            "--notify-ok",
+            action="store_true",
+            help="Also send a short status message when the database is healthy.",
+        )
         parser.add_argument("--test", action="store_true", help="Send one test message and exit.")
+        parser.add_argument(
+            "--loop",
+            type=int,
+            default=0,
+            metavar="SECONDS",
+            help="Keep checking every N seconds instead of exiting (for a dedicated worker).",
+        )
 
     def handle(self, *args, **options):
         if options["test"]:
             return self._send_test(options["dry_run"])
+        if options["loop"]:
+            return self._loop(options)
+        return self._check(options)
 
+    def _loop(self, options):
+        interval = max(30, options["loop"])
+        self.stdout.write(f"watching the database every {interval}s")
+        while True:
+            try:
+                self._check(options)
+            except Exception as exc:  # noqa: BLE001 - one bad check must not stop the watcher
+                self.stderr.write(f"check failed: {exc}")
+            time.sleep(interval)
+
+    def _check(self, options):
         state_file = Path(options["state_file"])
         state = self._read_state(state_file)
         now = timezone.now()
@@ -78,6 +105,8 @@ class Command(BaseCommand):
         else:
             state["last_alert_kind"] = None
             state["last_alert_at"] = None
+            if options["notify_ok"]:
+                self._send_status(status, latency_ms, uptime, now, options["dry_run"])
 
         if not options["dry_run"]:
             state.update(
@@ -111,6 +140,35 @@ class Command(BaseCommand):
             f"عمر فعلی: {int(uptime)} ثانیه\n"
             f"زمان: {stamp}",
         )
+
+    def _send_status(self, status, latency_ms, uptime, now, dry_run):
+        """Heartbeat message: proves the scheduler and the channels both work."""
+        stamp = now.astimezone(dt_timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+        age = "نامشخص" if uptime is None else self._format_age(uptime)
+        message = (
+            f"✅ دیتابیس فارمنتا سالم است\n"
+            f"عمر: {age} | تأخیر: {latency_ms} ms\n"
+            f"زمان: {stamp}"
+        )
+        if dry_run:
+            self.stdout.write(f"would send (status):\n{message}")
+            return
+        delivered = send_alert(message)
+        if delivered:
+            self.stdout.write(self.style.SUCCESS(f"sent (status) via {', '.join(delivered)}"))
+        else:
+            self.stdout.write(self.style.WARNING("no channel accepted the status message"))
+
+    @staticmethod
+    def _format_age(seconds):
+        seconds = int(seconds)
+        if seconds < 120:
+            return f"{seconds} ثانیه"
+        if seconds < 7200:
+            return f"{seconds // 60} دقیقه"
+        if seconds < 172800:
+            return f"{seconds // 3600} ساعت"
+        return f"{seconds // 86400} روز"
 
     def _send_test(self, dry_run):
         if not configured():

@@ -40,6 +40,15 @@ case "${SERVICE_ROLE:-web}" in
         exec celery -A config worker -Q ai_search -c "$concurrency" \
             --prefetch-multiplier 1 --loglevel INFO
         ;;
+    ops-bot)
+        echo "[docker-start] starting ops command bot"
+        exec python manage.py ops_bot
+        ;;
+    db-watch)
+        interval="${DB_WATCH_INTERVAL_SECONDS:-300}"
+        echo "[docker-start] starting database watcher every ${interval}s"
+        exec python manage.py watch_database --loop "$interval" --notify-ok
+        ;;
     *)
         echo "[docker-start] invalid SERVICE_ROLE"
         exit 1

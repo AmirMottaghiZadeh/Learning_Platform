@@ -32,6 +32,19 @@ class ContainerRoleTests(SimpleTestCase):
         self.assertNotIn("manage.py migrate",result.stdout)
         self.assertNotIn("uvicorn",result.stdout)
 
+    def test_ops_bot_role_starts_the_command_bot(self):
+        result=self.run_entrypoint("ops-bot")
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn("python manage.py ops_bot",result.stdout)
+        self.assertNotIn("manage.py migrate",result.stdout)
+        self.assertNotIn("gunicorn",result.stdout)
+
+    def test_db_watch_role_runs_the_watcher_on_a_loop(self):
+        result=self.run_entrypoint("db-watch")
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn("python manage.py watch_database --loop 300 --notify-ok",result.stdout)
+        self.assertNotIn("manage.py migrate",result.stdout)
+
     def test_invalid_role_or_concurrency_stops_before_migrations_or_worker(self):
         for role,concurrency in [("invalid","2"),("ai-search-worker","0"),("ai-search-worker","100"),
                                  ("ai-search-worker","2; exit 0"), ("web-with-ai-worker","0"),
