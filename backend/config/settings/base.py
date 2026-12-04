@@ -36,6 +36,10 @@ OPS_P95_WARN_MS = config("OPS_P95_WARN_MS", default=2000, cast=int)
 OPS_BACKUP_MAX_AGE_HOURS = config("OPS_BACKUP_MAX_AGE_HOURS", default=48, cast=int)
 OPS_BACKUP_DIR = config("OPS_BACKUP_DIR", default=str(BASE_DIR / "backups"))
 
+# Read-only SQLite snapshot behind the supplement and herbal stores. The
+# content pipeline writes it; the API only reads it.
+SUPPLEMENTS_DB_PATH = config("SUPPLEMENTS_DB_PATH", default=str(BASE_DIR / "data" / "supplements_herbal.db"))
+
 INSTALLED_APPS = [
     # Django
     "django.contrib.admin",
@@ -55,6 +59,7 @@ INSTALLED_APPS = [
     "apps.accounts",
     "apps.drugs",
     "apps.lessons",
+    "apps.supplements",
     "apps.progress",
     # Installed so their models/migrations exist; the API is gated by
     # QUIZ_API_ENABLED / FLASHCARDS_API_ENABLED (default off -> maintenance router).

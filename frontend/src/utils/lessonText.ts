@@ -127,7 +127,7 @@ export function parseLessonText(source: string): LessonBlock[] {
   for (const raw of text.split("\n")) {
     const line = raw.trim();
     if (!line) continue;
-    const bullet = line.match(/^-\s+(.*)$/);
+    const bullet = line.match(/^(?:-|•)\s+(.*)$/);
     if (bullet) {
       flushParagraph();
       if (openBullet && parenDepth(openBullet.raw) > 0) {

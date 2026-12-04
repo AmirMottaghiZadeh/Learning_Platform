@@ -868,3 +868,62 @@ export interface IranDrugBrandPage {
   previous: string | null;
   results: IranDrugBrand[];
 }
+
+// --- supplement and herbal stores (GET /supplements/...) ----------------
+//
+// A read-only snapshot of ingredient monographs. "supplement" and "herbal"
+// are the two shelves the snapshot labels every ingredient with.
+
+export type SupplementStore = "supplement" | "herbal";
+
+export interface SupplementCategory {
+  key: string;
+  title_fa: string;
+  title_en: string;
+  /** monographs on this shelf */
+  count: number;
+}
+
+export interface SupplementMonographListItem {
+  id: number;
+  name_fa: string;
+  name_en: string;
+  category: string;
+  category_title_fa: string;
+  category_title_en: string;
+  /** the Persian summary, or the English one when that's all there is */
+  summary: string;
+}
+
+/** One named block of a monograph ("Dosage", "Interactions", ...). The
+ * English text is blank for the herbal monographs, which are Persian only. */
+export interface SupplementSection {
+  key: string;
+  title_fa: string;
+  title_en: string;
+  text_fa: string;
+  text_en: string;
+}
+
+export interface SupplementProduct {
+  kind: string;
+  irc_no: string;
+  name_fa: string;
+  name_en: string;
+  producer: string;
+}
+
+export interface SupplementMonograph {
+  id: number;
+  name_fa: string;
+  name_en: string;
+  category: string;
+  category_title_fa: string;
+  category_title_en: string;
+  /** the monograph's citation line */
+  source: string;
+  sections: SupplementSection[];
+  /** every mapped product, of which `products` carries the first 40 */
+  product_count: number;
+  products: SupplementProduct[];
+}

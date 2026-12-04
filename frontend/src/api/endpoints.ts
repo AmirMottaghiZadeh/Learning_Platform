@@ -37,6 +37,10 @@ import {
   Statistics,
   StudyPlan,
   StudyPlanItem,
+  SupplementCategory,
+  SupplementMonograph,
+  SupplementMonographListItem,
+  SupplementStore,
   UptodateArticle,
   UptodateImage,
   UptodateSearchPage,
@@ -124,6 +128,27 @@ export const lessonsApi = {
   // Drugs by English or Persian name, best match first.
   search: (q: string) =>
     apiClient.get<LessonDrugSearchResult[]>("/lessons/search/", { params: { q } }).then((r) => r.data),
+};
+
+// --- supplement and herbal stores ---------------------------------------
+
+export const supplementsApi = {
+  /** Every shelf of a store, with how many monographs sit on it. */
+  categories: (store: SupplementStore) =>
+    apiClient
+      .get<{ store: SupplementStore; categories: SupplementCategory[] }>("/supplements/categories/", { params: { store } })
+      .then((r) => r.data.categories),
+  /** The monographs on one shelf -- or, given `q`, every match in the store. */
+  monographs: (store: SupplementStore, { category, q }: { category?: string; q?: string } = {}) =>
+    apiClient
+      .get<{ store: SupplementStore; items: SupplementMonographListItem[] }>("/supplements/monographs/", {
+        params: { store, category, q },
+      })
+      .then((r) => r.data.items),
+  monograph: (store: SupplementStore, id: number) =>
+    apiClient
+      .get<SupplementMonograph>(`/supplements/monographs/${id}/`, { params: { store } })
+      .then((r) => r.data),
 };
 
 // --- the site's pages -----------------------------------------------------

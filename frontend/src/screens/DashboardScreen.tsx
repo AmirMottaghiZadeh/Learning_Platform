@@ -4,7 +4,7 @@ import React, { useEffect, useState } from "react";
 import { AppState, Image, StyleSheet, useWindowDimensions, View } from "react-native";
 
 import { meApi } from "@/api/endpoints";
-import { CLINICAL_TILES, HomeTileGrid, STUDY_TILES } from "@/components/HomeTileGrid";
+import { CLINICAL_TILES, HomeTileGrid, STORE_TILES, STUDY_TILES } from "@/components/HomeTileGrid";
 import { HeaderMesh } from "@/components/HeaderMesh";
 import { ChromeButton, LangToggleButton } from "@/components/ScreenChrome";
 import { SmartSearchHomeCard } from "@/components/SmartSearchHomeCard";
@@ -134,7 +134,7 @@ export function DashboardScreen() {
         <View style={{ flexDirection: split ? row : "column", alignItems: split ? "flex-start" : "stretch", gap: spacing.xl }}>
           <View style={{ flex: split ? 1 : undefined, minWidth: 0, gap: spacing.xl }}>
             <HomeTileGrid home title="resourceLookupQuick" rows={[CLINICAL_TILES.slice(0, 3), CLINICAL_TILES.slice(3)]} />
-            <TourTarget id="home.paths"><HomeTileGrid title="pathsTitle" rows={[STUDY_TILES]} /></TourTarget>
+            <TourTarget id="home.paths"><HomeTileGrid title="pathsTitle" rows={[STUDY_TILES, STORE_TILES]} /></TourTarget>
           </View>
           <TourTarget id="home.plan" style={{ flex: split ? 1 : undefined, minWidth: 0 }}>
             <PlanSection />

@@ -11,6 +11,7 @@ urlpatterns = [
     path("auth/", include("apps.accounts.urls")),
     path("", include("apps.drugs.urls")),
     path("", include("apps.lessons.urls")),
+    path("", include("apps.supplements.urls")),
     path("", include("apps.progress.urls")),
     path("", include("apps.uptodate.urls")),
     path("", include("apps.lexicomp.urls")),

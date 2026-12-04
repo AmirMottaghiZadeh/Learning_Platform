@@ -8,6 +8,8 @@ const entryGlyphs = {
   "lexicomp-logo": "lexicomp",
   "uptodate-logo": "uptodate",
   "edu-flashcards": "flashcards",
+  "entry-supplement": "supplement",
+  "entry-herbal": "herbal",
 } as const satisfies Record<string, EntryGlyphName>;
 
 // Static registry — Metro needs literal require() paths.

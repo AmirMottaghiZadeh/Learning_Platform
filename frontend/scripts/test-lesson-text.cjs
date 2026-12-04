@@ -55,3 +55,13 @@ test('the monograph keeps the label bold after digit conversion', () => {
   assert.equal(item.label, 'بزرگسالان');
   assert.equal(item.text, '22.5 mg/kg هر 12 ساعت');
 });
+
+test('the supplement monographs write their bullets with "•", and they parse as bullets', () => {
+  const block = JSON.parse(JSON.stringify(parseLessonText(
+    '• بزرگسالان: ۵۰۰ میکروگرم در روز\n• بارداری: ۷۷۰ میکروگرم در روز',
+  )));
+  assert.equal(block.length, 2);
+  assert.equal(block[0].kind, 'bullet');
+  assert.deepEqual(block[0].lines, [{ label: 'بزرگسالان', text: '500 میکروگرم در روز' }]);
+  assert.deepEqual(block[1].lines, [{ label: 'بارداری', text: '770 میکروگرم در روز' }]);
+});

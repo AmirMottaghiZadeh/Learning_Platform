@@ -11,6 +11,7 @@ import { LessonSection } from "@/api/types";
 import { ChromeButton, LangToggleButton } from "@/components/ScreenChrome";
 import { Chevron } from "@/components/primitives/Chevron";
 import { AppText, ReadingTextScope } from "@/components/primitives/AppText";
+import { ProseText } from "@/components/primitives/ProseText";
 import { LoadingState } from "@/components/primitives/LoadingState";
 import { useLang } from "@/i18n/LanguageProvider";
 import { useNav } from "@/store/nav";
@@ -20,53 +21,6 @@ import { toneColors } from "@/theme/tone";
 import { useNavClearance } from "@/components/BottomNav";
 import { useBleedTop } from "@/components/AppShell";
 import { drugName } from "@/utils/drugName";
-import { parseLessonText } from "@/utils/lessonText";
-
-function LessonBody({ text, color }: { text: string; color: string }) {
-  const { colors } = useTheme();
-  const { row } = useLang();
-  const blocks = useMemo(() => parseLessonText(text), [text]);
-
-  return (
-    <View style={{ gap: 10 }}>
-      {blocks.map((b, i) => {
-        const isBullet = b.kind === "bullet";
-        const size = isBullet ? 14.5 : 15;
-        // Every line of a block lives in one text node, separated by "\n":
-        // a new line, never the gap between blocks.
-        const body = (
-          <AppText
-            size={size}
-            weight="500"
-            color={color}
-            style={{ flex: isBullet ? 1 : undefined, lineHeight: isBullet ? 24 : 28 }}
-          >
-            {b.lines.map((line, j) => (
-              <React.Fragment key={j}>
-                {j > 0 ? "\n" : null}
-                {line.label ? (
-                  <AppText weight="800" size={size} color={colors.ink}>
-                    {line.label}:{" "}
-                  </AppText>
-                ) : null}
-                {line.text}
-              </React.Fragment>
-            ))}
-          </AppText>
-        );
-        if (!isBullet) return <React.Fragment key={i}>{body}</React.Fragment>;
-        return (
-          <View key={i} style={{ flexDirection: row, gap: 8 }}>
-            <AppText weight="700" size={size} color={colors.accent}>
-              •
-            </AppText>
-            {body}
-          </View>
-        );
-      })}
-    </View>
-  );
-}
 
 /** A section's text in the current language -- or, if this section was only
  * summarised in the other one, that text rather than an empty card. */
@@ -278,14 +232,14 @@ export function LessonDetailScreen() {
                     {isFa ? b.title_fa : b.title_en}
                   </AppText>
                   {sectionText(b, isFa) ? <View style={{ marginTop: 10 }}>
-                    <LessonBody text={sectionText(b, isFa)} color={colors.proseInk} />
+                    <ProseText text={sectionText(b, isFa)} color={colors.proseInk} />
                   </View> : null}
                   {otherSourcesText(b, isFa) ? (
                     <View style={{ marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: isBox ? tc.border : colors.sheetLine }}>
                       <AppText weight="800" size={12.5} color={colors.accent}>
                         {isFa ? "اطلاعات سایر منابع" : "Information from other sources"}
                       </AppText>
-                      <View style={{ marginTop: 8 }}><LessonBody text={otherSourcesText(b, isFa)} color={colors.proseInk} /></View>
+                      <View style={{ marginTop: 8 }}><ProseText text={otherSourcesText(b, isFa)} color={colors.proseInk} /></View>
                     </View>
                   ) : null}
                 </ReadingTextScope>

@@ -24,6 +24,8 @@ import { LessonDetailScreen } from "@/screens/LessonDetailScreen";
 import { LessonListScreen } from "@/screens/LessonListScreen";
 import { LessonsScreen } from "@/screens/LessonsScreen";
 import { DrugBrandsScreen } from "@/screens/DrugBrandsScreen";
+import { SupplementStoreScreen } from "@/screens/SupplementStoreScreen";
+import { SupplementMonographScreen } from "@/screens/SupplementMonographScreen";
 import { DownloadsScreen } from "@/screens/DownloadsScreen";
 import { SettingsScreen } from "@/screens/SettingsScreen";
 import { PlansScreen } from "@/screens/PlansScreen";
@@ -152,6 +154,12 @@ function CurrentScreen() {
       return <LessonDetailScreen />;
     case "drugBrands":
       return <DrugBrandsScreen />;
+    case "supplementStore":
+      return <SupplementStoreScreen store="supplement" />;
+    case "herbalStore":
+      return <SupplementStoreScreen store="herbal" />;
+    case "supplementMonograph":
+      return <SupplementMonographScreen />;
     case "quiz":
       return <QuizScreen />;
     case "profile":

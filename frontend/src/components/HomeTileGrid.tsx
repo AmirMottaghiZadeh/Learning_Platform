@@ -30,10 +30,21 @@ export const STUDY_TILES: Tile[] = [
   { label: "tileFlashcards", icon: "edu-flashcards" },
 ];
 
+/** The two monograph shelves beside the drug formulary: the same tile, the
+ * same one-tap entry into a browsable, searchable store. */
+export const STORE_TILES: Tile[] = [
+  { label: "supplementStoreLabel", icon: "entry-supplement", screen: "supplementStore" },
+  { label: "herbalStoreLabel", icon: "entry-herbal", screen: "herbalStore" },
+];
+
 export function HomeTileGrid({ title, rows, home = false }: { title?: StringKey; rows: Tile[][]; home?: boolean }) {
   const { row, t } = useLang();
   const { colors } = useTheme();
   const navigate = useNav((s) => s.navigate);
+  // Every row is laid out on the widest row's column count, so a shorter row
+  // (the two stores under the three study tiles) keeps the same tile width
+  // instead of stretching its tiles into half-width squares.
+  const columns = Math.max(...rows.map((tiles) => tiles.length));
   return (
     <View style={{ gap: spacing.sm }}>
       {title ? <AppText accessibilityRole="header" aria-level={2} size={18} weight="800">{t(title)}</AppText> : null}
@@ -69,6 +80,9 @@ export function HomeTileGrid({ title, rows, home = false }: { title?: StringKey;
               </TourTarget>
             );
           })}
+          {Array.from({ length: columns - tiles.length }, (_, i) => (
+            <View key={`filler-${i}`} style={{ flex: 1, minWidth: 0 }} />
+          ))}
         </View>
       ))}
     </View>
