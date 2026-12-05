@@ -922,6 +922,8 @@ export interface SupplementMonograph {
   category_title_en: string;
   /** the monograph's citation line */
   source: string;
+  /** other names the ingredient goes by ("رتینول", "بتاکاروتن", ...) */
+  aliases: string[];
   sections: SupplementSection[];
   /** every mapped product, of which `products` carries the first 40 */
   product_count: number;

@@ -65,3 +65,15 @@ test('the supplement monographs write their bullets with "•", and they parse a
   assert.deepEqual(block[0].lines, [{ label: 'بزرگسالان', text: '500 میکروگرم در روز' }]);
   assert.deepEqual(block[1].lines, [{ label: 'بارداری', text: '770 میکروگرم در روز' }]);
 });
+
+test('a grouped number converts whole, separator and all', () => {
+  assert.equal(latinMeasureNumbers('۱٬۳۰۰ میکروگرم'), '1,300 میکروگرم');
+  assert.equal(latinMeasureNumbers('۳٬۰۰۰ میکروگرم RAE'), '3,000 میکروگرم RAE');
+  assert.equal(latinMeasureNumbers('۱٬۲۰۰ تا ۱٬۵۰۰ میلی‌گرم'), '1,200 تا 1,500 میلی‌گرم');
+  // The separator never splits a number into half-Persian, half-Latin.
+  assert.ok(!/[۰-۹]/.test(latinMeasureNumbers('۳٬۰۰۰ میکروگرم')));
+});
+
+test('a grouped number with no unit keeps its Persian form', () => {
+  assert.equal(latinMeasureNumbers('۱٬۳۰۰ نفر'), '۱٬۳۰۰ نفر');
+});

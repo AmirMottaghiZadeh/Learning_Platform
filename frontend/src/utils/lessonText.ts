@@ -56,7 +56,10 @@ const ISSUE_BREAK = /(?<=[.!?؟])\s+(?=[^.!?؟:：\n]+[:：]\s)/;
 const LATIN_UNIT = "(?:mg|mcg|µg|μg|g|kg|mL|ml|L|IU|mmol|mEq|ng|pg|mm|cm|m|h|hr|min|sec|bpm|Hz|kcal|cal|mg\\/kg|mL\\/kg|%|٪|°C|°F)";
 const FA_UNIT = "(?:میلی‌گرم|میکروگرم|گرم|کیلوگرم|میلی‌لیتر|لیتر|درصد|درجه|واحد|میلی‌واحد|دقیقه|ساعت|روز|هفته|ماه|سال|بار|نوبت|قطره|قرص|کپسول|اسپری|آمپول|ویال)";
 const FA_DIGITS = "۰-۹٠-٩";
-const FA_NUM = `([${FA_DIGITS}]+(?:[.٫][${FA_DIGITS}]+)?)`;
+// The thousands separators ("٬", "،", ",") belong to the number: without
+// them the match starts after the separator, so only the last group of
+// "۱٬۳۰۰" turned Latin and the rest stayed Persian on screen.
+const FA_NUM = `([${FA_DIGITS}]+(?:[٬،,][${FA_DIGITS}]+)*(?:[.٫][${FA_DIGITS}]+)?)`;
 const FA_NUMBER_UNIT = new RegExp(
   `${FA_NUM}(?:\\s*(?:تا|الی|to|[-–—])\\s*${FA_NUM})?(\\s*)(?=${LATIN_UNIT}|${FA_UNIT})`,
   "g",
@@ -70,7 +73,11 @@ const LATIN_DIGIT: Record<string, string> = {
 export function latinMeasureNumbers(text: string): string {
   return text.replace(FA_NUMBER_UNIT, (all, _first: string, _second: string | undefined, space: string) => {
     const body = space ? all.slice(0, -space.length) : all;
-    return body.replace(/[۰-۹٠-٩]/g, (d) => LATIN_DIGIT[d]).replace(/٫/g, ".") + space;
+    return body
+      .replace(/[۰-۹٠-٩]/g, (d) => LATIN_DIGIT[d])
+      .replace(/[٬،]/g, ",")
+      .replace(/٫/g, ".")
+      + space;
   });
 }
 

@@ -66,7 +66,14 @@ class SupplementMonographsView(StoreMixin):
 
 
 class SupplementMonographView(StoreMixin):
-    @extend_schema(parameters=[STORE_PARAMETER])
+    @extend_schema(
+        parameters=[
+            STORE_PARAMETER,
+            OpenApiParameter("q", str, OpenApiParameter.QUERY, required=False),
+        ]
+    )
     def get(self, request, ingredient_id):
         store = _store(request)
-        return Response(services.monograph(store, ingredient_id))
+        return Response(
+            services.monograph(store, ingredient_id, product_query=request.query_params.get("q"))
+        )

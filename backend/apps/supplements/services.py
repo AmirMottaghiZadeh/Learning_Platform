@@ -6,6 +6,8 @@ function takes the store name ("supplement" or "herbal"), which is the
 `material_label` the pipeline attached to each ingredient.
 """
 
+import json
+
 from django.db.models import Count, Q
 
 from .categories import HERBAL_CATEGORIES, SUPPLEMENT_CATEGORIES
@@ -40,8 +42,6 @@ SECTIONS = [
 _SECTION_ORDER = {key: n for n, (key, _, _) in enumerate(SECTIONS)}
 _SECTION_TITLES = {key: (fa, en) for key, fa, en in SECTIONS}
 
-# How many of a monograph's products the page carries (it can be hundreds).
-PRODUCT_LIMIT = 40
 # How many monographs a list returns.
 LIST_LIMIT = 60
 
@@ -68,6 +68,17 @@ def _check_loaded():
     says so, rather than two empty stores that look broken."""
     if not Ingredient.objects.exists():
         raise StoreUnavailable("the supplement dataset has not been imported")
+
+
+def _aliases(text, limit=8):
+    """The snapshot's aliases_json as a short list of other names."""
+    try:
+        names = json.loads(text or "[]")
+    except ValueError:
+        return []
+    if not isinstance(names, list):
+        return []
+    return [str(name).strip() for name in names if str(name).strip()][:limit]
 
 
 def _titles(store, key):
@@ -132,8 +143,11 @@ def _item(store, row, summary):
     }
 
 
-def monograph(store, ingredient_id):
-    """One monograph with every non-empty section and its mapped products."""
+def monograph(store, ingredient_id, product_query=None):
+    """One monograph: every non-empty section, and every product it is tagged
+    to -- narrowed by `product_query` when the reader searches the list (a
+    popular ingredient runs to hundreds, so the page never truncates: it
+    returns them all and the search does the narrowing)."""
     _check_store(store)
     _check_loaded()
     row = _shelf_rows(store).filter(external_id=ingredient_id).first()
@@ -159,6 +173,13 @@ def monograph(store, ingredient_id):
 
     tags = ProductIngredient.objects.filter(ingredient=row).select_related("product")
     product_count = tags.count()
+    match = (product_query or "").strip()
+    if match:
+        tags = tags.filter(
+            Q(product__name_fa__icontains=match)
+            | Q(product__name_en__icontains=match)
+            | Q(product__producer__icontains=match)
+        )
     tags = tags.order_by("product__kind", "product__name_fa", "product__name_en")
     products = [
         {
@@ -168,7 +189,7 @@ def monograph(store, ingredient_id):
             "name_en": tag.product.name_en or tag.product.name_fa,
             "producer": tag.product.producer or "",
         }
-        for tag in tags[:PRODUCT_LIMIT]
+        for tag in tags
     ]
 
     title_fa, title_en = _titles(store, row.shelf)
@@ -180,7 +201,10 @@ def monograph(store, ingredient_id):
         "category_title_fa": title_fa,
         "category_title_en": title_en,
         "source": monograph_row.source_note or "",
+        "aliases": _aliases(row.aliases),
         "sections": sections_out,
+        # Every product, however many; `products` is the same list, or the
+        # ones matching the page's product search.
         "product_count": product_count,
         "products": products,
     }

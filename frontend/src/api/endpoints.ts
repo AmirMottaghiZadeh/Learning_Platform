@@ -145,9 +145,11 @@ export const supplementsApi = {
         params: { store, category, q },
       })
       .then((r) => r.data.items),
-  monograph: (store: SupplementStore, id: number) =>
+  /** One monograph. `q` narrows the product list by product name or company,
+   * without a second round trip for the sections. */
+  monograph: (store: SupplementStore, id: number, q?: string) =>
     apiClient
-      .get<SupplementMonograph>(`/supplements/monographs/${id}/`, { params: { store } })
+      .get<SupplementMonograph>(`/supplements/monographs/${id}/`, { params: { store, q } })
       .then((r) => r.data),
 };
 

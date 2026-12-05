@@ -138,6 +138,27 @@ class StoreServiceTests(FixtureMixin, TestCase):
         self.assertEqual(len(monograph["products"]), 2)
         self.assertEqual(monograph["source"], "NIH ODS")
 
+    def test_every_product_is_returned_not_the_first_page(self):
+        many = [
+            _product("supplement", f"IRC-{n}", f"محصول {n}", f"PRODUCT {n}", f"Company {n % 7}", self.vitamin)
+            for n in range(100, 160)
+        ]
+        monograph = services.monograph("supplement", 1)
+        self.assertEqual(monograph["product_count"], 62)
+        self.assertEqual(len(monograph["products"]), 62)
+        self.assertIn("IRC-159", {p["irc_no"] for p in monograph["products"]})
+        self.assertTrue(all(product.kind == "supplement" for product in many))
+
+    def test_the_product_list_can_be_searched_by_name_or_company(self):
+        by_name = services.monograph("supplement", 1, product_query="multivitamin")
+        self.assertEqual([p["irc_no"] for p in by_name["products"]], ["IRC-2"])
+        # The count stays the whole list; only the returned rows narrow.
+        self.assertEqual(by_name["product_count"], 2)
+        by_company = services.monograph("supplement", 1, product_query="BASF")
+        self.assertEqual([p["irc_no"] for p in by_company["products"]], ["IRC-1"])
+        by_persian = services.monograph("supplement", 1, product_query="مولتی")
+        self.assertEqual([p["irc_no"] for p in by_persian["products"]], ["IRC-2"])
+
     def test_a_monograph_from_the_other_store_is_not_found(self):
         with self.assertRaises(services.MonographNotFound):
             services.monograph("herbal", 1)
