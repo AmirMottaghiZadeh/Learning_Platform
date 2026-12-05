@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>طرح ۱ — ابزار دقیق</title>
+<link rel="stylesheet" href="shell.css">
+<style>
+/* 1. The instrument: one measured surface, values annotated where they happen.
+   No KPI cards; a single hero plot and a hairline rail of figures beneath. */
+.wrap{display:flex;flex-direction:column;gap:18px}
+.instrument{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:22px 24px 18px;display:flex;flex-direction:column;gap:8px}
+.inst-head{display:flex;align-items:baseline;gap:14px}
+.inst-head h2{margin:0;font-size:15px;font-weight:800}
+.inst-head .note{color:var(--mut);font-size:12px}
+.inst-head .range{margin-right:auto;display:flex;gap:14px;font-size:12px;color:var(--mut)}
+.inst-head .range b{color:var(--ink);font-weight:800}
+.plot{position:relative;height:250px}
+.plot svg{width:100%;height:100%;display:block;overflow:visible}
+.plot .grid line{stroke:var(--line2);stroke-width:1}
+.plot .axis{display:flex;justify-content:space-between;font-size:11px;color:var(--mut);margin-top:6px;padding:0 2px}
+.plot .tag{position:absolute;background:var(--card);border:1px solid var(--line);border-radius:9px;padding:3px 9px;font-size:12px;font-weight:800;box-shadow:var(--shadow);white-space:nowrap}
+.plot .tag small{display:block;font-size:10.5px;font-weight:600;color:var(--mut)}
+.metrics{display:grid;grid-template-columns:repeat(6,1fr);background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.metrics .m{padding:14px 18px;border-left:1px solid var(--line2)}
+.metrics .m:last-child{border-left:0}
+.metrics .k{font-size:11.5px;color:var(--mut);font-weight:600}
+.metrics .v{font-size:22px;font-weight:900;line-height:1.3;margin-top:2px}
+.metrics .d{font-size:11px;font-weight:700;color:var(--ok)}
+.metrics .d.down{color:var(--bad)}
+.split{display:grid;grid-template-columns:1.4fr 1fr;gap:18px;align-items:start}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px 18px}
+.panel h3{margin:0 0 10px;font-size:13.5px;font-weight:800;display:flex;align-items:center;gap:8px}
+.panel h3 span{margin-right:auto;font-size:11.5px;color:var(--mut);font-weight:600}
+.row{display:grid;grid-template-columns:minmax(0,1fr) 64px 84px;gap:12px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line2);font-size:13px}
+.row:last-child{border:0}
+.row .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .b{height:4px;border-radius:2px;background:var(--soft);overflow:hidden}
+.row .b i{display:block;height:100%;background:var(--acc)}
+.row .n{text-align:left;font-weight:800}
+.days{width:100%;border-collapse:collapse;font-size:12.5px}
+.days th{font-weight:700;color:var(--mut);font-size:11.5px;text-align:right;padding:0 0 8px;border-bottom:1px solid var(--line)}
+.days td{padding:7px 0;border-bottom:1px solid var(--line2)}
+.days td.n{text-align:left;font-variant-numeric:tabular-nums}
+@media(max-width:1100px){.metrics{grid-template-columns:repeat(3,1fr)}.split{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="shell">
+  <nav class="rail">
+    <div class="logo">ف</div>
+    <a class="on"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>سایت</a>
+    <a><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>سیستم</a>
+  </nav>
+  <aside class="col">
+    <h3>سایت</h3>
+    <a>نمای کلی</a><a>مطالب</a><a>برگه‌ها</a><a>رسانه</a><a>نظرات</a><a class="on">آمار سایت</a><a>سئو و تغییر مسیر</a>
+    <div class="foot">ui-review · خروج</div>
+  </aside>
+  <main class="main">
+    <div class="top"><div class="cmd"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>چه کار می‌خواهی بکنی؟ نام صفحه، عنوان مطلب، شمارهٔ کاربر یا نام دارو</div><span class="ghost">مشاهدهٔ سایت ↗</span></div>
+    <div class="content">
+      <div class="hd"><div><h1>آمار</h1><div class="sub">بازدید انسانی؛ ربات‌ها و کارکنان شمرده نمی‌شوند</div></div>
+        <div class="acts"><div class="seg"><a>۷ روز</a><a class="on">۳۰ روز</a><a>۹۰ روز</a></div></div></div>
+
+      <div class="wrap">
+        <section class="instrument">
+          <div class="inst-head">
+            <h2>بازدید روزانه</h2><span class="note">هر نقطه، یک روز</span>
+            <div class="range"><span>اوج <b class="num">۸۴۲</b></span><span>میانگین <b class="num">۴۶۳</b></span><span>امروز <b class="num">۵۱۲</b></span></div>
+          </div>
+          <div class="plot">
+            <svg id="plot" viewBox="0 0 1000 250" preserveAspectRatio="none"></svg>
+            <div class="tag" id="tagViews">۵۱۲<small>بازدید امروز</small></div>
+            <div class="tag" id="tagUniq">۳۲۶<small>یکتا</small></div>
+          </div>
+          <div class="axis"><span>۳۰ روز پیش</span><span>۲۳ روز پیش</span><span>۱۶ روز پیش</span><span>۹ روز پیش</span><span>۲ روز پیش</span><span>امروز</span></div>
+        </section>
+
+        <section class="metrics">
+          <div class="m"><div class="k">بازدید</div><div class="v num">۱۳٬۸۹۰</div><div class="d">↑ ۱۲٪ نسبت به دورهٔ قبل</div></div>
+          <div class="m"><div class="k">بازدیدکنندهٔ یکتا</div><div class="v num">۸٬۲۴۰</div><div class="d">↑ ۹٪</div></div>
+          <div class="m"><div class="k">کلیک دانلود</div><div class="v num">۹۶۴</div><div class="d down">↓ ۳٪</div></div>
+          <div class="m"><div class="k">عضو خبرنامه</div><div class="v num">۱۲۸</div><div class="d">↑ ۲۱٪</div></div>
+          <div class="m"><div class="k">پیام تماس</div><div class="v num">۳۱</div><div class="d">↑ ۴٪</div></div>
+          <div class="m"><div class="k">ورود به حساب</div><div class="v num">۴۱۷</div><div class="d">↑ ۷٪</div></div>
+        </section>
+
+        <div class="split">
+          <section class="panel">
+            <h3>پربازدیدترین صفحه‌ها <span>۳۰ روز</span></h3>
+            <div class="row"><span class="t" dir="ltr">/</span><span class="b"><i style="width:100%"></i></span><span class="n num">۲٬۴۱۰</span></div>
+            <div class="row"><span class="t" dir="ltr">/blog/</span><span class="b"><i style="width:62%"></i></span><span class="n num">۱٬۴۹۵</span></div>
+            <div class="row"><span class="t" dir="ltr">/plans/</span><span class="b"><i style="width:44%"></i></span><span class="n num">۱٬۰۶۲</span></div>
+            <div class="row"><span class="t" dir="ltr">/drugs/</span><span class="b"><i style="width:29%"></i></span><span class="n num">۷۰۸</span></div>
+            <div class="row"><span class="t" dir="ltr">/blog/metformin/</span><span class="b"><i style="width:18%"></i></span><span class="n num">۴۳۶</span></div>
+          </section>
+          <section class="panel">
+            <h3>۱۴ روز اخیر <span>روز</span></h3>
+            <table class="days">
+              <thead><tr><th>روز</th><th style="text-align:left">بازدید</th><th style="text-align:left">یکتا</th></tr></thead>
+              <tbody id="days"></tbody>
+            </table>
+          </section>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+<script>
+const fa = s => String(s).replace(/[0-9]/g, d => "۰۱۲۳۴۵۶۷۸۹"[d]);
+const views = [210,198,240,262,231,180,166,205,248,271,255,240,300,286,255,268,312,340,298,255,240,262,310,405,512,610,742,690,586,512];
+const uniq  = views.map(v => Math.round(v * 0.63 + (v % 7)));
+const W = 1000, H = 250, pad = 10, max = Math.max(...views) * 1.08;
+const x = i => pad + (W - pad * 2) * i / (views.length - 1);
+const y = v => H - pad - (H - pad * 2) * v / max;
+const path = arr => arr.map((v,i)=> (i?"L":"M") + x(i).toFixed(1) + " " + y(v).toFixed(1)).join(" ");
+document.getElementById("plot").innerHTML = `
+  <g class="grid">${[0.25,0.5,0.75].map(f=>`<line x1="0" x2="${W}" y1="${pad+(H-2*pad)*f}" y2="${pad+(H-2*pad)*f}"/>`).join("")}</g>
+  <path d="${path(views)} L ${x(views.length-1)} ${H-pad} L ${x(0)} ${H-pad} Z" fill="var(--acc-soft)" opacity=".55"/>
+  <path d="${path(views)}" fill="none" stroke="var(--acc)" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="${path(uniq)}" fill="none" stroke="var(--mut)" stroke-width="1.8" stroke-dasharray="5 5"/>
+  <circle cx="${x(views.length-1)}" cy="${y(views.at(-1))}" r="5" fill="var(--acc)" stroke="var(--card)" stroke-width="3"/>`;
+const tv = document.getElementById("tagViews"), tu = document.getElementById("tagUniq");
+tv.style.top = Math.max(0, y(views.at(-1)) - 46) + "px"; tv.style.left = "calc(100% - 120px)";
+tu.style.top = Math.max(0, y(uniq.at(-1)) - 8) + "px"; tu.style.left = "calc(100% - 86px)";
+const labels = ["۰۹/۱۰","۰۹/۰۹","۰۹/۰۸","۰۹/۰۷","۰۹/۰۶","۰۹/۰۵","۰۹/۰۴","۰۹/۰۳","۰۹/۰۲","۰۹/۰۱","۰۸/۳۰","۰۸/۲۹","۰۸/۲۸","۰۸/۲۷"];
+const days = document.getElementById("days");
+labels.forEach((d,i)=>{
+  const idx = views.length - 1 - i;
+  days.insertAdjacentHTML("beforeend", `<tr><td>${d}</td><td class="n">${fa(views[idx])}</td><td class="n">${fa(uniq[idx])}</td></tr>`);
+});
+</script>
+</body>
+</html>

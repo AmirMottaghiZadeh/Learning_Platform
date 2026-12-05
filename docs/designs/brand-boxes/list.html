@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>باکس برندها — دارونامه</title>
+<style>
+@font-face{font-family:Vz;src:url(v400.ttf);font-weight:400}
+@font-face{font-family:Vz;src:url(v600.ttf);font-weight:600}
+@font-face{font-family:Vz;src:url(v700.ttf);font-weight:700}
+@font-face{font-family:Vz;src:url(v800.ttf);font-weight:800}
+@font-face{font-family:Vz;src:url(v900.ttf);font-weight:900}
+:root{
+  --page:#EFECE4; --card:#FFFFFF; --ink:#14201D; --muted:#5F6B68;
+  --accent:#0F5C52; --accent2:#14746A; --soft:#F7F5EF; --line:#E8E4DA;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);font-family:Vz;color:var(--ink)}
+.wrap{width:390px;margin:0 auto;padding:18px 20px 26px}
+.h{font-weight:800;font-size:13px;color:var(--muted);margin:22px 2px 10px}
+.h:first-child{margin-top:0}
+.lbl{display:inline-block;background:rgba(15,92,82,.08);color:var(--accent);border-radius:8px;
+  font-weight:800;font-size:11px;padding:3px 9px;margin-bottom:8px}
+.shadow{box-shadow:0 4px 12px rgba(20,32,29,.10)}
+.row{display:flex;align-items:center;gap:12px}
+.grow{flex:1;min-width:0}
+.title{font-weight:800;font-size:15px;line-height:1.5}
+.sub{color:var(--muted);font-weight:600;font-size:12px;line-height:1.7;margin-top:3px}
+svg{display:block}
+
+/* ---------- 1: tinted card with counters ---------- */
+.v1{background:#EDF3EE;border:1px solid rgba(15,92,82,.10);border-radius:18px;padding:16px}
+.iccirc{width:42px;height:42px;border-radius:50%;background:var(--accent);display:flex;align-items:center;justify-content:center;flex:none}
+.chevcirc{width:34px;height:34px;border-radius:50%;background:#fff;display:flex;align-items:center;justify-content:center;flex:none;
+  color:var(--accent);font-weight:900;font-size:17px;line-height:1;padding-bottom:3px}
+.stats{display:flex;align-items:center;gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid rgba(15,92,82,.10)}
+.pill{background:#fff;color:var(--accent);border-radius:9px;font-weight:800;font-size:11.5px;padding:5px 10px;white-space:nowrap}
+
+/* ---------- 2: white card with accent rail + footer ---------- */
+.v2{background:var(--card);border-radius:16px;overflow:hidden;display:flex}
+.rail{width:5px;background:linear-gradient(180deg,var(--accent),var(--accent2));flex:none}
+.v2body{flex:1;padding:15px 16px}
+.tile{width:40px;height:40px;border-radius:14px;background:rgba(15,92,82,.08);display:flex;align-items:center;justify-content:center;flex:none}
+.v2foot{display:flex;align-items:center;justify-content:space-between;margin-top:12px;padding-top:11px;border-top:1px solid var(--line)}
+.meta{color:var(--muted);font-weight:600;font-size:11.5px}
+.go{color:var(--accent);font-weight:800;font-size:12.5px}
+.go .a{font-size:15px;line-height:1;margin-right:3px}
+
+/* ---------- 3: split header ---------- */
+.v3{background:var(--card);border-radius:18px;overflow:hidden}
+.v3head{background:linear-gradient(135deg,var(--accent) 20%,var(--accent2));display:flex;align-items:center;gap:10px;padding:13px 16px}
+.v3head .t{color:#fff;font-weight:800;font-size:14.5px;flex:1}
+.v3chip{background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.28);color:#fff;border-radius:8px;
+  font-weight:800;font-size:11px;padding:3px 9px;white-space:nowrap}
+.v3body{padding:13px 16px 14px}
+.v3foot{display:flex;align-items:center;justify-content:space-between;margin-top:9px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="h">باکس برندها در بالای فهرست دارونامه — سه طرح</div>
+
+  <div class="lbl">طرح ۱ — کارت سبزِ ملایم با شمارنده‌ها</div>
+  <div class="v1">
+    <div class="row">
+      <div class="iccirc">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round">
+          <rect x="3.2" y="8.4" width="17.6" height="7.2" rx="3.6"/><path d="M12 8.4v7.2"/>
+        </svg>
+      </div>
+      <div class="grow">
+        <div class="title">برندها</div>
+        <div class="sub">برندهای دارویی ایران، نام ژنریک و شرکت تأمین‌کننده</div>
+      </div>
+      <div class="chevcirc">‹</div>
+    </div>
+    <div class="stats">
+      <span class="pill">۲۹٬۵۵۵ برند</span>
+      <span class="pill">۸۸۷ مادهٔ مؤثره</span>
+    </div>
+  </div>
+
+  <div class="lbl" style="margin-top:20px">طرح ۲ — کارت سفید با ریل سبز و ردیف پایانی</div>
+  <div class="v2 shadow">
+    <div class="rail"></div>
+    <div class="v2body">
+      <div class="row">
+        <div class="tile">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#0F5C52" stroke-width="2" stroke-linecap="round">
+            <rect x="3.2" y="8.4" width="17.6" height="7.2" rx="3.6"/><path d="M12 8.4v7.2"/>
+          </svg>
+        </div>
+        <div class="grow">
+          <div class="title">برندها</div>
+          <div class="sub">برندهای دارویی ایران، نام ژنریک و شرکت تأمین‌کننده</div>
+        </div>
+      </div>
+      <div class="v2foot">
+        <span class="meta">۲۹٬۵۵۵ برند · ۸۸۷ مادهٔ مؤثره</span>
+        <span class="go">مشاهدهٔ فهرست <span class="a">‹</span></span>
+      </div>
+    </div>
+  </div>
+
+  <div class="lbl" style="margin-top:20px">طرح ۳ — کارت دوتکه با سربرگ رنگی</div>
+  <div class="v3 shadow">
+    <div class="v3head">
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round">
+        <rect x="3.2" y="8.4" width="17.6" height="7.2" rx="3.6"/><path d="M12 8.4v7.2"/>
+      </svg>
+      <span class="t">برندهای دارویی ایران</span>
+      <span class="v3chip">۲۹٬۵۵۵ برند</span>
+    </div>
+    <div class="v3body">
+      <div class="sub" style="margin-top:0">برند، نام ژنریک و شرکت تأمین‌کننده در بازار ایران — قابل جست‌وجو</div>
+      <div class="v3foot">
+        <span class="meta">۸۸۷ مادهٔ مؤثره · ۵۴۲ شرکت</span>
+        <span class="go">مشاهدهٔ فهرست <span class="a">‹</span></span>
+      </div>
+    </div>
+  </div>
+
+</div>
+</body>
+</html>

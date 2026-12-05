@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>طرح ۵ — جریان با گیج و نقشهٔ حرارتی</title>
+<link rel="stylesheet" href="shell.css">
+<style>
+/* 5. Flow: time runs down the page as a stream, day by day; the sticky rail
+   keeps today's gauge, the period's rates and a 14-day heatmap in view. */
+.flow{display:grid;grid-template-columns:minmax(0,1fr) 322px;gap:22px;align-items:start}
+.stream{display:flex;flex-direction:column;position:relative}
+.stream:before{content:"";position:absolute;top:8px;bottom:8px;right:74px;width:2px;background:var(--line)}
+.day{display:grid;grid-template-columns:64px 18px minmax(0,1fr) 96px;gap:12px;align-items:center;padding:11px 0;position:relative}
+.day .date{font-size:12px;color:var(--mut);text-align:left;font-variant-numeric:tabular-nums}
+.day .dot{width:9px;height:9px;border-radius:5px;background:var(--card);border:2px solid var(--acc);justify-self:center;z-index:1}
+.day.quiet .dot{border-color:var(--line);background:var(--bg)}
+.day .track{display:flex;flex-direction:column;gap:5px;min-width:0}
+.day .bar{height:14px;background:var(--soft);border-radius:7px;position:relative;overflow:hidden}
+.day .bar b{position:absolute;inset:0 auto 0 0;background:var(--acc);border-radius:7px}
+.day .bar i{position:absolute;inset:0 auto 0 0;background:rgba(15,92,82,.28);border-radius:7px}
+.day .bar.uniq{height:7px;border-radius:4px}
+.day .nums{display:flex;justify-content:space-between;font-size:12.5px;font-weight:800;font-variant-numeric:tabular-nums}
+.day .nums small{font-weight:600;color:var(--mut);font-size:11px}
+.day .side{text-align:left;font-size:12px;color:var(--mut);font-variant-numeric:tabular-nums}
+.day.today .date{color:var(--acc);font-weight:900}
+.day.today .bar b{background:var(--hi)}
+
+.rail-sticky{position:sticky;top:16px;display:flex;flex-direction:column;gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px 18px}
+.card-h{display:flex;align-items:baseline;gap:8px;margin-bottom:12px}
+.card-h h3{margin:0;font-size:12px;font-weight:800;color:var(--mut)}
+.card-h .hint{margin-right:auto;font-size:11px;color:var(--mut);font-weight:600}
+
+/* today: one large gauge */
+.now{display:flex;align-items:center;gap:16px}
+.ring{width:104px;height:104px;flex:none;position:relative}
+.ring svg{width:100%;height:100%;transform:rotate(-90deg)}
+.ring .track{fill:none;stroke:var(--soft);stroke-width:9}
+.ring .val{fill:none;stroke:var(--acc);stroke-width:9;stroke-linecap:round}
+.ring .pct{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.1}
+.ring .pct b{font-size:20px;font-weight:900;font-variant-numeric:tabular-nums}
+.ring .pct small{font-size:10px;color:var(--mut);font-weight:700}
+.now .meta .k{font-size:11.5px;color:var(--mut);font-weight:700}
+.now .meta .big{font-size:34px;font-weight:900;line-height:1.15;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.now .meta .big small{font-size:13px;font-weight:700;color:var(--mut);letter-spacing:0;margin-right:4px}
+.now .meta .d{font-size:11.5px;font-weight:700;color:var(--ok)}
+
+/* period: three small gauges in a row */
+.gauges{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.g{display:flex;flex-direction:column;align-items:center;gap:6px;padding:10px 6px;border:1px solid var(--line2);border-radius:14px;background:var(--surface)}
+.g .ring{width:66px;height:66px}
+.g .ring .track,.g .ring .val{stroke-width:8}
+.g .ring .pct b{font-size:14px}
+.g .k{font-size:11px;color:var(--mut);font-weight:700;text-align:center}
+.g .v{font-size:14px;font-weight:900;font-variant-numeric:tabular-nums}
+.g .d{font-size:10.5px;font-weight:800;color:var(--ok)}
+.g .d.down{color:var(--bad)}
+.stack{display:flex;flex-direction:column;border-top:1px solid var(--line2);margin-top:12px}
+.stack .s{display:flex;align-items:baseline;gap:10px;padding:8px 0;border-bottom:1px solid var(--line2);font-size:12.5px}
+.stack .s:last-child{border:0}
+.stack .s .k{flex:1;color:var(--mut)}
+.stack .s .v{font-weight:900;font-variant-numeric:tabular-nums}
+.stack .s .d{font-size:11px;color:var(--ok);font-weight:700}
+
+/* 14-day heatmap: a week grid, darker = more views */
+.heat{display:grid;grid-template-columns:repeat(7,1fr);gap:5px}
+.hcell{border-radius:8px;padding:6px 5px 5px;min-height:48px;display:flex;flex-direction:column;justify-content:space-between;color:#fff;font-size:11px}
+.hcell.light{color:var(--ink)}
+.hcell .d{font-size:9.5px;opacity:.85;font-variant-numeric:tabular-nums}
+.hcell .v{font-weight:900;font-variant-numeric:tabular-nums;align-self:flex-start}
+.heat-legend{display:flex;align-items:center;gap:5px;justify-content:flex-end;margin-top:9px;font-size:10.5px;color:var(--mut)}
+.heat-legend i{width:12px;height:12px;border-radius:3px;display:block}
+@media(max-width:1100px){.flow{grid-template-columns:1fr}.rail-sticky{position:static;order:-1}}
+</style>
+</head>
+<body>
+<div class="shell">
+  <nav class="rail">
+    <div class="logo">ف</div>
+    <a class="on"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>سایت</a>
+    <a><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>سیستم</a>
+  </nav>
+  <aside class="col">
+    <h3>سایت</h3>
+    <a>نمای کلی</a><a>مطالب</a><a>برگه‌ها</a><a>رسانه</a><a>نظرات</a><a class="on">آمار سایت</a><a>سئو و تغییر مسیر</a>
+    <div class="foot">ui-review · خروج</div>
+  </aside>
+  <main class="main">
+    <div class="top"><div class="cmd"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>چه کار می‌خواهی بکنی؟ نام صفحه، عنوان مطلب، شمارهٔ کاربر یا نام دارو</div><span class="ghost">مشاهدهٔ سایت ↗</span></div>
+    <div class="content">
+      <div class="hd"><div><h1>آمار</h1><div class="sub">بازدید انسانی؛ ربات‌ها و کارکنان شمرده نمی‌شوند</div></div>
+        <div class="acts"><div class="seg"><a>۷ روز</a><a class="on">۳۰ روز</a><a>۹۰ روز</a></div></div></div>
+
+      <div class="flow">
+        <div class="stream" id="stream"></div>
+
+        <aside class="rail-sticky">
+          <section class="card">
+            <div class="card-h"><h3>امروز</h3><span class="hint">هدف روزانه ۶۵۰ بازدید</span></div>
+            <div class="now">
+              <div class="ring">
+                <svg viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="42"/><circle class="val" cx="50" cy="50" r="42" stroke-dasharray="263.9" stroke-dashoffset="56"/></svg>
+                <div class="pct"><b>۷۹٪</b><small>از هدف</small></div>
+              </div>
+              <div class="meta">
+                <div class="k">بازدید امروز</div>
+                <div class="big">۵۱۲ <small>بازدید</small></div>
+                <div class="d">↑ ۱۲٪ نسبت به دیروز · ۳۲۶ یکتا</div>
+              </div>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-h"><h3>۳۰ روز گذشته</h3><span class="hint">درصد از هدف دوره</span></div>
+            <div class="gauges">
+              <div class="g">
+                <div class="ring"><svg viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="42"/><circle class="val" cx="50" cy="50" r="42" stroke-dasharray="263.9" stroke-dashoffset="58"/></svg><div class="pct"><b>۷۸٪</b></div></div>
+                <div class="k">بازدید</div><div class="v num">۱۳٬۸۹۰</div><div class="d">↑ ۱۲٪</div>
+              </div>
+              <div class="g">
+                <div class="ring"><svg viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="42"/><circle class="val" cx="50" cy="50" r="42" stroke-dasharray="263.9" stroke-dashoffset="95"/></svg><div class="pct"><b>۶۴٪</b></div></div>
+                <div class="k">یکتا</div><div class="v num">۸٬۲۴۰</div><div class="d">↑ ۹٪</div>
+              </div>
+              <div class="g">
+                <div class="ring"><svg viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="42"/><circle class="val" cx="50" cy="50" r="42" stroke-dasharray="263.9" stroke-dashoffset="184" style="stroke:#A93226"/></svg><div class="pct"><b>۳۰٪</b></div></div>
+                <div class="k">دانلود</div><div class="v num">۹۶۴</div><div class="d down">↓ ۳٪</div>
+              </div>
+            </div>
+            <div class="stack">
+              <div class="s"><span class="k">عضو خبرنامه</span><span class="v num">۱۲۸</span><span class="d">↑ ۲۱٪</span></div>
+              <div class="s"><span class="k">پیام تماس</span><span class="v num">۳۱</span><span class="d">↑ ۴٪</span></div>
+              <div class="s"><span class="k">ورود به حساب</span><span class="v num">۴۱۷</span><span class="d">↑ ۷٪</span></div>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-h"><h3>۱۴ روز اخیر</h3><span class="hint">هر خانه یک روز</span></div>
+            <div class="heat" id="heat"></div>
+            <div class="heat-legend">کم <i style="background:#F4F1EA"></i><i style="background:#BFDCD4"></i><i style="background:#6FB3A5"></i><i style="background:#0F5C52"></i> زیاد</div>
+          </section>
+        </aside>
+      </div>
+    </div>
+  </main>
+</div>
+<script>
+const fa = s => String(s).replace(/[0-9]/g, d => "۰۱۲۳۴۵۶۷۸۹"[d]);
+const views = [210,198,240,262,231,180,166,205,248,271,255,240,300,286,255,268,312,340,298,255,240,262,310,405,512,610,742,690,586,512];
+const max = Math.max(...views);
+const labels = ["۰۹/۱۰","۰۹/۰۹","۰۹/۰۸","۰۹/۰۷","۰۹/۰۶","۰۹/۰۵","۰۹/۰۴","۰۹/۰۳","۰۹/۰۲","۰۹/۰۱","۰۸/۳۰","۰۸/۲۹","۰۸/۲۸","۰۸/۲۷"];
+const stream = document.getElementById("stream");
+labels.forEach((d,i)=>{
+  const idx = views.length-1-i, v = views[idx], u = Math.round(v*.63);
+  stream.insertAdjacentHTML("beforeend", `
+    <div class="day${i===0?" today":""}${v<200?" quiet":""}">
+      <div class="date">${d}</div><span class="dot"></span>
+      <div class="track">
+        <div class="bar"><b style="width:${Math.round(v/max*100)}%"></b></div>
+        <div class="bar uniq"><i style="width:${Math.round(u/max*100)}%"></i></div>
+        <div class="nums"><span>${fa(v)} <small>بازدید</small></span><span>${fa(u)} <small>یکتا</small></span></div>
+      </div>
+      <div class="side">${fa(Math.round(v*.07))} دانلود</div>
+    </div>`);
+});
+const heat = document.getElementById("heat");
+const heatLabels = labels.slice().reverse();
+heatLabels.forEach((d, i) => {
+  const v = views[views.length - heatLabels.length + i];
+  const t = Math.max(0, Math.min(1, (v - 160) / (max - 160)));
+  const alpha = (0.10 + 0.85 * t).toFixed(2);
+  const light = t < 0.28;
+  heat.insertAdjacentHTML("beforeend",
+    `<div class="hcell${light ? " light" : ""}" title="${d} · ${fa(v)} بازدید" style="background:rgba(15,92,82,${alpha})">`
+    + `<span class="d">${d}</span><span class="v">${fa(v)}</span></div>`);
+});
+</script>
+</body>
+</html>
