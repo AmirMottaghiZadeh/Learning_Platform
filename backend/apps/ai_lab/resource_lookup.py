@@ -9,7 +9,7 @@ from django.conf import settings
 from apps.ai_retrieval import media
 from apps.billing.enforcement import require_feature
 from apps.core.exceptions import PlatformAPIError
-from . import telemetry
+from . import telemetry, persian
 from .hybrid_agent import _citation
 from .models import ReferenceArticle, ReferenceSection
 from .outline import OutlineReader
@@ -27,7 +27,8 @@ PLAN = """Identify requests to FIND/SHOW existing reference objects. Return JSON
 "catalog_query":"short English catalog concept","audience":"general|adult|pediatric|patient","number":null}],
 "clinical_question":""}. One entry per requested type/topic. number is an explicitly requested table/figure
 number only. Preserve population, organization, year and qualifiers in query. Resolve references like
-'its table' from the conversation. An article, a monograph, a society guideline directory or a specific
+'its table' from the conversation. recognized_entities are deterministic lexicon matches: keep every
+canonical English label in query/catalog_query exactly. An article, a monograph, a society guideline directory or a specific
 original figure is a discovery request, including a bare noun phrase like 'الگوریتم درمانی X'.
 For a question merely referring to a guideline/article, a request to create a table, or to interpret
 a source without asking for the original, return requests: []. If the user wants BOTH an original
@@ -50,7 +51,11 @@ def candidate(question):
 
 
 def plan(question, history, model, stages):
-    data, meta = telemetry.model_call("planning", chat, model, PLAN, {"question": question, "history": history}, 700)
+    analysis = persian.analyze(question)
+    data, meta = telemetry.model_call("planning", chat, model, PLAN, {
+        "question": question, "history": history,
+        "recognized_entities": analysis.get("subjects", []),
+        "lexicon_query": analysis.get("query", "")}, 700)
     stages.append({"stage": "planning", **meta})
     requests = data.get("requests")
     clinical = data.get("clinical_question", "")
@@ -67,7 +72,9 @@ def plan(question, history, model, stages):
                 or audience not in ("general", "adult", "pediatric", "patient")
                 or (number is not None and (type(number) is not int or not 0 < number < 10000))):
             raise ProviderError("INVALID_MODEL_OUTPUT")
-        spec = dict(kind=kind, query=query.strip()[:240], catalog=catalog.strip()[:140], audience=audience, number=number)
+        spec = dict(kind=kind, query=persian.augment(query.strip(), analysis)[:240],
+                    catalog=persian.augment(catalog.strip(), analysis)[:140],
+                    audience=audience, number=number)
         if spec not in specs:
             specs.append(spec)
     return specs, clinical.strip()

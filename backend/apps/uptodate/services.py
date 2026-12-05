@@ -575,6 +575,33 @@ def _is_word(vocab: list[str], word: str) -> bool:
     return i < len(vocab) and vocab[i] == word
 
 
+@lru_cache(maxsize=1024)
+def corrected_words(query: str, version: str) -> tuple[str, ...]:
+    """Spelling-corrected, singularized query words from the title vocabulary.
+
+    Reuses the same `_term` pass as the ordinary UpToDate search, so the smart
+    search does not invent a second spell checker.  Unknown and Persian words
+    are returned unchanged; callers decide whether the correction is worth a
+    second retrieval.
+    """
+    words = _search_words(query)
+    if not words:
+        return ()
+    return tuple(_term(word, version)[0] for word in words)
+
+
+def correct_query(query: str, version: str | None = None) -> str:
+    """The corrected query only when at least one word actually changed."""
+    version = version or snapshot_version()
+    words = _search_words(query)
+    if not words:
+        return query
+    corrected = corrected_words(query, version)
+    if not corrected or corrected == tuple(word.lower() for word in words):
+        return query
+    return " ".join(corrected)
+
+
 # Words that say little about what a topic is about: a title made of the
 # query and these is the general topic ("Overview of hypertension in
 # adults"), ahead of the narrower ones ("Hypertension in athletes").

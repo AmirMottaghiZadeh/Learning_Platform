@@ -164,10 +164,10 @@ class HybridAgentTests(SimpleTestCase):
         self.assertNotIn(dose.id,bindings)
         self.assertFalse(any(p.text==dose.text for p in evidence.values()))
 
-    def test_citation_formatting_preserves_uncited_writer_text(self):
+    def test_citation_formatting_drops_uncited_writer_text(self):
         sources = [reference(1)]
         blocks, uncited = agent._claims("عنوان پاسخ\n\nمتن مدل. [P1]\n\nمدت مصرف در منبع نیامده است.", sources)
         self.assertTrue(uncited)
+        # An uncited sentence is not shown as an answer at all.
         self.assertEqual(agent.answer_blocks(blocks), [
-            {"text_fa": "عنوان پاسخ", "source_ids": []}, {"text_fa": "متن مدل.", "source_ids": ["P1"]},
-            {"text_fa": "مدت مصرف در منبع نیامده است.", "source_ids": []}])
+            {"text_fa": "متن مدل.", "source_ids": ["P1"]}])

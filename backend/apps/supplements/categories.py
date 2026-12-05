@@ -15,6 +15,7 @@ SUPPLEMENT_CATEGORIES = [
     ("fatty_acid", "اسیدهای چرب", "Fatty acids"),
     ("enzyme", "آنزیم‌ها", "Enzymes"),
     ("probiotic", "پروبیوتیک‌ها", "Probiotics"),
+    ("product_category", "دستهٔ محصول", "Product category"),
     ("other_supplement", "سایر مکمل‌ها", "Other supplements"),
 ]
 

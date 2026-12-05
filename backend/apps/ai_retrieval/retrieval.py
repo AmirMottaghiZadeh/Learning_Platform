@@ -50,7 +50,8 @@ def concept_terms(query, intent):
                "medication", "medications", "pediatric", "paediatric", "pharmacologic", "pharmacological"}
     if intent == "adverse_effects":
         generic.update({"serious", "severe", "key", "main", "principal"})
-    return [w for w in dict.fromkeys(lexical.tokens(query)) if w not in lexical.STOP_WORDS and w not in hints and w not in generic][:24]
+    return [w for w in dict.fromkeys(lexical.tokens(query))
+            if w.isascii() and w not in lexical.STOP_WORDS and w not in hints and w not in generic][:24]
 
 
 def query_context(query, *, question="", **kwargs):
@@ -78,6 +79,7 @@ class HybridRetriever:
         self.request, self.consumed = request, set()
         self.scope = SourceScope()
         self.search_count = 0
+        self.spell_correction = ""
         self._article_cache = {}
         self._section_cache = {}
         self._label_cache = {}
@@ -195,6 +197,28 @@ class HybridRetriever:
                 roots = self._choose_roots(identifiers, query, audience, lookup_kind, intent, profile)
         self.scope.bind(roots, fallback=fallback)
 
+    def fuzzy_aliases(self, phrase, *, limit=2, candidates=2000):
+        """Bounded typo fallback after an exact alias/title lookup failed.
+
+        `difflib` over a prefix-bounded candidate set is enough here: the
+        catalog is immutable per generation and the fallback runs only on a
+        miss, never on every query.
+        """
+        from difflib import get_close_matches
+        phrase = normalize(phrase)
+        if len(phrase.replace(" ", "")) < 5:
+            return []
+        rows = list(SearchAlias.objects.filter(
+            generation=self.generation, alias__startswith=phrase[:4]
+        ).select_related("concept").order_by("-weight")[:candidates])
+        if not rows:
+            tail = phrase.split()[-1][:5]
+            rows = list(SearchAlias.objects.filter(
+                generation=self.generation, alias__contains=tail
+            ).select_related("concept").order_by("-weight")[:candidates])
+        best = get_close_matches(phrase, [row.alias for row in rows], n=limit, cutoff=0.84)
+        return [row for name in best for row in rows if row.alias == name][:limit]
+
     def catalog_ids(self, query, audience, intent="general", lookup_kind="topic", question_profile=None):
         if lookup_kind == "drug" and not settings.AI_LAB_TAG_SCOPED_SEARCH:
             exact = monographs.title_candidates(self.generation.source_generation, query, audience)
@@ -229,6 +253,23 @@ class HybridRetriever:
                       "topic_lists":row.concept.topic_lists} for row in matches]
             try: caches["ai_lab"].set(cache_key,saved,86400)
             except Exception: pass
+        if not matches:
+            # Reuse the ordinary UpToDate spelling correction before a fuzzy
+            # alias search.  Persian words are unchanged by it.
+            try:
+                corrected = uptodate.correct_query(query)
+            except Exception:
+                corrected = query
+            if corrected != query:
+                cwords = normalize(corrected).split()[:12]
+                cphrases = [" ".join(cwords[start:start+size]) for size in range(1, len(cwords)+1)
+                            for start in range(len(cwords)-size+1)]
+                matches = list(SearchAlias.objects.filter(
+                    generation=self.generation, alias__in=cphrases).select_related("concept"))
+                if matches:
+                    self.spell_correction = corrected
+        if not matches:
+            matches = self.fuzzy_aliases(max(phrases, key=len))
         if not matches:
             return []
         all_matches = matches
@@ -268,15 +309,22 @@ class HybridRetriever:
         excluded = "adult" if audience == "pediatric" else "pediatric" if audience == "adult" else None
         if excluded:
             base = base.exclude(audience=excluded)
-        terms = concept_terms(query, intent)
+        try:
+            corrected = uptodate.correct_query(query)
+        except Exception:
+            corrected = query
+        corrected = corrected if corrected != query else ""
+        terms = concept_terms(corrected or query, intent)
         if not terms:
             return [], []
         broad = reduce(operator.and_, [SearchQuery(word, config="english") for word in terms])
-        strict = SearchQuery(query, config="english", search_type="websearch")
+        strict = SearchQuery(corrected or query, config="english", search_type="websearch")
         def ranked(rows, expression):
             return list(rows.filter(search_document=expression).annotate(score=SearchRank(
                 F("search_document"), expression, cover_density=True, normalization=32)).order_by("-score", "pk").values_list("pk", flat=True)[:count])
         exact = ranked(base, strict)
+        if exact and corrected:
+            self.spell_correction = corrected
         relaxed = ranked(base, broad) if len(exact) < count else []
         if len(set(exact + relaxed)) < min(settings.AI_LAB_HYBRID_TOP_K, count) and len(terms) > 1:
             # OR is a final sparse-result fallback over clinical concept terms,
@@ -318,7 +366,10 @@ class HybridRetriever:
                 articles[row["source_id"]] = articles.get(row["source_id"], 0) + 1
             # Tag-only synonyms must still reach their linked article even
             # when the alias itself never appears in the source paragraphs.
-            fallback = [row["pk"] for row in (balanced + remainder)[:count]] or list(tagged.order_by("ordinal").values_list("pk", flat=True)[:count])
+            # Never inject the article's opening blocks as evidence merely
+            # because no heading matched the intent.  A wrong article is worse
+            # than a miss that the global/semantic fallback can repair.
+            fallback = [row["pk"] for row in (balanced + remainder)[:count]]
             curated = list(dict.fromkeys([*fallback, *ranked(tagged, broad)]))[:count]
         return list(dict.fromkeys([*exact, *relaxed]))[:count], curated
 
@@ -345,13 +396,68 @@ class HybridRetriever:
                 except Exception:
                     pass
             value = embeddings.validate_vector(value, configuration["dimensions"])
-            scope = {"source_ids": self.scope.ids} if settings.AI_LAB_TAG_SCOPED_SEARCH and self.scope.established else {}
+            # Recall is global; the scope is a ranking boost, not a filter. A
+            # wrong root must not make the right article unreachable by vector.
             return vectors.search(self.generation, value, settings.AI_LAB_HYBRID_CANDIDATES,
-                                  audience=audience, **scope), metadata
+                                  audience=audience), metadata
         finally:
             connections.close_all()
 
-    def search(self, query, *, lookup_kind="topic", audience="general", intent="general", keywords=(), question=None, question_profile=None):
+    def _should_rebind(self, query, passages):
+        if not settings.AI_LAB_TAG_SCOPED_SEARCH or not self.scope.established or self.scope.rebound:
+            return ""
+        if not passages:
+            return "no_passages"
+        terms = [term for term in concept_terms(query, "general") if len(term) >= 4]
+        if not terms:
+            return ""
+        text = " ".join(p.title + " " + p.section + " " + p.text for p in passages[:12]).lower()
+        if not any(term in text for term in terms):
+            return "subject_absent"
+        return ""
+
+    def _rebind_scope(self, query, audience, intent, lookup_kind, question_profile, *, reason):
+        """Reopen a wrong scope once, using the whole corpus instead of its roots."""
+        if self.scope.rebound:
+            return False
+        previous = self.scope.roots
+        # Drop the old roots before retrieval so both channels are global.
+        self.scope = SourceScope()
+        semantic, lexical = [], []
+        try:
+            semantic, _ = self.semantic_ids(query, audience)
+        except ProviderError:
+            pass
+        try:
+            lexical, _ = self.lexical_ids(query, audience, intent, lookup_kind, question_profile)
+        except ProviderError:
+            pass
+        identifiers = [*semantic, *lexical]
+        if not identifiers:
+            terms = concept_terms(query, intent)[:4]
+            if terms:
+                title_filter = reduce(operator.or_, (Q(title__icontains=word) for word in terms), Q(pk__in=[]))
+                identifiers = list(ReferenceArticle.objects.filter(
+                    title_filter, generation_id=self.generation.source_generation, is_directory=False
+                ).values_list("source_id", flat=True)[:120])
+        roots = self._choose_roots(identifiers, query, audience, lookup_kind, intent, question_profile) if identifiers else []
+        if not roots:
+            # Keep the empty scope established so the caller returns a clean miss.
+            self.scope = SourceScope()
+            self.scope.bind((), fallback=True)
+            self.scope.rebound = True
+            self.scope.rebind_reason = reason + ":no_roots"
+            return False
+        self.scope.bind(roots, fallback=True)
+        self.scope.rebound = True
+        self.scope.rebind_reason = reason
+        self.scope.replaced = previous
+        self._article_cache.clear()
+        self._section_cache.clear()
+        self._label_cache.clear()
+        return True
+
+    def search(self, query, *, lookup_kind="topic", audience="general", intent="general", keywords=(), question=None, question_profile=None, _rebinding=False):
         from . import media
 
         self.validate()
@@ -365,20 +471,24 @@ class HybridRetriever:
             query = query_text(query)
             self._bind_scope(media.catalog_query(query) if media.requested(question or query) else query,
                              audience, intent, lookup_kind, question_profile)
-        followup = self.search_count > 0
+        followup = self.search_count > 0 and not _rebinding
         self.search_count += 1
         if settings.AI_LAB_TAG_SCOPED_SEARCH and not self.scope.ids:
+            if not _rebinding and self._rebind_scope(query, audience, intent, lookup_kind, question_profile,
+                                                      reason="empty_scope"):
+                return self.search(query, lookup_kind=lookup_kind, audience=audience, intent=intent,
+                    keywords=keywords, question=question, question_profile=question_profile, _rebinding=True)
             return [], {"engine":"scoped", "scope":self.scope.audit(), "selected_passages":0,
                 "selected_chunks":0,"context_tokens":0,"embedding":{"requests":0},"degraded":None}
         cache = caches["ai_lab"]
         context = query_context(query, question=question, lookup_kind=lookup_kind,
             audience=audience, intent=intent, keywords=keywords, question_profile=question_profile)
-        cache_key = "hybrid-ranking:v7:" + salted_hmac("hybrid-ranking", json.dumps([
+        cache_key = "hybrid-ranking:v8:" + salted_hmac("hybrid-ranking", json.dumps([
             str(getattr(getattr(self.request, "user", None), "pk", "diagnostic")), str(self.generation.pk),
             self.generation.embedding_profile, self.generation.embedding_ready, query, lookup_kind, audience, intent,
             list(keywords), question_profile, settings.AI_LAB_HYBRID_CANDIDATES,
             self.scope.audit() if settings.AI_LAB_TAG_SCOPED_SEARCH else None, followup,
-            context.first_line_regimen, context.initial_only], sort_keys=True)).hexdigest()
+            context.first_line_regimen, context.initial_only, question or ""], sort_keys=True)).hexdigest()
         try:
             cached = cache.get(cache_key)
         except Exception:
@@ -397,7 +507,7 @@ class HybridRetriever:
             lexical_ids, semantic, curated = cached_rankings
             degraded = cached.get("degraded")
             embedding_metadata = {"requests": 0, "retrieval_cache_hit": True}
-        elif self.generation.embedding_ready and not (settings.AI_LAB_TAG_SCOPED_SEARCH and followup):
+        elif self.generation.embedding_ready and (not followup or settings.AI_LAB_HYBRID_SEMANTIC_FOLLOWUP):
             with ThreadPoolExecutor(max_workers=1, thread_name_prefix="reference-vector") as pool:
                 future = pool.submit(copy_context().run, self.semantic_ids, query, audience)
                 lexical_ids, curated = self.lexical_ids(query, audience, intent, lookup_kind, question_profile, question=question)
@@ -423,8 +533,13 @@ class HybridRetriever:
                     candidates.append(neighbor)
         concepts = concept_terms(query, intent)
         entity_terms = [set(lexical.tokens(entity))-lexical.STOP_WORDS for entity in profiles.entities(question_profile or {})]
+        scope_ids = set(self.scope.ids) if settings.AI_LAB_TAG_SCOPED_SEARCH else set()
         def rank(row):
             priority = .04 if lookup_kind == "drug" and row.source_kind == "drug" else 0
+            if scope_ids and row.source_id in scope_ids:
+                # The bound article is a prior, not a guarantee; global vector
+                # candidates can still outrank it when they answer better.
+                priority += .02
             title_tokens = set(lexical.tokens(row.title))
             if concepts:
                 priority += .025 * sum(word in title_tokens for word in concepts) / len(concepts)
@@ -453,6 +568,13 @@ class HybridRetriever:
             line = lexical.initial_match(row.heading_path or (row.heading,), row.text) if context.initial_only else 0
             return -line, -(scores[row.pk] + priority), str(row.pk)
         candidates.sort(key=rank)
+        rerank_audit = {"reranked": False}
+        if (settings.AI_LAB_RERANK_ENABLED and not media.requested(question or query)
+                and len(candidates) > settings.AI_LAB_HYBRID_TOP_K):
+            from . import rerank
+            candidates, rerank_audit = rerank.rerank(
+                question or query, candidates,
+                limit=max(settings.AI_LAB_HYBRID_TOP_K * 2, settings.AI_LAB_RERANK_CANDIDATES))
         diverse, overflow, section_counts = [], [], {}
         for row in candidates:
             section = (row.source_id, tuple(row.heading_path) or (row.heading,))
@@ -547,7 +669,7 @@ class HybridRetriever:
                     question or query, audience, request=self.request, generation_id=self.generation.source_generation,
                     allow_related=lambda parent, target: self.register_related(parent, target, kind="media_source_link"))
                 if media.ALGORITHM_INTENT.search(question or query):
-                    selected = [passage for passage in selected if media.ALGORITHM_INTENT.search(passage.media[0]["title"])]
+                    selected = [passage for passage in selected if media.is_algorithm(passage.media[0])]
                 preferred = {media.identity(p.media[0]): p for p in original}
                 original_targets = {media.target_identity(p.media[0]) for p in original}
                 for passage in selected:
@@ -565,6 +687,11 @@ class HybridRetriever:
             for passage in ([p for p in passages if not p.media] if explicit_media else allowed):
                 combined.setdefault(passage.id,passage)
             passages=list(combined.values())
+        if not _rebinding and not explicit_media:
+            reason = self._should_rebind(query, passages)
+            if reason and self._rebind_scope(query, audience, intent, lookup_kind, question_profile, reason=reason):
+                return self.search(query, lookup_kind=lookup_kind, audience=audience, intent=intent,
+                    keywords=keywords, question=question, question_profile=question_profile, _rebinding=True)
         media_count=sum(bool(p.media) for p in passages)
         self.consume_passages(passages)
         self.validate()
@@ -574,6 +701,7 @@ class HybridRetriever:
             "chunk_context_tokens":total_tokens,"evidence_focus":focus,
             "regimen_supplement_chunks":supplemented,"selected_media":media_count,"source_context":source_audit,
             "generation":str(self.generation.pk), "degraded":degraded, "embedding":embedding_metadata,
+            "spell_correction":self.spell_correction, "rerank":rerank_audit,
             "scope":self.scope.audit() if settings.AI_LAB_TAG_SCOPED_SEARCH else None}
 
     def regimen_supplements(self, chunks, query, audience, intent):

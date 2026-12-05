@@ -704,6 +704,11 @@ AI_LAB_LOCAL_LEXICAL_PILOT = config("AI_LAB_LOCAL_LEXICAL_PILOT", default=False,
 if AI_LAB_LOCAL_LEXICAL_PILOT and ENVIRONMENT != "local":
     raise ImproperlyConfigured("Lexical pilot mode is restricted to the local environment.")
 AI_LAB_VERIFY_MAX_OUTPUT_TOKENS = config("AI_LAB_VERIFY_MAX_OUTPUT_TOKENS", default=2400, cast=int)
+# Claim-level support check.  The default is one batched cross-lingual
+# embedding call; "llm" adds a stricter but slower generation call.
+AI_LAB_VERIFY_ENABLED = config("AI_LAB_VERIFY_ENABLED", default=True, cast=bool)
+AI_LAB_VERIFY_MODE = config("AI_LAB_VERIFY_MODE", default="embedding").strip().lower()
+AI_LAB_VERIFY_MIN_SIMILARITY = config("AI_LAB_VERIFY_MIN_SIMILARITY", default=0.35, cast=float)
 AI_LAB_EMBEDDING_BACKEND = config("AI_LAB_EMBEDDING_BACKEND", default="openai").strip()
 AI_LAB_EMBEDDING_REMOTE_ENABLED = config("AI_LAB_EMBEDDING_REMOTE_ENABLED", default=False, cast=bool)
 AI_LAB_LOCAL_EMBEDDING_DIR = config("AI_LAB_LOCAL_EMBEDDING_DIR", default="")
@@ -712,20 +717,29 @@ AI_LAB_LOCAL_EMBEDDING_BATCH_SIZE = config("AI_LAB_LOCAL_EMBEDDING_BATCH_SIZE", 
 AI_LAB_EMBEDDING_BASE_URL = config("AI_LAB_EMBEDDING_BASE_URL", default=AI_LAB_BASE_URL).strip()
 AI_LAB_EMBEDDING_MODEL = config("AI_LAB_EMBEDDING_MODEL", default="text-embedding-3-small").strip()
 AI_LAB_EMBEDDING_API_KEY = config("AI_LAB_EMBEDDING_API_KEY", default="")
+# Explicit media requests may use the media vector index; implicit figure
+# attachment stays lexical so ordinary answers add no embedding call.
+AI_LAB_MEDIA_VECTORS_ENABLED = config("AI_LAB_MEDIA_VECTORS_ENABLED", default=True, cast=bool)
 AI_LAB_EMBEDDING_USE_CHAT_KEY = config("AI_LAB_EMBEDDING_USE_CHAT_KEY", default=False, cast=bool)
 AI_LAB_EMBEDDING_DIMENSIONS = config("AI_LAB_EMBEDDING_DIMENSIONS", default=768, cast=int)
 AI_LAB_EMBEDDING_REVISION = config("AI_LAB_EMBEDDING_REVISION", default="1")
 AI_LAB_EMBEDDING_TIMEOUT_SECONDS = config("AI_LAB_EMBEDDING_TIMEOUT_SECONDS", default=30, cast=int)
 AI_LAB_EMBEDDING_PRICE_PER_MILLION = config("AI_LAB_EMBEDDING_PRICE_PER_MILLION", default="")
-AI_LAB_HYBRID_TOP_K = config("AI_LAB_HYBRID_TOP_K", default=8, cast=int)
-AI_LAB_HYBRID_CANDIDATES = config("AI_LAB_HYBRID_CANDIDATES", default=40, cast=int)
-AI_LAB_HYBRID_CONTEXT_TOKENS = config("AI_LAB_HYBRID_CONTEXT_TOKENS", default=6000, cast=int)
+AI_LAB_HYBRID_TOP_K = config("AI_LAB_HYBRID_TOP_K", default=12, cast=int)
+AI_LAB_HYBRID_CANDIDATES = config("AI_LAB_HYBRID_CANDIDATES", default=60, cast=int)
+AI_LAB_HYBRID_CONTEXT_TOKENS = config("AI_LAB_HYBRID_CONTEXT_TOKENS", default=8000, cast=int)
 AI_LAB_HYBRID_MAX_SEARCH_ROUNDS = config("AI_LAB_HYBRID_MAX_SEARCH_ROUNDS", default=3, cast=int)
+# Semantic recall is not a first-query luxury: a follow-up can be the only
+# place the right article is reachable when tag/alias matching is weak.
+AI_LAB_HYBRID_SEMANTIC_FOLLOWUP = config("AI_LAB_HYBRID_SEMANTIC_FOLLOWUP", default=True, cast=bool)
+# One compact LLM rerank over the bounded candidate set; never a second search.
+AI_LAB_RERANK_ENABLED = config("AI_LAB_RERANK_ENABLED", default=True, cast=bool)
+AI_LAB_RERANK_CANDIDATES = config("AI_LAB_RERANK_CANDIDATES", default=24, cast=int)
 # Roots are selected once from tagging; only an initial miss may use corpus search.
 AI_LAB_TAG_SCOPED_SEARCH = config("AI_LAB_TAG_SCOPED_SEARCH", default=True, cast=bool)
 AI_LAB_INITIAL_SEARCH_FALLBACK = config("AI_LAB_INITIAL_SEARCH_FALLBACK", default=True, cast=bool)
 AI_LAB_HYBRID_EVIDENCE_FOCUS = config("AI_LAB_HYBRID_EVIDENCE_FOCUS", default=True, cast=bool)
-AI_LAB_HYBRID_EVIDENCE_MAX_PASSAGES = config("AI_LAB_HYBRID_EVIDENCE_MAX_PASSAGES", default=12, cast=int)
+AI_LAB_HYBRID_EVIDENCE_MAX_PASSAGES = config("AI_LAB_HYBRID_EVIDENCE_MAX_PASSAGES", default=16, cast=int)
 AI_LAB_HYBRID_REGIMEN_ENRICHMENT = config("AI_LAB_HYBRID_REGIMEN_ENRICHMENT", default=True, cast=bool)
 # Expand only source-owned relationships after ordinary broad retrieval.
 AI_LAB_SOURCE_CONTEXT_ENABLED = config("AI_LAB_SOURCE_CONTEXT_ENABLED", default=True, cast=bool)

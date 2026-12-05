@@ -130,7 +130,7 @@ class StructuredAgentTests(SimpleTestCase):
         self.assertEqual(result["parts"][0]["status"],"partial")
         self.assertIn("drug_regimen",result["parts"][0]["requirements"])
 
-    def test_first_line_choice_preserves_writer_blocks_without_a_dosing_search(self):
+    def test_first_line_choice_drops_uncited_writer_blocks_without_a_dosing_search(self):
         initial = replace(reference(10, "We recommend initial therapy with Fixturemed for this subgroup."),
                           section="Initial therapy", heading_path=("Initial therapy",))
         other = reference(20, "A different passage describes management after failure.")
@@ -143,7 +143,7 @@ class StructuredAgentTests(SimpleTestCase):
         self.assertEqual(part["status"], "answered")
         self.assertNotIn("drug_regimen", part["requirements"])
         self.assertNotIn("dose", retriever.search.call_args.kwargs["question_profile"]["objectives"])
-        self.assertEqual([row["source_ids"] for row in part["answer_blocks"]], [[], ["P1"], ["P2"]])
+        self.assertEqual([row["source_ids"] for row in part["answer_blocks"]], [["P1"], ["P2"]])
         self.assertEqual(part["items"][0]["quote"], initial.text)
         self.assertEqual(part["items"][0]["verification"], "cited")
 
@@ -171,7 +171,7 @@ class StructuredAgentTests(SimpleTestCase):
         self.assertEqual(retriever.search.call_args.kwargs["question"], question)
         payload = json.loads(model.call_args.args[0][-1]["content"])
         self.assertEqual([row["text"] for row in payload["evidence"]["sources"]], [qualified.text])
-        self.assertEqual(result["parts"][0]["retrieval"]["budget_omitted_passages"], 1)
+        self.assertEqual(result["parts"][0]["retrieval"]["budget_omitted_passages"], 0)
         self.assertEqual(payload["question"], question)
 
     def test_general_regimen_does_not_close_a_population_specific_gap(self):

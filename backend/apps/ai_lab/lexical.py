@@ -66,8 +66,24 @@ HINTS = {
 INITIAL_LOOKUP = "initial treatment first-line therapy"
 
 
+_TOKEN = re.compile(r"[a-z][a-z0-9]{1,39}|[؀-ۿ]{2,40}")
+_PERSIAN_STOP = frozenset("از در به با بر برای که این آن و یا چه چیست چگونه کدام آیا را می شود شده است بود هستند کرد کند".split())
+
+
 def tokens(text):
-    return re.findall(r"[a-z][a-z0-9]{1,39}", text.lower())
+    """Bilingual tokens; English still gets priority wherever a budget applies.
+
+    Persian used to disappear here while the alias catalog and FTS are English,
+    so a Persian question reached the scorer as an empty list.  The canonical
+    English terms are added by ``persian.augment``; keeping Persian tokens lets
+    the bilingual intent/evidence rules see the original wording.
+    """
+    return [token for token in _TOKEN.findall(text.lower()) if token not in _PERSIAN_STOP]
+
+
+def latin_tokens(text):
+    """Tokens that the English source vocabulary can actually match."""
+    return [token for token in tokens(text) if token.isascii()]
 
 
 @dataclass(frozen=True)
@@ -89,7 +105,7 @@ def scope_words(text):
     """Comparable retrieval words for an explicit qualifier, never clinical evidence."""
     text = re.sub(r"\b(?:non[- ]?|not )pregnant\b", "nonpregnant", text, flags=re.I)
     text = re.sub(r"\bpregnan(?:t|cy|cies)\b", "pregnancy", text, flags=re.I)
-    return frozenset(tokens(text)) - STOP_WORDS - {"during", "patients", "women", "route"}
+    return frozenset(latin_tokens(text)) - STOP_WORDS - {"during", "patients", "women", "route"}
 
 
 def therapy_title_fit(title, context):
@@ -164,10 +180,10 @@ def search_context(question, queries=(), *, lookup_kind="topic", audience="gener
         detected.insert(0, intent)
     detected = detected or ["general"]
     # Preserve explicit question terms before retrieval hints. Bound every input.
-    concepts = list(dict.fromkeys(word for phrase in queries[:2] for word in tokens(phrase) if word not in STOP_WORDS))[:12]
-    aspects = tuple(dict.fromkeys(word for phrase in keywords[:8] for word in tokens(phrase)
+    concepts = list(dict.fromkeys(word for phrase in queries[:2] for word in latin_tokens(phrase) if word not in STOP_WORDS))[:12]
+    aspects = tuple(dict.fromkeys(word for phrase in keywords[:8] for word in latin_tokens(phrase)
                                  if word not in STOP_WORDS and word not in concepts))[:12]
-    words = concepts + [word for phrase in keywords[:8] for word in tokens(phrase)] + tokens(question)
+    words = concepts + [word for phrase in keywords[:8] for word in latin_tokens(phrase)] + latin_tokens(question)
     words += [word for name in detected for word in tokens(HINTS[name])]
     if first_line:
         words += tokens("dose dosing dosage administration regimen frequency duration")
@@ -296,7 +312,8 @@ def rank_memory_sections(sections, context, audit):
 
 
 def _query(context):
-    return reduce(operator.or_, (SearchQuery(term, config="english", search_type="plain") for term in context.terms)) if context.terms else None
+    terms = [term for term in context.terms if term.isascii()]
+    return reduce(operator.or_, (SearchQuery(term, config="english", search_type="plain") for term in terms)) if terms else None
 
 
 def prepared_sections(article, context, section_offset, passage_offset, audit):

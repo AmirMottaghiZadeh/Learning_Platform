@@ -6,7 +6,7 @@ from django.core.cache import caches
 from django.utils.crypto import salted_hmac
 
 from django.conf import settings
-from . import lexical, monographs, question_profile, telemetry
+from . import lexical, monographs, question_profile, telemetry, verify
 from .provider import ProviderError
 from .transport_pool import pooled
 from .streaming import stream_chat
@@ -150,13 +150,14 @@ def _arguments(call):
     return value
 
 
-def _plan_key(question, history, request, generation):
+def _plan_key(question, history, request, generation, lexicon=""):
     user = getattr(request, "user", None)
     if not user or settings.AI_LAB_PLAN_CACHE_TTL_SECONDS <= 0:
         return None
     from .response_cache import code_signature
     return "hybrid-plan:" + salted_hmac("hybrid-private-plan", json.dumps([
-        str(user.pk), question_key(question), [question_key(q) for q in history], str(generation.pk), settings.AI_LAB_MODEL, settings.AI_LAB_BASE_URL,
+        str(user.pk), question_key(question), [question_key(q) for q in history], question_key(lexicon),
+        str(generation.pk), settings.AI_LAB_MODEL, settings.AI_LAB_BASE_URL,
         settings.AI_LAB_REASONING_EFFORT, settings.AI_LAB_LUNA_REASONING_EFFORT, code_signature()], ensure_ascii=False)).hexdigest()
 
 
@@ -206,13 +207,9 @@ def _claims(text, passages):
             segment = paragraph[offset:match.start()].strip()
             offset = match.end()
             identifiers = list(dict.fromkeys(re.findall(r"\bP\d+\b", match[0])))
-            # All literal parent dependencies travel with their linked source.
             for identifier in identifiers:
                 if identifier not in known:
                     raise ProviderError("UNKNOWN_SOURCE_ID")
-                for relation in known[identifier].relations:
-                    if relation["source_id"] not in identifiers:
-                        identifiers.append(relation["source_id"])
             if not segment:
                 continue
             if match[1] and segment[-1] not in ".!?؟":
@@ -220,14 +217,22 @@ def _claims(text, passages):
             result.append({"text": segment, "source_ids": identifiers})
         tail = paragraph[offset:].strip()
         if tail and passages:
-            result.append({"text": tail, "source_ids": []})
+            # A sentence with no source is not an answer.  It is dropped rather
+            # than shown to the reader or attributed to a neighbouring passage.
             uncited = True
     return result, uncited
 
 
-def clarification(sufficient, blocks, passages):
-    if sufficient or blocks:
+def clarification(sufficient, blocks, passages, missing=(), unsupported=0):
+    if sufficient:
         return ""
+    if blocks and missing:
+        from .structured_agent import missing_fa
+        return "پاسخ تا حدی از منابع به دست آمد؛ دربارهٔ " + missing_fa(missing) + " شاهد کافی پیدا نشد."
+    if blocks:
+        return ""
+    if unsupported:
+        return "متن نوشته‌شده با منابع هم‌خوان نبود و حذف شد؛ پاسخی از متن منابع به دست نیامد."
     if passages:
         return "منابع مرتبط پیدا شدند، اما پاسخی از متن آن‌ها به دست نیامد."
     return "در منابع بررسی‌شده، متن مرتبطی برای پاسخ پیدا نشد."
@@ -488,12 +493,20 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
         claims,uncited=_claims(raw_answer,list(evidence.values()))
         if claims and not re.search(r"[\u0600-\u06ff]", raw_answer):
             raise ProviderError("INVALID_MODEL_OUTPUT")
-        kept = claims
+        claims,verification=verify.verify_claims(claims,evidence)
+        kept=[claim for claim in claims if claim.get("verification")!="unsupported"]
+        verification["dropped"]=len(claims)-len(kept)
         check_cancelled()
         retriever.validate()
         used=list(dict.fromkeys(identifier for claim in kept for identifier in claim["source_ids"]))
         citations=[_citation(evidence[identifier]) for identifier in used]
-        sufficient = bool(citations)
+        try:
+            from .structured_agent import missing_facets
+            missing = missing_facets(list(evidence.values()), profile, original,
+                drugs=(profile or {}).get("medications", ()), audience=audience) if profile else []
+        except Exception:
+            missing = []
+        sufficient = bool(citations) and not missing and not verification.get("unsupported")
         if "drug_regimen" in requirements and (profile and profile["regimen_requested"]
                 or re.search(lexical.INTENTS["dose"][0], original, re.I)):
             from apps.ai_retrieval.evidence import DOSE_NUMBER
@@ -504,14 +517,16 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
             telemetry.mark("first_citation_ms")
         overview="\n\n".join(re.sub(r"\[(?:P\d+[\s,،;؛]*)+\]","",claim["text"]).strip() for claim in kept)
         part={"question_fa":original,"queries":queries,"lookup_kind":kind,"audience":audience,"intent":intent,
-            "requirements":requirements,"coverage":[],"overview_fa":overview,"items":citations,
+            "requirements":requirements,"coverage":missing,"overview_fa":overview,"items":citations,
             "answer_blocks":answer_blocks(kept),"related_items":related_citations(evidence.values(),used,include_unquoted=not kept),
             "status":"answered" if sufficient else "partial" if kept else "not_found",
-            "clarification_fa":clarification(sufficient,kept,evidence),
+            "clarification_fa":clarification(sufficient,kept,evidence,missing,verification.get("dropped",0)),
             "retrieval":{"engine":"hybrid_agent","searches":searches,"selected_passages":len(evidence),
                 "reviewed_passages":len(short_ids),"discarded_prior_passages":len(short_ids)-len(evidence),
                 "selected_articles":len({p.article_id for p in evidence.values()}),
-                "early_stopped":True,"stop_reason":"writer_answer" if kept else "evidence_exhausted",
+                "early_stopped":True,
+                "stop_reason":"writer_answer" if kept else "unsupported_claims" if verification.get("dropped") else "evidence_exhausted",
+                "missing_facets":missing,"verification":verification,
                 "context_tokens":used_tokens,"evidence_context_tokens_sent":evidence_tokens_sent,
                 "contains_uncited_text":uncited,"generation":str(retriever.generation.pk)}}
         if profile is not None:

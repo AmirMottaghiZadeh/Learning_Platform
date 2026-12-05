@@ -18,14 +18,30 @@ def token_count(text):
     return len(tokenizer().encode(text, disallowed_special=()))
 
 
+def _audience(value):
+    if re.search(r"\b(?:pediatric|paediatric|children|infants?|neonat|adolescen)", value, re.I):
+        return "pediatric"
+    if re.search(r"\badults?\b", value, re.I):
+        return "adult"
+    return ""
+
+
 def source_metadata(title, path):
-    # The closest heading overrides a monograph title (pediatric monographs
-    # also contain Adult dosing). Never infer age from the title alone.
-    audience = "general"
-    for value in [title, *path]:
-        if re.search(r"\b(?:pediatric|paediatric|children|infants?|neonat|adolescen)", value, re.I):
+    """The article's own edition is the default; a heading may only narrow it.
+
+    A pediatric monograph contains an "Adult dosing" heading.  Letting that
+    heading relabel the chunk as adult made the general-answer filter admit
+    pediatric-edition content (and vice versa).  The title decides the edition;
+    a heading can mark a pediatric/neonatal subsection, never widen a
+    pediatric article back to general/adult.
+    """
+    audience = _audience(title) or "general"
+    article_audience = audience
+    for value in path:
+        found = _audience(value)
+        if found == "pediatric":
             audience = "pediatric"
-        elif re.search(r"\badults?\b", value, re.I):
+        elif found == "adult" and article_audience != "pediatric":
             audience = "adult"
     kind = "drug" if "drug information" in title.lower() else "patient" if re.search(r"patient (?:education|information)", title, re.I) else "topic"
     return audience, kind

@@ -127,7 +127,7 @@ class ProfileAgentTests(SimpleTestCase):
     retriever = agent_fixtures.HybridAgentTests.retriever
 
     def test_full_case_understanding_uses_the_existing_first_call_and_reaches_the_writer(self):
-        r = self.retriever([[reference(1)]])
+        r = self.retriever([[reference(1, "Prehospital emergency recommendation; nitroglycerin is contraindicated with its source-defined qualifications.")]])
         value = profile()
         messages = [tool("unconscious myocardial infarction prehospital nitroglycerin safety",
                          lookup_kind="drug", intent="dose", question_profile=value),
@@ -165,7 +165,7 @@ class ProfileAgentTests(SimpleTestCase):
         self.assertNotIn("drug_regimen", result["parts"][0]["requirements"])
 
     def test_an_empty_first_case_query_can_be_repaired_within_the_existing_round_limit(self):
-        r = self.retriever([[], [reference(1)]])
+        r = self.retriever([[], [reference(1, "Prehospital emergency recommendation; nitroglycerin is contraindicated with its source-defined qualifications.")]])
         messages = [tool("overly narrow query", question_profile=profile()), tool("broader equivalent syndrome"),
                     {"content": "پاسخ مستند پس از یافتن منبع مرتبط. [P1]"}]
         with patch.object(agent, "stream_chat", side_effect=[(m,{}) for m in messages]) as upstream, \

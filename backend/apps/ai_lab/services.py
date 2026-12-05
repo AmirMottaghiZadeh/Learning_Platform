@@ -221,6 +221,15 @@ def answer(question, model, selected_sources, history, request, progress=lambda 
                         else:
                             raise ProviderError("INVALID_SEARCH_ENGINE")
                     check_deadline()
+                    if not any(part.get("items") for part in result.get("parts", [])):
+                        from . import lexicomp_fallback
+                        try:
+                            fallback = lexicomp_fallback.answer(clinical_question)
+                        except Exception:
+                            fallback = None
+                        if fallback:
+                            result["parts"].insert(0, fallback)
+                            result.setdefault("warnings", []).append("lexicomp_fallback")
                     with telemetry.operation("cache_write"):
                         response_cache.store(lookup, result)
                 if resource_part:
