@@ -433,7 +433,14 @@ def search(generation,query,*,article_ids=(),audience="general",limit=3,kinds=No
             from . import embeddings, media_vectors
             profile=embeddings.profile()
             if media_vectors.ready(profile["id"]):
-                values,_=embeddings.embed([query],purpose="query")
+                # The embedding endpoint is English-first: a raw Persian query
+                # lands near random.  Bridge it through the deterministic
+                # lexicon to its canonical English terms, as chunk search does.
+                semantic_query=query
+                if re.search(r"[؀-ۿ]",query):
+                    from apps.ai_lab import persian
+                    semantic_query=(persian.analyze(query).get("query") or "").strip() or query
+                values,_=embeddings.embed([semantic_query],purpose="query")
                 semantic=media_vectors.search(generation,values[0],40,audience=audience,
                     source_ids=list(article_ids) if scoped else None,kinds=kinds)
         except Exception:
