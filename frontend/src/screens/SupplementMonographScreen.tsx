@@ -119,10 +119,10 @@ export function SupplementMonographScreen() {
                 borderRadius: 16,
                 alignItems: "center",
                 justifyContent: "center",
-                backgroundColor: colors.accent + "18",
+                backgroundColor: colors.softBg,
               }}
             >
-              <StoreMark store={store} size={28} color={colors.accent} />
+              <StoreMark store={store} size={28} />
             </View>
             <View style={{ flex: 1, minWidth: 0 }}>
               <AppText weight="900" size={29} style={{ letterSpacing: -0.6, lineHeight: 38 }} numberOfLines={2}>
@@ -142,7 +142,7 @@ export function SupplementMonographScreen() {
             {summary ? (
               <Card>
                 <CardLabel text={t("storeWhatItIs")} />
-                <ProseText text={sectionText(summary, isFa)} color={colors.proseInk} bulletColor={colors.brassInk} />
+                <ProseText text={sectionText(summary, isFa)} color={colors.ink} bulletColor={colors.brassInk} />
               </Card>
             ) : null}
 
@@ -369,7 +369,7 @@ function SectionCard({ section, isFa }: { section: SupplementSection; isFa: bool
       <AppText weight="800" size={10} color={warn ? colors.cautLabel : colors.brassInk} style={{ marginBottom: 8 }}>
         {isFa ? section.title_fa : section.title_en}
       </AppText>
-      <ProseText text={text} color={warn ? colors.cautInk : colors.proseInk} bulletColor={colors.brassInk} />
+      <ProseText text={text} color={warn ? colors.cautInk : colors.ink} bulletColor={colors.brassInk} />
     </View>
   );
 }
@@ -427,7 +427,7 @@ function ProductsSheet({
             <Chevron back color={colors.ink} />
           </ChromeButton>
           <View style={{ flexDirection: row, alignItems: "center", gap: 8, flex: 1, minWidth: 0 }}>
-            <StoreMark store={store} size={18} color={colors.brassInk} />
+            <StoreMark store={store} size={18} />
             <AppText weight="800" size={11} color={colors.brassInk} numberOfLines={1}>
               {monographName}
             </AppText>

@@ -98,10 +98,10 @@ export function SupplementStoreScreen({ store }: { store: SupplementStore }) {
               borderRadius: 16,
               alignItems: "center",
               justifyContent: "center",
-              backgroundColor: colors.accent + "18",
+              backgroundColor: colors.accent + "10",
             }}
           >
-            <StoreMark store={store} size={28} color={colors.accent} />
+            <StoreMark store={store} size={28} />
           </View>
           <View style={{ flex: 1, minWidth: 0 }}>
             <AppText weight="900" size={29} style={{ letterSpacing: -0.6, lineHeight: 38 }}>
@@ -242,10 +242,10 @@ function ShelfCard({
             borderRadius: 12,
             alignItems: "center",
             justifyContent: "center",
-            backgroundColor: tone + "18",
+            backgroundColor: colors.accent + "10",
           }}
         >
-          <ShelfMark shelf={shelf.key} size={20} color={tone} />
+          <ShelfMark shelf={shelf.key} size={27} />
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
           <AppText weight="800" size={14}>{isFa ? shelf.title_fa : shelf.title_en}</AppText>
