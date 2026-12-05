@@ -19,6 +19,9 @@ class Command(BaseCommand):
             help="Import in one pass without full preflight; resume missing rows. "
                  "Identity, new vectors and the final checksum are still checked.")
         parser.add_argument("--build-index", action="store_true")
+        parser.add_argument("--allow-profile-alias", action="store_true",
+            help="Accept an archive built with the same model, dimensions and normalization "
+                 "through a different endpoint alias or revision.")
 
     def handle(self, *args, **options):
         try:
@@ -34,7 +37,7 @@ class Command(BaseCommand):
                 generation = head.active
             result = import_media(generation, options["input"], batch_size=options["batch_size"],
                 verify_only=options["verify_only"], build_index=options["build_index"],
-                skip_verify=options["skip_verify"],
+                skip_verify=options["skip_verify"], allow_profile_alias=options["allow_profile_alias"],
                 progress=lambda row: self.stdout.write(json.dumps(row)))
             self.stdout.write(json.dumps(result))
         except CommandError:

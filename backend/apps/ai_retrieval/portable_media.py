@@ -136,14 +136,29 @@ def export_media(generation, output, *, batch_size=256, progress=lambda _: None)
         indexing.reference_index.release_build_lock(lock)
 
 
-def _scan(generation, path, profile, batch_size, consume, progress, prepare=lambda rows: ()):
+def _compatible(header_profile, target_profile, allow_alias):
+    if header_profile == target_profile:
+        return True
+    if not allow_alias or not isinstance(header_profile, dict):
+        return False
+    # A different endpoint alias or revision is harmless when the same model
+    # produced the vectors with the same dimensions and normalization.
+    return all(header_profile.get(key) == target_profile.get(key)
+               for key in ("model", "dimensions", "normalization"))
+
+
+def _scan(generation, path, profile, batch_size, consume, progress, prepare=lambda rows: (),
+          allow_profile_alias=False):
     count, digest = 0, sha256()
     expected = _expected(generation)
     with gzip.open(path, "rb") as stream:
         raw, header = _read(stream)
-        if (not isinstance(header, dict) or header.get("format") != FORMAT
-                or header.get("profile") != profile or header.get("media") != expected):
-            raise ProviderError("MEDIA_ARCHIVE_PROFILE_OR_CORPUS_MISMATCH")
+        if not isinstance(header, dict) or header.get("format") != FORMAT:
+            raise ProviderError("MEDIA_ARCHIVE_INVALID")
+        if not _compatible(header.get("profile"), profile, allow_profile_alias):
+            raise ProviderError("MEDIA_ARCHIVE_PROFILE_MISMATCH")
+        if header.get("media") != expected:
+            raise ProviderError("MEDIA_ARCHIVE_CORPUS_MISMATCH")
         digest.update(raw)
         for batch in _media(generation, batch_size):
             _source(generation)
@@ -182,14 +197,16 @@ def _discard(rows, values):
 
 
 def import_media(generation, path, *, batch_size=256, verify_only=False, build_index=False,
-                 skip_verify=False, progress=lambda _: None):
+                 skip_verify=False, allow_profile_alias=False, progress=lambda _: None):
     if skip_verify and verify_only:
         raise ValueError("skip_verify and verify_only are mutually exclusive")
     _source(generation)
     profile = embeddings.profile()
     lock = indexing.reference_index.acquire_build_lock("hybrid-embed:" + str(generation.pk))
     try:
-        digest = None if skip_verify else _scan(generation, path, profile, batch_size, _discard, progress)
+        digest = None if skip_verify else _scan(
+            generation, path, profile, batch_size, _discard, progress,
+            allow_profile_alias=allow_profile_alias)
         if verify_only:
             return {"verified": _expected(generation), "payload_sha256": digest, "provider_requests": 0}
         media_vectors.ensure_schema()
@@ -234,7 +251,8 @@ def import_media(generation, path, *, batch_size=256, verify_only=False, build_i
         def import_progress(event):
             progress({**event, "imported": imported, "reused": reused})
 
-        second = _scan(generation, path, profile, batch_size, store, import_progress, prepare)
+        second = _scan(generation, path, profile, batch_size, store, import_progress, prepare,
+                       allow_profile_alias=allow_profile_alias)
         if (digest is not None and second != digest
                 or media_vectors.count(generation, profile["id"]) != _expected(generation)):
             raise ProviderError("MEDIA_ARCHIVE_CHECKSUM_MISMATCH")
