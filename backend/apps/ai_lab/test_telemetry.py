@@ -167,3 +167,30 @@ class TelemetryTests(SimpleTestCase):
         self.assertEqual(metrics["model_attempts"], 260)
         self.assertEqual(metrics["known_usage"]["total_tokens"], 260)
         self.assertTrue(metrics["attempts_limited"])
+
+
+class OperationNameTests(SimpleTestCase):
+    def test_every_operation_name_is_a_registered_stage(self):
+        """An unregistered name raises inside the search path, not at import.
+
+        Scanning the source keeps this honest for new modules without asking
+        every call site to remember telemetry.STAGES.
+        """
+        import ast
+        from pathlib import Path
+        from django.conf import settings
+        root = Path(settings.BASE_DIR) / "apps"
+        found = {}
+        for path in root.rglob("*.py"):
+            try:
+                parsed = ast.parse(path.read_text(encoding="utf-8"))
+            except (OSError, SyntaxError):
+                continue
+            for node in ast.walk(parsed):
+                if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                        and node.func.attr == "operation" and isinstance(node.func.value, ast.Name)
+                        and node.func.value.id == "telemetry" and node.args
+                        and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str)):
+                    found.setdefault(node.args[0].value, str(path.relative_to(root)))
+        self.assertTrue(found)
+        self.assertEqual({name: origin for name, origin in found.items() if name not in telemetry.STAGES}, {})

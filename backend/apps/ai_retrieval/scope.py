@@ -1,6 +1,8 @@
 """A question owns one root selection; follow-up retrieval never resets it."""
 from dataclasses import dataclass, field
 
+from apps.ai_lab.provider import ProviderError
+
 
 @dataclass
 class SourceScope:
@@ -18,7 +20,9 @@ class SourceScope:
 
     def bind(self, identifiers, *, fallback=False):
         if self.established:
-            raise ValueError("SOURCE_SCOPE_ALREADY_BOUND")
+            # A code-carrying error so a failure is named in telemetry instead
+            # of arriving as an anonymous ValueError.
+            raise ProviderError("SOURCE_SCOPE_ALREADY_BOUND")
         self.roots = tuple(dict.fromkeys(str(i) for i in identifiers))
         self.initial_fallback = fallback
         self.established = True
@@ -32,7 +36,7 @@ class SourceScope:
         root without turning a miss into an unbounded search.
         """
         if not self.established or self.rebound:
-            raise ValueError("SOURCE_SCOPE_CANNOT_REBIND")
+            raise ProviderError("SOURCE_SCOPE_CANNOT_REBIND")
         self.replaced = self.roots
         self.roots = tuple(dict.fromkeys(str(i) for i in identifiers))
         self.related.clear()

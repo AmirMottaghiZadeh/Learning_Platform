@@ -12,6 +12,8 @@ APP_SECTIONS = {
     "aiLab": "سرچ هوشمند",
     "clinical": "بالینی",
     "dashboard": "خانه", "lessons": "دارونامه", "lessonList": "فهرست داروها", "lessonDetail": "جزئیات دارو",
+    "drugBrands": "برندهای دارویی", "supplementStore": "مکمل‌نامه", "herbalStore": "گیاه‌نامه",
+    "supplementMonograph": "جزئیات مکمل", "resourceSearch": "جست‌وجوی منابع",
     "quiz": "آزمون", "profile": "پروفایل", "mistakes": "اشتباهات", "statistics": "آمار",
     "planning": "برنامهٔ مطالعه", "planningSetup": "تنظیم برنامه", "uptodate": "جست‌وجوی آپتودیت",
     "uptodateOutline": "فهرست مقالهٔ آپتودیت", "uptodateArticle": "خواندن آپتودیت", "lexicomp": "تداخلات دارویی",
