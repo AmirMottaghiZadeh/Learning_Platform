@@ -98,7 +98,11 @@
 | `OTP_MAX_PER_PHONE_PER_DAY` | `8` | — | |
 | `OTP_WINDOW_SECONDS` | `600` | — | بازهٔ سقف‌های زیر |
 | `OTP_MAX_PER_PHONE_PER_WINDOW` | `3` | — | کد برای هر شماره در هر بازه |
-| `OTP_MAX_PER_IP_PER_WINDOW` | `10` | — | کد از هر IP در هر بازه |
+| `OTP_MAX_PER_IP_PER_WINDOW` | `100` | — | کد از هر IP در هر بازه؛ برای موج ثبت‌نام گروهی پشت CGNAT |
+| `OTP_SEND_MAX_RETRIES` | `3` | — | retry ارسال صف‌شده (۲، ۴، ۸ ثانیه) داخل عمر ۱۲۰ ثانیه‌ای کد |
+| `OTP_WORKER_CONCURRENCY` | `40` | — | threadهای worker صف `otp`؛ هم‌زمانی تماس با sms.ir/SMTP |
+
+ارسال کد (SMS و ایمیل) از درخواست HTTP بیرون آمده و در صف `otp` انجام می‌شود؛ جزئیات و مراحل استقرار در [53-otp-queue.fa.md](53-otp-queue.fa.md).
 
 `manage.py check --deploy` اگر پیامک تنظیم نباشد هشدار `accounts.W001` و اگر قالب نباشد `accounts.W002` می‌دهد. اگر کلید sms.ir در پنل به IP محدود شده باشد، IP خروجی سرور رانفلر باید در پنل sms.ir ثبت شود.
 
@@ -123,9 +127,9 @@
 | `DRF_AUTH_LOGIN_THROTTLE_RATE` | `5/min` | ورود |
 | `DRF_AUTH_REGISTER_THROTTLE_RATE` | `5/hour` | ثبت‌نام ایمیلی |
 | `DRF_AUTH_PASSWORD_RESET_REQUEST_THROTTLE_RATE` / `DRF_AUTH_PASSWORD_RESET_CONFIRM_THROTTLE_RATE` | `3/hour` / `5/hour` | بازیابی ایمیلی |
-| `DRF_AUTH_OTP_REQUEST_THROTTLE_RATE` | `20/hour` | درخواست کد، هر IP (سقف هر شماره جداست) |
-| `DRF_AUTH_OTP_VERIFY_THROTTLE_RATE` | `30/hour` | تأیید کد |
-| `DRF_AUTH_PASSWORD_SET_THROTTLE_RATE` | `10/hour` | انتخاب رمز |
+| `DRF_AUTH_OTP_REQUEST_THROTTLE_RATE` | `300/hour` | درخواست کد، هر IP (سقف هر شماره جداست) |
+| `DRF_AUTH_OTP_VERIFY_THROTTLE_RATE` | `300/hour` | تأیید کد |
+| `DRF_AUTH_PASSWORD_SET_THROTTLE_RATE` | `300/hour` | انتخاب رمز |
 | `DRF_GUEST_SESSION_THROTTLE_RATE` | `20/hour` | ساخت حساب مهمان |
 | `THROTTLE_FAIL_CLOSED_SCOPES` | ورود، ثبت‌نام، بازیابی، کد پیامکی، انتخاب رمز | این scopeها اگر کش در دسترس نباشد درخواست را رد می‌کنند |
 

@@ -33,6 +33,45 @@ def _require_enabled():
         raise OtpError("ورود ایمیلی فعلاً فعال نیست.",code="EMAIL_OTP_DISABLED",status=503)
 
 
+def build_message(email, code):
+    """The one email the queue task and the inline fallback both send."""
+    return EmailMultiAlternatives(
+        "کد ورود به فارمنتا",
+        f"کد ورود شما به فارمنتا: {code}\n"
+        f"این کد فقط یک بار قابل استفاده است و تا {settings.EMAIL_OTP_TTL_SECONDS//60} دقیقه اعتبار دارد.\n"
+        "اگر شما درخواست نداده‌اید، این پیام را نادیده بگیرید.",
+        settings.DEFAULT_FROM_EMAIL,
+        [email],
+    )
+
+
+def _deliver_code(row, email, code, *, request):
+    """Queue the email, or send it inline when there is no queue.
+
+    Same contract as the SMS path: the row is committed before this runs, and
+    with in-process execution (local development and tests) the send stays
+    synchronous so a mail-host error still reaches the caller as 503.
+    """
+    if not settings.CELERY_TASK_ALWAYS_EAGER:
+        from apps.core.queue import enqueue
+        from .tasks import send_otp_email_task
+
+        try:
+            enqueue(send_otp_email_task, row.pk, email, code)
+            return
+        except Exception:
+            logger.warning("Could not queue the email code; sending inline.", exc_info=True)
+    try:
+        if build_message(email, code).send(fail_silently=False)!=1:
+            raise ValueError
+    except Exception as error:
+        row.delete()
+        status = getattr(error, "smtp_code", None)
+        logger.warning("email_otp_delivery_failed: %s (SMTP status %s)", type(error).__name__, status if isinstance(status, int) else "-")
+        raise OtpError(DELIVERY_ERROR_MESSAGE, code="EMAIL_SEND_FAILED", status=503) from None
+    record_security_event(SecurityAuditEvent.OTP_SENT,request=request,metadata={"channel":"email"})
+
+
 @sensitive_variables()
 def request_code(email, *, request=None):
     _require_enabled()
@@ -66,16 +105,7 @@ def request_code(email, *, request=None):
         identity.codes.filter(consumed_at__isnull=True).update(consumed_at=now)
         row=EmailOneTimeCode.objects.create(identity=identity,code_hash=_hash(email,code),
             expires_at=now+timedelta(seconds=settings.EMAIL_OTP_TTL_SECONDS),ip_address=ip)
-    try:
-        message=EmailMultiAlternatives("کد ورود به فارمنتا",f"کد ورود شما به فارمنتا: {code}\nاین کد فقط یک بار قابل استفاده است و تا {settings.EMAIL_OTP_TTL_SECONDS//60} دقیقه اعتبار دارد.\nاگر شما درخواست نداده‌اید، این پیام را نادیده بگیرید.",settings.DEFAULT_FROM_EMAIL,[email])
-        if message.send(fail_silently=False)!=1:
-            raise ValueError
-    except Exception as error:
-        row.delete()
-        status = getattr(error, "smtp_code", None)
-        logger.warning("email_otp_delivery_failed: %s (SMTP status %s)", type(error).__name__, status if isinstance(status, int) else "-")
-        raise OtpError(DELIVERY_ERROR_MESSAGE, code="EMAIL_SEND_FAILED", status=503) from None
-    record_security_event(SecurityAuditEvent.OTP_SENT,request=request,metadata={"channel":"email"})
+    _deliver_code(row, email, code, request=request)
     return row
 
 

@@ -39,6 +39,23 @@ def mask(phone: str) -> str:
     return f"{phone[:4]}***{phone[-4:]}" if len(phone) >= 8 else "***"
 
 
+def configuration_problem() -> str:
+    """Why the configured backend cannot send at all, or "" when it can.
+
+    Checked before a code is queued: a missing key is a deployment mistake,
+    and the caller should hear about it at once instead of waiting for an SMS
+    that will never arrive.
+    """
+    backend = getattr(settings, "SMS_BACKEND", "console")
+    if backend == "smsir":
+        if not settings.SMSIR_API_KEY or not settings.SMSIR_OTP_TEMPLATE_ID:
+            return "SMSIR_API_KEY / SMSIR_OTP_TEMPLATE_ID are not configured."
+        return ""
+    if backend == "console":
+        return ""
+    return f"Unknown SMS_BACKEND {backend!r}."
+
+
 def send_code(phone: str, code: str) -> str:
     """Sends `code` to `phone`; returns the provider's message id ("" for
     the console backend). Raises SmsSendError when it couldn't be sent."""

@@ -124,9 +124,13 @@ DATABASE_URL = config("DATABASE_URL", default="postgresql://postgres:postgres@12
 # Persistent connections in production; always 0 under the test runner, where a
 # reused connection left mid-transaction by a TestCase can deadlock the TRUNCATE
 # a following TransactionTestCase issues (Postgres has no lock timeout by default).
+# Keep the age short: every ASGI worker thread and every Celery thread holds its
+# own connection, so a ten-minute age lets idle sockets accumulate until
+# Postgres refuses new clients ("too many clients already").
+DB_CONN_MAX_AGE = config("DB_CONN_MAX_AGE", default=60, cast=int)
 DATABASES = {
     "default": dj_database_url.config(
-        default=DATABASE_URL, conn_max_age=0 if RUNNING_TESTS else 600
+        default=DATABASE_URL, conn_max_age=0 if RUNNING_TESTS else DB_CONN_MAX_AGE
     )
 }
 DATABASES["default"]["CONN_HEALTH_CHECKS"] = True
@@ -206,7 +210,7 @@ CELERY_TASK_EAGER_PROPAGATES = config(
 CELERY_TASK_DEFAULT_QUEUE = "default"
 # Declared outside the CELERY_ namespace: Celery expects ``task_queues`` to hold
 # kombu Queue objects, which config/celery.py builds from these names.
-PLATFORM_TASK_QUEUES = ("default", "events", "maintenance", "ai_search", "ai_indexing")
+PLATFORM_TASK_QUEUES = ("default", "events", "maintenance", "otp", "ai_search", "ai_indexing")
 CELERY_TASK_ACKS_LATE = True
 CELERY_TASK_REJECT_ON_WORKER_LOST = True
 CELERY_WORKER_PREFETCH_MULTIPLIER = config(
@@ -330,9 +334,18 @@ OTP_MAX_PER_PHONE_PER_DAY = config("OTP_MAX_PER_PHONE_PER_DAY", default=8, cast=
 # At most this many codes to one number in any OTP_WINDOW_SECONDS (3 in 10
 # minutes), and a looser cap per address: a carrier puts many phones behind
 # one address (CGNAT), so it only stops one source cycling through numbers.
+# The address cap is set for a launch-sized burst -- a hundred people signing
+# up together can share a handful of carrier addresses -- while the per-number
+# limits above keep one source from burning SMS credit.
 OTP_WINDOW_SECONDS = config("OTP_WINDOW_SECONDS", default=600, cast=int)
 OTP_MAX_PER_PHONE_PER_WINDOW = config("OTP_MAX_PER_PHONE_PER_WINDOW", default=3, cast=int)
-OTP_MAX_PER_IP_PER_WINDOW = config("OTP_MAX_PER_IP_PER_WINDOW", default=10, cast=int)
+OTP_MAX_PER_IP_PER_WINDOW = config("OTP_MAX_PER_IP_PER_WINDOW", default=100, cast=int)
+# Delivery retries for a queued code. A code lives OTP_TTL_SECONDS (120), so
+# the budget is seconds: 2s, 4s, 8s and then the row is dropped.
+OTP_SEND_MAX_RETRIES = config("OTP_SEND_MAX_RETRIES", default=3, cast=int)
+# Threads in the dedicated OTP sender. Each send is a blocking provider call,
+# so this is also how many codes can be in flight at once.
+OTP_WORKER_CONCURRENCY = config("OTP_WORKER_CONCURRENCY", default=40, cast=int)
 # New accounts sign up with a mobile number; the old email sign-up endpoint
 # stays off unless switched back on.
 AUTH_EMAIL_REGISTRATION_ENABLED = config("AUTH_EMAIL_REGISTRATION_ENABLED", default=False, cast=bool)
@@ -496,10 +509,12 @@ REST_FRAMEWORK = {
         ),
         # Per client address. Each number also has its own resend gap and
         # daily cap (OTP_*), which is what really protects the SMS credit --
-        # these stay loose enough for many phones behind one carrier NAT.
-        "auth_otp_request": config("DRF_AUTH_OTP_REQUEST_THROTTLE_RATE", default="20/hour"),
-        "auth_otp_verify": config("DRF_AUTH_OTP_VERIFY_THROTTLE_RATE", default="30/hour"),
-        "auth_password_set": config("DRF_AUTH_PASSWORD_SET_THROTTLE_RATE", default="10/hour"),
+        # these stay loose enough for many phones behind one carrier NAT, and
+        # for a launch-sized burst: a hundred people can sign up from a
+        # handful of addresses inside one minute.
+        "auth_otp_request": config("DRF_AUTH_OTP_REQUEST_THROTTLE_RATE", default="300/hour"),
+        "auth_otp_verify": config("DRF_AUTH_OTP_VERIFY_THROTTLE_RATE", default="300/hour"),
+        "auth_password_set": config("DRF_AUTH_PASSWORD_SET_THROTTLE_RATE", default="300/hour"),
     },
 }
 
@@ -704,10 +719,11 @@ AI_LAB_LOCAL_LEXICAL_PILOT = config("AI_LAB_LOCAL_LEXICAL_PILOT", default=False,
 if AI_LAB_LOCAL_LEXICAL_PILOT and ENVIRONMENT != "local":
     raise ImproperlyConfigured("Lexical pilot mode is restricted to the local environment.")
 AI_LAB_VERIFY_MAX_OUTPUT_TOKENS = config("AI_LAB_VERIFY_MAX_OUTPUT_TOKENS", default=2400, cast=int)
-# Claim-level support check.  The default is one batched cross-lingual
-# embedding call; "llm" adds a stricter but slower generation call.
+# Claim-level support check.  "llm" compares a Persian claim with its English
+# source directly; "embedding" is cheaper but only works when the embedding
+# provider is genuinely cross-lingual, which must be checked before enabling.
 AI_LAB_VERIFY_ENABLED = config("AI_LAB_VERIFY_ENABLED", default=True, cast=bool)
-AI_LAB_VERIFY_MODE = config("AI_LAB_VERIFY_MODE", default="embedding").strip().lower()
+AI_LAB_VERIFY_MODE = config("AI_LAB_VERIFY_MODE", default="llm").strip().lower()
 AI_LAB_VERIFY_MIN_SIMILARITY = config("AI_LAB_VERIFY_MIN_SIMILARITY", default=0.35, cast=float)
 AI_LAB_EMBEDDING_BACKEND = config("AI_LAB_EMBEDDING_BACKEND", default="openai").strip()
 AI_LAB_EMBEDDING_REMOTE_ENABLED = config("AI_LAB_EMBEDDING_REMOTE_ENABLED", default=False, cast=bool)

@@ -3,10 +3,15 @@
 set -uo pipefail
 
 if [ "${APP_SERVER:-asgi}" = "asgi" ]; then
-    echo "[docker-start] starting ASGI on 0.0.0.0:${PORT:-8000}"
+    # ASGI runs sync views on a thread pool, and every thread holds its own
+    # Postgres connection. Cap concurrent requests so the pool cannot grow to
+    # Postgres' client limit; the default scales with the worker count.
+    limit=$(( ${WEB_CONCURRENCY:-2} * ${WEB_THREADS_PER_WORKER:-8} ))
+    echo "[docker-start] starting ASGI on 0.0.0.0:${PORT:-8000} limit=${limit}"
     exec uvicorn config.asgi:create_application --factory \
         --host 0.0.0.0 --port "${PORT:-8000}" \
-        --workers "${WEB_CONCURRENCY:-2}" --no-access-log --timeout-keep-alive 5
+        --workers "${WEB_CONCURRENCY:-2}" --limit-concurrency "$limit" \
+        --no-access-log --timeout-keep-alive 5
 fi
 echo "[docker-start] starting gunicorn on 0.0.0.0:${PORT:-8000}"
 exec gunicorn config.wsgi:application \

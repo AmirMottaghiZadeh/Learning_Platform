@@ -16,6 +16,9 @@ def commands(environ):
     concurrency = environ.get("AI_LAB_WORKER_CONCURRENCY", "1")
     if not re.fullmatch(r"[1-9][0-9]?", concurrency) or int(concurrency) > 32:
         raise ValueError("invalid AI_LAB_WORKER_CONCURRENCY")
+    otp_concurrency = environ.get("OTP_WORKER_CONCURRENCY", "40")
+    if not re.fullmatch(r"[1-9][0-9]?", otp_concurrency) or int(otp_concurrency) > 64:
+        raise ValueError("invalid OTP_WORKER_CONCURRENCY")
     return [
         ("web", ["bash", str(Path(__file__).with_name("web-start.sh"))]),
         ("search-worker", ["celery", "-A", "config", "worker", "-Q", "ai_search",
@@ -26,6 +29,18 @@ def commands(environ):
         ("platform-worker", ["celery", "-A", "config", "worker", "-Q", "default,events,maintenance",
                              "-c", "1", "--prefetch-multiplier", "1",
                              "--hostname", "platform@%h", "--loglevel", "INFO"]),
+        # Codes are short-lived and every send blocks on the provider, so this
+        # one runs threads instead of processes: many sends in flight, one
+        # copy of Django. Without it a deployment would queue codes and never
+        # deliver them.
+        ("otp-worker", ["celery", "-A", "config", "worker", "-Q", "otp",
+                        "--pool=threads", "-c", otp_concurrency,
+                        "--prefetch-multiplier", "1",
+                        "--hostname", "otp@%h", "--loglevel", "INFO"],
+         # Forty threads must not hold forty idle Postgres sockets: a send is a
+         # provider call, and the few short queries around it can connect and
+         # release each time.
+         {"DB_CONN_MAX_AGE": "0"}),
     ]
 
 
@@ -66,10 +81,14 @@ def supervise(process_commands, *, shutdown_seconds=60):
 
     previous = {sig: signal.signal(sig, request_stop) for sig in (signal.SIGTERM, signal.SIGINT)}
     try:
-        for name, command in process_commands:
+        for entry in process_commands:
             if stopping:
                 return 0
-            child = subprocess.Popen(command, start_new_session=True)
+            name, command = entry[0], entry[1]
+            # A third item is an optional environment override for that process.
+            extra = entry[2] if len(entry) > 2 else None
+            child = subprocess.Popen(command, start_new_session=True,
+                                     env={**os.environ, **extra} if extra else None)
             children.append((name, child))
             print(f"[container-runtime] started {name} pid={child.pid}", flush=True)
         while not stopping:

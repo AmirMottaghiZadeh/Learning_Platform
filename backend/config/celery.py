@@ -38,6 +38,11 @@ def configure_runtime(sender, **kwargs):
 
     conf.task_routes = {
         "accounts.send_password_reset_email": {"queue": "default"},
+        # Codes go to their own queue: they are short-lived and latency
+        # matters, so they must not wait behind password-reset mail or any
+        # other platform task.
+        "accounts.send_otp_sms": {"queue": "otp"},
+        "accounts.send_otp_email": {"queue": "otp"},
         "ai_lab.run_search": {"queue": "ai_search"},
         "ai_lab.promote_queue": {"queue": "ai_search"},
         "ai_retrieval.build_index": {"queue": "ai_indexing"},
@@ -54,3 +59,29 @@ def configure_runtime(sender, **kwargs):
 
 
 app.autodiscover_tasks()
+
+
+# Each worker process (and each thread of the threaded OTP pool) keeps its own
+# Django connection. Without these hooks an idle connection survives every task
+# for DB_CONN_MAX_AGE and a busy queue can exhaust Postgres' client slots.
+from celery.signals import task_postrun, task_prerun  # noqa: E402
+from django.db import close_old_connections  # noqa: E402
+
+
+def _release_worker_connection():
+    # Eager tasks run inside the caller's own thread (a web request or a test),
+    # which owns its connection and may be inside a transaction. Closing it
+    # there breaks that caller instead of freeing anything.
+    if app.conf.task_always_eager:
+        return
+    close_old_connections()
+
+
+@task_prerun.connect
+def _open_task_connection(**_):
+    _release_worker_connection()
+
+
+@task_postrun.connect
+def _close_task_connection(**_):
+    _release_worker_connection()

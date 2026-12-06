@@ -40,6 +40,17 @@ case "${SERVICE_ROLE:-web}" in
         exec celery -A config worker -Q ai_search -c "$concurrency" \
             --prefetch-multiplier 1 --loglevel INFO
         ;;
+    otp-worker)
+        # Threads, not processes: every send is a blocking provider call, so
+        # one process with many threads keeps a hundred codes in flight
+        # without a hundred copies of Django in memory.
+        concurrency="${OTP_WORKER_CONCURRENCY:-40}"
+        # Forty threads must not hold forty idle Postgres sockets.
+        export DB_CONN_MAX_AGE=0
+        echo "[docker-start] starting OTP sender; threads=$concurrency"
+        exec celery -A config worker -Q otp --pool=threads -c "$concurrency" \
+            --prefetch-multiplier 1 --hostname otp@%h --loglevel INFO
+        ;;
     ops-bot)
         echo "[docker-start] starting ops command bot"
         exec python manage.py ops_bot

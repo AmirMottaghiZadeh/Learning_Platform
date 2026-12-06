@@ -35,7 +35,7 @@ from apps.core import ratelimit
 
 from .models import LearnerProfile, OneTimeCode, SecurityAuditEvent
 from .services import _request_metadata, ensure_default_learner_role, record_security_event
-from .sms import SmsSendError, mask, send_code
+from .sms import SmsSendError, configuration_problem, mask, send_code
 
 User = get_user_model()
 logger = logging.getLogger(__name__)
@@ -73,6 +73,51 @@ def user_for_phone(phone):
     return profile.user if profile else None
 
 
+def _deliver_code(row, phone, code, *, request):
+    """Hand the code to the sender: queued, or inline when there is no queue.
+
+    The row is already committed, so a worker that starts at once finds it.
+    A broker that refuses the message falls back to this request -- the same
+    choice the password-reset email makes -- because a code that was never
+    queued is a sign-up that silently dies. With in-process execution
+    (CELERY_TASK_ALWAYS_EAGER, local development and tests) the send stays
+    synchronous, so a provider error still reaches the caller as 503.
+    """
+    if not settings.CELERY_TASK_ALWAYS_EAGER:
+        from apps.core.queue import enqueue
+        from .tasks import send_otp_sms_task
+
+        try:
+            enqueue(send_otp_sms_task, row.pk, phone, code)
+            return
+        except Exception:
+            logger.warning(
+                "Could not queue the SMS code to %s; sending inline.",
+                mask(phone),
+                exc_info=True,
+            )
+    try:
+        message_id = send_code(phone, code)
+    except SmsSendError as exc:
+        # The reason (missing setting, sms.ir's own message, unreachable) goes
+        # to the log, so a 503 in production can be traced; never the code.
+        logger.error("SMS code to %s not sent: %s", mask(phone), exc)
+        # Not sent, so it mustn't count against the resend gap or daily cap.
+        row.delete()
+        raise OtpError(
+            "ارسال پیامک ممکن نشد؛ چند لحظهٔ دیگر دوباره تلاش کن.",
+            code="SMS_SEND_FAILED", status=503,
+        ) from exc
+    if message_id:
+        OneTimeCode.objects.filter(pk=row.pk).update(provider_message_id=message_id[:64])
+    record_security_event(
+        SecurityAuditEvent.OTP_SENT,
+        user=user_for_phone(phone),
+        request=request,
+        metadata={"phone": mask(phone), "purpose": row.purpose},
+    )
+
+
 def request_code(phone, purpose, *, request=None):
     """Creates and sends a code for `phone`. Returns the OneTimeCode row.
 
@@ -88,6 +133,14 @@ def request_code(phone, purpose, *, request=None):
         )
     if purpose == OneTimeCode.RESET and (user is None or not user.is_active):
         raise OtpError("حسابی با این شماره پیدا نشد.", code="PHONE_NOT_REGISTERED", status=404)
+
+    problem = configuration_problem()
+    if problem:
+        logger.error("SMS code to %s not sent: %s", mask(phone), problem)
+        raise OtpError(
+            "ارسال پیامک ممکن نشد؛ چند لحظهٔ دیگر دوباره تلاش کن.",
+            code="SMS_SEND_FAILED", status=503,
+        )
 
     now = timezone.now()
     # set in /manage/ over the environment's (apps.core.ratelimit)
@@ -149,26 +202,7 @@ def request_code(phone, purpose, *, request=None):
             pk=row.pk
         ).update(consumed_at=now)
 
-    try:
-        message_id = send_code(phone, code)
-    except SmsSendError as exc:
-        # The reason (missing setting, sms.ir's own message, unreachable) goes
-        # to the log, so a 503 in production can be traced; never the code.
-        logger.error("SMS code to %s not sent: %s", mask(phone), exc)
-        # Not sent, so it mustn't count against the resend gap or daily cap.
-        row.delete()
-        raise OtpError(
-            "ارسال پیامک ممکن نشد؛ چند لحظهٔ دیگر دوباره امتحان کن.",
-            code="SMS_SEND_FAILED", status=503,
-        ) from exc
-    if message_id:
-        OneTimeCode.objects.filter(pk=row.pk).update(provider_message_id=message_id[:64])
-    record_security_event(
-        SecurityAuditEvent.OTP_SENT,
-        user=user,
-        request=request,
-        metadata={"phone": mask(phone), "purpose": purpose},
-    )
+    _deliver_code(row, phone, code, request=request)
     return row
 
 

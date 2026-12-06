@@ -62,6 +62,7 @@
 | ۵۰ | [50-smart-search-capacity-queue.fa.md](50-smart-search-capacity-queue.fa.md) | ظرفیت هم‌زمان، صف انتظار، اندازهٔ زیرساخت و تست بار سرچ هوشمند |
 | ۵۱ | [51-smart-search-capacity-runbook.fa.md](51-smart-search-capacity-runbook.fa.md) | چک‌لیست گام‌به‌گام اجرای ظرفیت و صف روی سرور |
 | ۵۲ | [52-smart-search-latency-and-evidence.fa.md](52-smart-search-latency-and-evidence.fa.md) | نقشهٔ کال‌های مدل، زمان‌گیری دیتابیس و بردارسازی، و اصلاح کامل‌بودن شواهد (دوز زیر برچسب) |
+| ۵۳ | [53-otp-queue.fa.md](53-otp-queue.fa.md) | صف ارسال SMS/ایمیل، سقف‌های ثبت‌نام گروهی، نقش `otp-worker`، متغیرهای Redis و اندازه‌گیری صد ثبت‌نام هم‌زمان | مسئول استقرار، توسعه‌دهنده |
 | — | [search/README.md](search/README.md) | مسیر جست‌وجوی عادی و هوشمند، گزارش‌های زمان‌گیری و سابقهٔ طرح حذف‌شده | مالک محصول، توسعه‌دهنده |
 | — | [اجرای معماری tagging و پیوندها](search/smart-search-tag-scoped-implementation-2026-11-18.fa.md) | اصلاح مسیر بحرانی، دامنهٔ محدود منابع، نقشهٔ پیوند آماده، استریم و فرمان‌های استقرار | مالک پروژه، توسعه‌دهنده، مسئول انتشار |
 | — | [گلوگاه‌های پیاده‌سازی سرچ هوشمند](search/smart-search-implementation-latency-issues-2026-11-18.fa.md) | فراخوانی‌های سریالی، FTS کند، نگهداشت اتصال، هزینهٔ انتشار استریم و ترتیب اصلاح با شواهد ۱۸ نوامبر | مالک پروژه، توسعه‌دهنده، مسئول نگهداری |

@@ -104,13 +104,17 @@ while True: time.sleep(.02)
                 os.kill(pid,0)
 
     def test_search_and_platform_queues_have_distinct_workers(self):
-        commands=dict(container_runtime.commands({"AI_LAB_WORKER_CONCURRENCY":"3"}))
+        commands={entry[0]: entry[1] for entry in container_runtime.commands({"AI_LAB_WORKER_CONCURRENCY":"3"})}
         search=commands["search-worker"]; platform=commands["platform-worker"]
         self.assertEqual(search[search.index("-Q")+1],"ai_search")
         self.assertEqual(search[search.index("-c")+1],"3")
         self.assertEqual(platform[platform.index("-Q")+1],"default,events,maintenance")
         self.assertEqual(platform[platform.index("-c")+1],"1")
         self.assertNotIn("ai_indexing",platform)
+        otp=next(entry for entry in container_runtime.commands({"AI_LAB_WORKER_CONCURRENCY":"3"})
+                 if entry[0]=="otp-worker")
+        # The threaded sender must not pin one Postgres connection per thread.
+        self.assertEqual(otp[2]["DB_CONN_MAX_AGE"],"0")
 
     def test_invalid_runtime_configuration_does_not_start_children_or_log_value(self):
         for values in ({"AI_LAB_WORKER_CONCURRENCY":"0"},
