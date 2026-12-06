@@ -425,7 +425,7 @@ class LinkedEvidenceTests(SimpleTestCase):
             {"screen":"uptodateArticle","params":{"id":"10","sectionId":"H1","searchAnchor":"anchor"}},"a"*64,
             heading_path=("Treatment",),relations=relations)
 
-    def test_dose_keeps_its_source_parent_and_parent_is_cited_in_verification_and_cache(self):
+    def test_dose_cites_its_own_paragraph_while_the_parent_stays_as_context(self):
         parent=self.paragraph(100,"We do not recommend Fixturemed for the source-defined population.")
         dose=self.paragraph(200,"Oral 10 mg daily for the indicated population.",({"source_id":"P100","kind":"article_links","label":"Fixturemed"},))
         self.assertEqual(retain_with_context([parent,dose],[dose.id]),[parent,dose])
@@ -434,7 +434,10 @@ class LinkedEvidenceTests(SimpleTestCase):
         child=next(p for p in evidence.values() if p.text==dose.text)
         self.assertEqual(child.relations[0]["source_id"],bindings[parent.id])
         claims,_=hybrid_agent._claims(f"توضیح مستند. [{child.id}]",list(evidence.values()))
-        self.assertIn(bindings[parent.id],claims[0]["source_ids"])
+        # The claim is anchored to the paragraph that states it. The parent is
+        # still in the model context, but it is not an extra citation.
+        self.assertEqual(claims[0]["source_ids"],[child.id])
+        self.assertIn(bindings[parent.id],evidence)
 
     def test_missing_parent_cannot_leave_a_linked_dose_in_the_model_input(self):
         dose=self.paragraph(200,"Oral 10 mg daily.",({"source_id":"P100","kind":"article_links","label":"Fixturemed"},))

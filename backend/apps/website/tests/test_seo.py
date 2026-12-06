@@ -120,8 +120,9 @@ class SiteIdentityTests(TestCase):
 
     def test_head_links_stable_icons(self):
         res = self.client.get("/", **HOST)
-        self.assertContains(res, '<link rel="icon" href="/favicon.ico"')
-        self.assertContains(res, '<link rel="apple-touch-icon" href="/apple-touch-icon.png">')
+        self.assertContains(res, '<link rel="icon" href="/favicon.ico?v=3"')
+        self.assertContains(res, '<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png?v=3">')
+        self.assertContains(res, '<link rel="apple-touch-icon" href="/apple-touch-icon.png?v=3">')
         self.assertContains(res, '<meta property="og:image" content="https://pharmenta.ir/og-image.png">')
 
     def test_icons_are_served_at_the_root(self):

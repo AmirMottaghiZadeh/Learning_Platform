@@ -375,7 +375,9 @@ class SourceContext:
                 raw = source_links.services.get_topic(identifier, include_memberships=False)
                 if raw is None or sha256(raw["body_html"].encode()).hexdigest() != row.descriptor.get("graphic_hash"):
                     raise ProviderError("REFERENCE_INDEX_STALE")
-                self.add(media.passage(row), parent, "graphic_links", link["label"])
+                row_passage = media.passage(row)
+                if row_passage is not None:
+                    self.add(row_passage, parent, "graphic_links", link["label"])
             return
         if kind == "section" or identifier == parent.article_id:
             if counts["section"] >= 4:

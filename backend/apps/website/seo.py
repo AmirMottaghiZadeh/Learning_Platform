@@ -19,6 +19,7 @@ from . import services
 # are not.
 BRAND_FILES = {
     "favicon.ico": ("website/brand/favicon.ico", "image/x-icon"),
+    "favicon-32x32.png": ("website/brand/favicon-32x32.png", "image/png"),
     "favicon-48x48.png": ("website/brand/favicon-48x48.png", "image/png"),
     "favicon-96x96.png": ("website/brand/favicon-96x96.png", "image/png"),
     "apple-touch-icon.png": ("website/brand/apple-touch-icon.png", "image/png"),

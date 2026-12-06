@@ -86,12 +86,16 @@ def catalog_query(query):
 
 
 def passage(row):
+    if excluded(row.title, row.caption):
+        return None
     return media_passage("M"+str(row.pk), row.source_id, row.article_title, row.content_hash,
         {**row.descriptor, "key": row.media_key, "kind": row.kind, "title": row.title, "caption": row.caption},
         row.evidence_text)
 
 
 def media_passage(identifier, article_id, article_title, content_hash, record, text):
+    if excluded(record.get("title"), record.get("caption")):
+        return None
     descriptor = {**record, "caption": record["caption"][:1500], "article_id": article_id, "content_hash": content_hash}
     return Passage(identifier, article_id, article_title, record["title"], text,
         {"screen": "uptodateArticle", "params": {"id": article_id, "title": article_title, "mediaKey": record["key"],
@@ -99,10 +103,28 @@ def media_passage(identifier, article_id, article_title, content_hash, record, t
         content_hash, heading_path=(record["title"],), media=(descriptor,))
 
 
+# Two boilerplate tables appear in nearly every Lexidrug monograph. They are
+# reference material for the source, never an answer to a clinical question,
+# so they are hidden from every media path. Only these two titles are listed.
+EXCLUDED_TITLES = (
+    "country abbreviations used in brand names international",
+    "uptodate lexidrug clinical abbreviations and age group definitions",
+)
+
+
+def _plain(value):
+    text = re.sub(r"[\"“”‘’]", "", str(value or "")).lower()
+    return re.sub(r"\s+", " ", re.sub(r"[:;,.!?]", "", text)).strip()
+
+
+def excluded(title, caption=""):
+    text = _plain(f"{title} {caption}")
+    return any(name in text for name in EXCLUDED_TITLES)
+
+
 def target_identity(asset):
     key = asset["key"]
     return key if key.startswith("graphic-") else f'{asset["article_id"]}:{key}'
-
 
 def identity(asset):
     """A source file or table can be cited through multiple parent articles."""
@@ -218,7 +240,9 @@ def outline_media(articles, queries, question, audience, limit=6, *, request=Non
             score = 6 * len(own) + 3 * len(nearby) + 2 * len(context) + 2 * len(domain) + len(aspect_hits)
             if wants_algorithm and algorithm:
                 score += 10
-            ranked.append((score, parent, _passage_from_record(article, record)))
+            built = _passage_from_record(article, record)
+            if built is not None:
+                ranked.append((score, parent, built))
 
     for article in articles:
         inspect(article)
@@ -490,6 +514,8 @@ def search(generation,query,*,article_ids=(),audience="general",limit=3,kinds=No
             if not set(topic).intersection(content.split()):
                 continue
         item = passage(row)
+        if item is None:
+            continue
         asset_id = identity(item.media[0])
         if asset_id in seen:
             continue
