@@ -133,6 +133,20 @@ def _cache_path(version):
     return _cache_directory() / f"persian-lexicon-{key}.pickle"
 
 
+def _prune_cached(keep=2):
+    """Bound the cache: an unknown source version once wrote a second 111MB copy."""
+    try:
+        files = sorted(_cache_directory().glob("persian-lexicon-*.pickle"),
+                       key=lambda path: path.stat().st_mtime_ns, reverse=True)
+    except OSError:
+        return
+    for stale in files[keep:]:
+        try:
+            stale.unlink()
+        except OSError:
+            pass
+
+
 def _load_cached(path):
     try:
         with path.open("rb") as handle:
@@ -184,11 +198,15 @@ def lexicon():
                 value = _build(version)
             except Exception:
                 return None
-            if value is not None:
+            # An unknown source version (a brief MySQL miss at worker start)
+            # must not become a second cache entry: it would never be reused.
+            if value is not None and version:
                 _save_cached(path, value)
+                _prune_cached()
         if value is not None:
             _RESOLVED.clear()
             _RESOLVED[version] = value
+        _prune_cached()
         return value
 
 

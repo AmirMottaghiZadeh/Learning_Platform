@@ -4,6 +4,7 @@
 .venv/
 .private/
 __pycache__/
+.cache/
 *.py[cod]
 db.sqlite3
 db.sqlite3-*

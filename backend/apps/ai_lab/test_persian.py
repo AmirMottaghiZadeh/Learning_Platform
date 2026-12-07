@@ -1,5 +1,6 @@
 """Unit tests for the deterministic Persian layer; no snapshot or model call."""
 import csv
+import os
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
@@ -135,3 +136,25 @@ class LexiconCacheTests(SimpleTestCase):
             with patch.object(persian, "_build", return_value=value) as build:
                 self.assertIsInstance(persian.lexicon(), search_concepts.ConceptLexicon)
                 self.assertEqual(build.call_count, 1)
+
+    def test_an_unknown_source_version_is_never_written_to_the_cache(self):
+        value = self.lexicon()
+        with override_settings(AI_LAB_LEXICON_CACHE_DIR=self.directory.name), \
+                patch.object(persian.services, "snapshot_version", return_value=""), \
+                patch.object(persian, "_build", return_value=value):
+            self.assertIsInstance(persian.lexicon(), search_concepts.ConceptLexicon)
+        self.assertEqual(list(Path(self.directory.name).glob("persian-lexicon-*.pickle")), [])
+
+    def test_the_cache_keeps_only_the_newest_files(self):
+        directory = Path(self.directory.name) / "cache"
+        directory.mkdir()
+        files = []
+        for index in range(3):
+            path = directory / f"persian-lexicon-{index}.pickle"
+            path.write_bytes(b"x")
+            os.utime(path, (1_700_000_000 + index, 1_700_000_000 + index))
+            files.append(path)
+        with override_settings(AI_LAB_LEXICON_CACHE_DIR=str(directory)):
+            persian._prune_cached()
+        self.assertEqual(sorted(path.name for path in directory.iterdir()),
+                         ["persian-lexicon-1.pickle", "persian-lexicon-2.pickle"])

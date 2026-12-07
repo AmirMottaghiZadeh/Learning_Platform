@@ -16,6 +16,7 @@ frontend/dist
 frontend/.expo
 backend/.venv
 **/.private
+backend/.cache
 backend/exports
 backend/backups
 backend/data
