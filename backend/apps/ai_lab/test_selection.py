@@ -121,21 +121,10 @@ class LocalSelectionGroundingTests(SimpleTestCase):
 
 
 
-    @patch.object(services, "chat", return_value=({"queries": []}, {}))
-    @patch.object(services, "search_articles")
-    def test_nonmedical_request_abstains_without_reading_source(self, search, chat):
-        result = services.answer("یک شعر بنویس", "luna", ["uptodate"], [], None)
-        self.assertEqual(result["parts"], [])
-        self.assertEqual(chat.call_count, 1)
-        search.assert_not_called()
-
-
-
-
-
-
-@override_settings(AI_LAB_LOCAL_SELECTION_ENABLED=True, AI_LAB_LEXICAL_ENABLED=True)
+@override_settings(AI_LAB_LOCAL_SELECTION_ENABLED=True, AI_LAB_LEXICAL_ENABLED=True,
+                   AI_LAB_SEARCH_ENGINE="outline")
 class PreparedSelectionTests(TestCase):
+    databases = "__all__"
     setUp = fixtures.ReferenceIndexTests.setUp
     write_article = fixtures.ReferenceIndexTests.write_article
     add_title = fixtures.ReferenceIndexTests.add_title
@@ -171,3 +160,12 @@ class PreparedSelectionTests(TestCase):
         self.assertEqual(citation["target"]["params"]["sectionId"], "H99")
         self.assertTrue(citation["target"]["params"]["searchAnchor"])
         self.assertEqual(citation["target"]["params"]["searchContentHash"], citation["content_hash"])
+
+    @patch.object(services, "chat", return_value=({"queries": []}, {}))
+    @patch.object(services, "search_articles")
+    def test_nonmedical_request_abstains_without_reading_source(self, search, chat):
+        self.build()
+        result = services.answer("یک شعر بنویس", "luna", ["uptodate"], [], None)
+        self.assertEqual(result["parts"], [])
+        self.assertEqual(chat.call_count, 1)
+        search.assert_not_called()

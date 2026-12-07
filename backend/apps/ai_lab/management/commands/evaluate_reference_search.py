@@ -1,6 +1,7 @@
 """Phase-zero measurements. Validation and summarization never call a model."""
 from datetime import datetime, timezone
 import json
+import logging
 import os
 from pathlib import Path
 import time
@@ -12,6 +13,8 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
 from apps.ai_lab import document, evaluation, outline, http_transport, lexical, provider, reference_index, response_cache, retrieval, selection, services
+
+logger = logging.getLogger(__name__)
 from apps.uptodate import services as utd
 
 
@@ -39,6 +42,7 @@ class Command(BaseCommand):
         except Exception as exc:
             # Never print provider error bodies, settings, input JSON or repr(exc).
             code = str(exc) if isinstance(exc, evaluation.EvaluationError) else "EVALUATION_COMMAND_FAILED"
+            logger.exception("reference search evaluation failed")
             raise CommandError(code) from None
 
     def execute_evaluation(self, options):

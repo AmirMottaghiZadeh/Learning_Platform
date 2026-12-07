@@ -9,14 +9,17 @@ import zlib
 
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.test import SimpleTestCase, override_settings
+from django.test import TestCase, override_settings
 
 from apps.uptodate import services as utd
 from apps.uptodate.tests import _make_snapshot
 from . import evaluation, provider, services, telemetry
 
 
-class EvaluationTests(SimpleTestCase):
+class EvaluationTests(TestCase):
+    # The live run builds a HybridRetriever, which reads the reference
+    # database for the active generation.
+    databases = "__all__"
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -160,6 +163,7 @@ class EvaluationTests(SimpleTestCase):
         self.assertEqual(data["bindings"][0]["sources"], self.bindings)
         opener.assert_not_called()
 
+    @override_settings(AI_LAB_SEARCH_ENGINE="outline")
     def test_run_command_keeps_environment_and_produces_comparable_private_report(self):
         target = self.directory / "baseline.json"
         def answer(*args, trace, **kwargs):

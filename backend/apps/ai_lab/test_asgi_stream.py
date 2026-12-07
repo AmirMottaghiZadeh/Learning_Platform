@@ -1,4 +1,5 @@
 """Real socket test: ASGI must flush sources before the answer finishes."""
+import gc
 import json
 import socket
 from threading import Thread
@@ -66,4 +67,13 @@ class ActualASGIStreamTests(TransactionTestCase):
             server.should_exit = True
             thread.join(timeout=5)
             sock.close()
+            # The ASGI handler opened its connections in uvicorn's worker
+            # threads, so closing from here only touches this thread. End the
+            # remaining sessions so the runner can drop the test database.
             connections.close_all()
+            gc.collect()
+            with connections["default"].cursor() as cursor:
+                cursor.execute(
+                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                    "WHERE datname = current_database() AND pid <> pg_backend_pid()"
+                )

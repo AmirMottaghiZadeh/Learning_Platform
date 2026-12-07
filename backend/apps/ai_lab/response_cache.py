@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from hashlib import sha256
 import json
+import logging
 from pathlib import Path
 import re
 import unicodedata
@@ -11,6 +12,8 @@ import unicodedata
 from django.conf import settings
 from django.core.cache import caches
 from django.utils.crypto import constant_time_compare, salted_hmac
+
+logger = logging.getLogger(__name__)
 
 from apps.billing.enforcement import require_feature
 from . import lexical, reference_index, selection, telemetry
@@ -96,6 +99,10 @@ def prepare(question, alias, sources, history, request):
         state("miss")
         return Lookup(f"answer:v{CACHE_VERSION}:{digest}", stamp, generation)
     except Exception:
+        # A cache problem must not fail the search, but it must not vanish
+        # either: this is the only place a broken key input or a missing
+        # reference table would otherwise stay invisible.
+        logger.warning("response cache bypassed", exc_info=True)
         check_deadline()
         state("unavailable")
         return None

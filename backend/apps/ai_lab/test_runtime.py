@@ -23,8 +23,12 @@ TEST_CACHES = {name: {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"
 
 
 @override_settings(CACHES=TEST_CACHES, AI_LAB_RESPONSE_CACHE_ENABLED=True, AI_LAB_RESPONSE_CACHE_TTL_SECONDS=300,
-                   AI_LAB_LOCAL_SELECTION_ENABLED=True, AI_LAB_LEXICAL_ENABLED=True)
+                   AI_LAB_LOCAL_SELECTION_ENABLED=True, AI_LAB_LEXICAL_ENABLED=True,
+                   AI_LAB_SEARCH_ENGINE="outline")
 class ResponseCacheTests(TestCase):
+    # The cache key includes the hybrid generation and embedding profile, so
+    # prepare() reads the reference database.
+    databases = "__all__"
     setUp_source = fixtures.ReferenceIndexTests.setUp
     write_article = fixtures.ReferenceIndexTests.write_article
     build = fixtures.ReferenceIndexTests.build
@@ -379,13 +383,6 @@ class RuntimeBudgetTests(SimpleTestCase):
         finally:
             provider.deadline.reset(token)
 
-    def test_old_queue_budget_does_not_prevent_planning(self):
-        trace = telemetry.Trace(queue_wait_ms=19000)
-        with patch.object(services, "chat", return_value=({"queries":[]},{})) as chat:
-            services.answer("پرسش", "luna", ["uptodate"], [], None, trace=trace)
-        chat.assert_called_once()
-        self.assertIsNone(provider.deadline.get())
-
     def test_existing_outer_deadline_is_not_extended(self):
         token = provider.deadline.set(0)
         try:
@@ -417,3 +414,24 @@ class RuntimeBudgetTests(SimpleTestCase):
             opener.assert_not_called()
         finally:
             provider.deadline.reset(token)
+
+
+@override_settings(AI_LAB_TOTAL_TIMEOUT_SECONDS=18, AI_LAB_MAX_PROVIDER_REQUESTS=2,
+                   AI_LAB_SEARCH_ENGINE="outline", CACHES=TEST_CACHES)
+class RuntimeBudgetDatabaseTests(TestCase):
+    # services.answer reads the reference database for the prepared index.
+    databases = "__all__"
+    setUp_source = fixtures.ReferenceIndexTests.setUp
+    write_article = fixtures.ReferenceIndexTests.write_article
+    build = fixtures.ReferenceIndexTests.build
+
+    def setUp(self):
+        self.setUp_source()
+        self.build()
+
+    def test_old_queue_budget_does_not_prevent_planning(self):
+        trace = telemetry.Trace(queue_wait_ms=19000)
+        with patch.object(services, "chat", return_value=({"queries": []}, {})) as chat:
+            services.answer("پرسش", "luna", ["uptodate"], [], None, trace=trace)
+        chat.assert_called_once()
+        self.assertIsNone(provider.deadline.get())

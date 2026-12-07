@@ -11,6 +11,9 @@ from .provider import ProviderError
 
 @override_settings(AI_LAB_RESPONSE_CACHE_ENABLED=False, AI_LAB_SEARCH_ENGINE="hybrid")
 class DiscoveryTests(TestCase):
+    # HybridRetriever reads the active generation head from the reference
+    # database, so the test must be allowed to touch that alias.
+    databases = "__all__"
     setUp = fixtures.ReferenceIndexTests.setUp
     write_article = fixtures.ReferenceIndexTests.write_article
 
