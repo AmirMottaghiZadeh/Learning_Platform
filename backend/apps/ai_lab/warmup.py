@@ -33,46 +33,56 @@ def warm_lexicon_in_background():
 
 
 def warm_worker():
-    """Build every per-process cache a Celery search child needs.
+    """Build the search caches once, in the worker parent, before the fork.
 
-    The web workers warm at startup, so a search measured in a shell that
-    already loaded them looked 10-20s faster than the same search from the
-    app: the search worker built the UpToDate title index and the Persian
-    lexicon inside the first task of every child.  Do it before the child
-    takes work, then release the connections this used.
+    Warming in every child multiplied a ~111MB lexicon by the worker's
+    concurrency and killed the container.  The caller runs this from the
+    Celery ``worker_init`` signal, which fires before the pool is created, so
+    the children inherit one built copy instead of rebuilding it.
     """
     if not settings.AI_LAB_ENABLED:
         return False
     started = time.monotonic()
-    warmed = warm_lexicon()
+    warmed = False
     try:
+        warmed = warm_lexicon()
         if utd.is_available():
             utd.warm_search_caches()
     except Exception:
         logger.warning("ai_lab_worker_search_warmup_failed")
     finally:
-        # A warm-up must not leave a Postgres or MySQL socket pinned in a
-        # child that is about to serve tasks.
-        from django.db import connections
-        connections.close_all()
+        # Never leave a Postgres or MySQL socket open in a parent whose
+        # children would inherit it.
+        try:
+            utd.close_all()
+        except Exception:
+            pass
+        try:
+            from django.db import connections
+            connections.close_all()
+        except Exception:
+            pass
     logger.info("ai_lab_worker_warmup_complete elapsed_ms=%s lexicon=%s",
                 round((time.monotonic() - started) * 1000), warmed)
     return warmed
 
 
-def warm_search():
+def warm_search(*, lexicon=True):
     if not settings.AI_LAB_ENABLED or not settings.AI_LAB_PREWARM_ENABLED:
-        warm_lexicon()
+        if lexicon:
+            warm_lexicon()
         return False
     started = time.monotonic()
     try:
         if not utd.is_available():
             logger.warning("ai_lab_search_warmup_unavailable")
-            warm_lexicon()
+            if lexicon:
+                warm_lexicon()
             return False
         # This loads the shared title/catalog/tagging caches, not an LLM answer.
         utd.search_page("nocturnal enuresis", limit=30, offset=0, section="")
-        warm_lexicon()
+        if lexicon:
+            warm_lexicon()
     except Exception:
         # The reference may be temporarily unavailable. Never log connection secrets.
         logger.warning("ai_lab_search_warmup_failed")
