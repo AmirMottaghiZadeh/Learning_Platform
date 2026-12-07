@@ -490,8 +490,9 @@ class HybridRetriever:
         query = query.strip()
         if settings.AI_LAB_TAG_SCOPED_SEARCH:
             query = query_text(query)
-            self._bind_scope(media.catalog_query(query) if media.requested(question or query) else query,
-                             audience, intent, lookup_kind, question_profile)
+            with telemetry.operation("scope_bind"):
+                self._bind_scope(media.catalog_query(query) if media.requested(question or query) else query,
+                                 audience, intent, lookup_kind, question_profile)
         followup = self.search_count > 0 and not _rebinding
         self.search_count += 1
         if settings.AI_LAB_TAG_SCOPED_SEARCH and not self.scope.ids:
@@ -531,13 +532,15 @@ class HybridRetriever:
         elif self.generation.embedding_ready and (not followup or settings.AI_LAB_HYBRID_SEMANTIC_FOLLOWUP):
             with ThreadPoolExecutor(max_workers=1, thread_name_prefix="reference-vector") as pool:
                 future = pool.submit(copy_context().run, self.semantic_ids, query, audience)
-                lexical_ids, curated = self.lexical_ids(query, audience, intent, lookup_kind, question_profile, question=question)
+                with telemetry.operation("lexical_retrieval"):
+                    lexical_ids, curated = self.lexical_ids(query, audience, intent, lookup_kind, question_profile, question=question)
                 try:
                     semantic, embedding_metadata = future.result()
                 except ProviderError as exc:
                     degraded = exc.code  # Keyword evidence still requires all source/quality checks.
         else:
-            lexical_ids, curated = self.lexical_ids(query, audience, intent, lookup_kind, question_profile, question=question)
+            with telemetry.operation("lexical_retrieval"):
+                lexical_ids, curated = self.lexical_ids(query, audience, intent, lookup_kind, question_profile, question=question)
             degraded = None if self.generation.embedding_ready else "HYBRID_EMBEDDINGS_NOT_READY"
         if cached is None and degraded is None:
             try:
@@ -546,7 +549,8 @@ class HybridRetriever:
             except Exception:
                 pass
         scores = reciprocal_rank_fusion([lexical_ids, semantic, curated])
-        candidates = list(SearchChunk.objects.filter(pk__in=list(scores), generation=self.generation))
+        with telemetry.operation("candidate_fetch"):
+            candidates = list(SearchChunk.objects.filter(pk__in=list(scores), generation=self.generation))
         if lookup_kind == "drug" and intent in {"dose", "renal_dose"}:
             for neighbor, seed_id in self.dose_neighbors(candidates, audience):
                 if neighbor.pk not in scores:
@@ -588,7 +592,8 @@ class HybridRetriever:
                 priority += min(7,lexical.regimen_score(row.text,row.heading))*.001
             line = lexical.initial_match(row.heading_path or (row.heading,), row.text) if context.initial_only else 0
             return -line, -(scores[row.pk] + priority), str(row.pk)
-        candidates.sort(key=rank)
+        with telemetry.operation("candidate_rank"):
+            candidates.sort(key=rank)
         rerank_audit = {"reranked": False}
         if (settings.AI_LAB_RERANK_ENABLED and not media.requested(question or query)
                 and len(candidates) > settings.AI_LAB_HYBRID_TOP_K):
@@ -619,7 +624,8 @@ class HybridRetriever:
             if canonical_drug and row.source_kind == "drug" and row.audience == "pediatric":
                 continue
             try:
-                require_feature(self.request, "uptodate", item=row.source_id, consume=False)
+                with telemetry.operation("entitlement"):
+                    require_feature(self.request, "uptodate", item=row.source_id, consume=False)
             except PlatformAPIError:
                 continue
             chosen.append(row); total_tokens += row.token_count
@@ -645,7 +651,8 @@ class HybridRetriever:
                 if supplemented:
                     chosen = core
                     total_tokens = trial_tokens
-        passages = self.passages(chosen, consume=False)
+        with telemetry.operation("passage_build"):
+            passages = self.passages(chosen, consume=False)
         from . import source_context
         original_evidence = set()
         with telemetry.operation("source_context"):
@@ -657,9 +664,10 @@ class HybridRetriever:
                 audience=audience, intent=intent, concepts=concept_terms(query, intent), question_profile=question_profile)
         expanded = passages
         drugs = source_audit.get("regimen_drugs", [])
-        regimen_roles = regimens.regimen_roles(expanded, drugs, question_profile, query, audience) if drugs else {}
-        passages, focus = evidence.focus_passages(expanded, question or query, query, regimen_roles=regimen_roles,
-            lookup_kind=lookup_kind, audience=audience, intent=intent, keywords=keywords, question_profile=question_profile)
+        with telemetry.operation("evidence_focus"):
+            regimen_roles = regimens.regimen_roles(expanded, drugs, question_profile, query, audience) if drugs else {}
+            passages, focus = evidence.focus_passages(expanded, question or query, query, regimen_roles=regimen_roles,
+                lookup_kind=lookup_kind, audience=audience, intent=intent, keywords=keywords, question_profile=question_profile)
         if original_evidence:
             passages = evidence.retain_with_context(expanded, original_evidence | {p.id for p in passages})
             focus.update(selected_passages=len(passages), selected_text_tokens=sum(token_count(p.text) for p in passages))
@@ -674,9 +682,10 @@ class HybridRetriever:
         text_articles = {p.article_id for p in passages if not p.media}
         if explicit_media or text_articles:
             media_articles = self.scope.ids if explicit_media and settings.AI_LAB_TAG_SCOPED_SEARCH else text_articles
-            selected=media.search(self.generation,query,article_ids=media_articles, audience=audience,
-                kinds=media.requested_kinds(question or query), scoped=not explicit_media or settings.AI_LAB_TAG_SCOPED_SEARCH,
-                implicit=not explicit_media)
+            with telemetry.operation("media_search"):
+                selected=media.search(self.generation,query,article_ids=media_articles, audience=audience,
+                    kinds=media.requested_kinds(question or query), scoped=not explicit_media or settings.AI_LAB_TAG_SCOPED_SEARCH,
+                    implicit=not explicit_media)
             if explicit_media:
                 roots = list(dict.fromkeys([*(row.source_id for row in chosen), *sorted(media_articles)]))
                 if not settings.AI_LAB_TAG_SCOPED_SEARCH and not roots:
