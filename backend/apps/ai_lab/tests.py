@@ -19,7 +19,7 @@ from rest_framework.test import APIClient
 from apps.core.exceptions import PlatformAPIError
 from apps.uptodate import services as utd
 from apps.uptodate.tests import _make_snapshot, _add_concept_snapshot
-from . import jobs, provider, retrieval, services, telemetry, views, warmup, workflow
+from . import job_store, jobs, provider, retrieval, services, telemetry, views, warmup, workflow
 from .models import SearchRun
 
 QUOTE = "This is an original reference passage describing the population and intervention with its qualifications."
@@ -518,7 +518,8 @@ class TaggedSourceIntegrationTests(TestCase):
         self.assertIn(params["searchAnchor"], response.data["body_html"])
 
 
-@override_settings(AI_LAB_ENABLED=True, AI_LAB_USER_IDS=set(), AI_LAB_MODEL="gpt-6-luna")
+@override_settings(AI_LAB_ENABLED=True, AI_LAB_USER_IDS=set(), AI_LAB_MODEL="gpt-6-luna",
+                   AI_LAB_EXECUTOR="thread")
 class ApiTests(TestCase):
     def setUp(self):
         caches["throttle"].clear()
@@ -545,17 +546,23 @@ class ApiTests(TestCase):
         self.assertEqual(self.client.get("/api/v1/ai-lab/status/").data["models"], {"luna": "gpt-6-luna"})
         response = self.client.post("/api/v1/ai-lab/ask/", {**self.payload, "model": "luna"}, format="json")
         self.assertEqual(response.status_code, 202)
-        self.assertEqual(submit.call_args.args[3]["model"], "luna")
+        # The worker receives the job id; the accepted payload is stored with
+        # the run.
+        run = SearchRun.objects.get(pk=submit.call_args.args[1])
+        self.assertEqual(job_store.decode(run.encrypted_payload)["model"], "luna")
         active = self.client.get("/api/v1/ai-lab/active/").data["active_job"]
         self.assertEqual(active["model"], "luna")
 
-    @override_settings(AI_LAB_MODEL="configured-model")
+    @override_settings(AI_LAB_MODEL="configured-model", AI_LAB_SEARCH_ENGINE="outline",
+                       BILLING_ENFORCEMENT_ENABLED=False)
+    @patch("apps.ai_wallet.services.billing_enabled", return_value=False)
     @patch.object(views._executor, "submit")
-    def test_configured_upstream_model_does_not_require_a_new_frontend_alias(self, submit):
+    def test_configured_upstream_model_does_not_require_a_new_frontend_alias(self, submit, billing):
         self.assertEqual(self.client.get("/api/v1/ai-lab/status/").data["models"], {"luna": "configured-model"})
         response = self.client.post("/api/v1/ai-lab/ask/", self.payload, format="json")
         self.assertEqual(response.status_code, 202)
-        self.assertEqual(submit.call_args.args[3]["model"], "luna")
+        run = SearchRun.objects.get(pk=submit.call_args.args[1])
+        self.assertEqual(job_store.decode(run.encrypted_payload)["model"], "luna")
         self.assertEqual(self.client.get("/api/v1/ai-lab/active/").data["active_job"]["model"], "luna")
 
     @patch.object(views._executor, "submit")
@@ -762,7 +769,10 @@ class ApiTests(TestCase):
         record = cache.get(key)
         record["heartbeat_at"] = time.time() - 46
         cache.set(key, record)
-        SearchRun.objects.filter(pk=old_id).update(heartbeat_at=timezone.now() - timedelta(seconds=46))
+        # A worker that died mid-run leaves a stale heartbeat behind; the
+        # executor is mocked, so the run must be marked running explicitly.
+        SearchRun.objects.filter(pk=old_id).update(status="running", started_at=timezone.now(),
+                                                   heartbeat_at=timezone.now() - timedelta(seconds=46))
         response = self.client.post("/api/v1/ai-lab/ask/", self.payload, format="json")
         self.assertEqual(response.status_code, 202)
         self.assertNotEqual(response.data["job_id"], old_id)
@@ -790,10 +800,15 @@ class ApiTests(TestCase):
     @patch.object(views._executor, "submit")
     def test_live_outline_job_is_not_cut_off_by_total_age(self, submit):
         response = self.client.post("/api/v1/ai-lab/ask/", self.payload, format="json")
-        key = f"ai-lab:job:{response.data['job_id']}"
+        job_id = response.data["job_id"]
+        # The worker is mocked, so the run stays queued; this test is about
+        # the total age cutoff, not admission.
+        SearchRun.objects.filter(pk=job_id).update(status="running", started_at=timezone.now())
+        key = f"ai-lab:job:{job_id}"
         cache = caches["throttle"]
         record = cache.get(key)
         record["created_at"] = time.time() - 601
+        record["status"] = "running"
         cache.set(key, record)
-        result = self.client.get(f"/api/v1/ai-lab/results/{response.data['job_id']}/")
+        result = self.client.get(f"/api/v1/ai-lab/results/{job_id}/")
         self.assertEqual(result.data["status"], "running")
