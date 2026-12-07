@@ -78,6 +78,10 @@ export function AiLabScreen() {
   const turns = state.owner === userId ? state.turns : [];
   const conversationId = state.owner === userId ? state.conversationId : null;
   const active = turns.find((t) => t.status === "running");
+  // When the visible search began, so the waiting state can show real elapsed
+  // time instead of an indeterminate spinner for half a minute.
+  const activeStarted = useRef<{ id: string; at: number } | null>(null);
+  if (active && activeStarted.current?.id !== active.id) activeStarted.current = { id: active.id, at: Date.now() };
   const latest = turns[turns.length - 1];
   const latestRef = useRef(latest);
   latestRef.current = latest;
@@ -513,7 +517,8 @@ export function AiLabScreen() {
     {recovering ? <AppText size={13} muted style={{ paddingHorizontal: 16 }}>{isFa ? "بررسی درخواست قبلی…" : "Recovering the previous search…"}</AppText> : null}
     {active ? <View style={{ flexDirection: row, alignItems: "center", justifyContent: "space-between", gap: spacing.sm,
       paddingHorizontal: spacing.lg, backgroundColor: colors.cardBg, borderTopWidth: 1, borderTopColor: colors.border }}>
-      <View style={{ flex: 1 }}><ReferenceSearchLoading hasResults={!!active.findings?.length} stage={active.stage} /></View>
+      <View style={{ flex: 1 }}><ReferenceSearchLoading hasResults={!!active.findings?.length} stage={active.stage}
+        startedAt={activeStarted.current?.id === active.id ? activeStarted.current.at : undefined} /></View>
       {active.jobId && active.cancellable ? <Pressable accessibilityRole="button" disabled={!!cancellingJob}
         onPress={() => void stopSearch()} style={{ minHeight: 44, paddingHorizontal: 4, justifyContent: "center" }}>
         <AppText size={13} color={colors.denyLabel}>{cancellingJob ? (isFa ? "در حال توقف…" : "Stopping…") : (isFa ? "توقف جست‌وجو" : "Stop search")}</AppText>

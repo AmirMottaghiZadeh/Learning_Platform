@@ -85,3 +85,34 @@ def _open_task_connection(**_):
 @task_postrun.connect
 def _close_task_connection(**_):
     _release_worker_connection()
+
+
+from celery.signals import worker_process_init  # noqa: E402
+
+
+@worker_process_init.connect
+def _warm_search_child(**_):
+    """Give each prefork child the caches the web workers already build.
+
+    Without this the first search of every child paid for the UpToDate title
+    index and the Persian lexicon inside the request, which is the gap
+    between a shell measurement and the same question asked in the app.
+    """
+    import os
+
+    from django.conf import settings
+
+    if not getattr(settings, "AI_LAB_ENABLED", False):
+        return
+    if os.environ.get("AI_LAB_WORKER_WARMUP", "auto") == "0":
+        return
+    role = os.environ.get("SERVICE_ROLE", "")
+    if role not in {"", "ai-search-worker", "web-with-ai-worker"}:
+        return
+    try:
+        from apps.ai_lab.warmup import warm_worker
+
+        warm_worker()
+    except Exception:
+        # A cold child still works; it just pays the build on its first task.
+        pass

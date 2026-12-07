@@ -23,12 +23,16 @@ def commands(environ):
         ("web", ["bash", str(Path(__file__).with_name("web-start.sh"))]),
         ("search-worker", ["celery", "-A", "config", "worker", "-Q", "ai_search",
                            "-c", concurrency, "--prefetch-multiplier", "1",
-                           "--hostname", "search@%h", "--loglevel", "INFO"]),
+                           "--hostname", "search@%h", "--loglevel", "INFO"],
+         {"AI_LAB_WORKER_WARMUP": "1"}),
         # Keep password-reset email and support deliveries off the long search
         # queue when switching the platform from eager to real Celery execution.
         ("platform-worker", ["celery", "-A", "config", "worker", "-Q", "default,events,maintenance",
                              "-c", "1", "--prefetch-multiplier", "1",
-                             "--hostname", "platform@%h", "--loglevel", "INFO"]),
+                             "--hostname", "platform@%h", "--loglevel", "INFO"],
+         # This queue never runs a search: loading the search caches in its
+         # child would only cost memory and startup time.
+         {"AI_LAB_WORKER_WARMUP": "0"}),
         # Codes are short-lived and every send blocks on the provider, so this
         # one runs threads instead of processes: many sends in flight, one
         # copy of Django. Without it a deployment would queue codes and never
