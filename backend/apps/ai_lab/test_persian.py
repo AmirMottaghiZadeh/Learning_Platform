@@ -1,0 +1,160 @@
+"""Unit tests for the deterministic Persian layer; no snapshot or model call."""
+import csv
+import os
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
+
+from django.test import SimpleTestCase, override_settings
+
+from apps.ai_lab import lexical, persian
+from apps.uptodate import search_concepts
+
+
+def write(directory, name, header, rows):
+    with (Path(directory) / name).open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(header)
+        writer.writerows(rows)
+
+
+class TokensTests(SimpleTestCase):
+    def test_persian_and_english_tokens_are_both_kept(self):
+        self.assertEqual(lexical.tokens("دوز وارفارین Warfarin 5 mg"), ["دوز", "وارفارین", "warfarin", "mg"])
+
+
+class PersianQueryTests(SimpleTestCase):
+    ANALYSIS = {"available": True, "subjects": [{"fa": "وارفارین", "en": "warfarin"}],
+                "english_terms": ["warfarin", "kidney", "dosing"], "query": "warfarin kidney dosing"}
+
+    def test_a_recognized_entity_survives_planner_paraphrase(self):
+        self.assertEqual(persian.augment("vitamin k antagonist dose", self.ANALYSIS),
+                         "vitamin k antagonist dose warfarin")
+
+    def test_a_persian_planner_query_is_replaced_by_canonical_terms(self):
+        self.assertEqual(persian.augment("دوز وارفارین در کلیه", self.ANALYSIS),
+                         "warfarin kidney dosing")
+
+    def test_retrieval_question_keeps_persian_facts_and_adds_source_vocabulary(self):
+        question = persian.retrieval_question("وارفارین در بارداری؟", self.ANALYSIS)
+        self.assertTrue(question.startswith("وارفارین در بارداری؟"))
+        self.assertIn("warfarin kidney dosing", question)
+
+
+class CatalogLexiconTests(SimpleTestCase):
+    """The CSV lexicon must resolve through the live catalog without files on disk."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        write(self.directory.name, "concepts_fa.csv", ["fa", "en", "kind", "status", "note"], [
+            ["استامینوفن", "acetaminophen", "drug", "proposed", ""],
+            ["پره‌اکلامپسی", "preeclampsia", "condition", "proposed", ""],
+        ])
+        write(self.directory.name, "drugs_fa.csv", ["fa", "en", "key", "article_id", "method", "status"], [
+            ["کومادین", "warfarin", "c:303", "", "generated", "proposed"],
+        ])
+        write(self.directory.name, "terms.csv", ["key", "role", "forms", "status", "note"], [
+            ["pregnancy", "context", "بارداری|pregnancy", "proposed", ""],
+        ])
+        (Path(self.directory.name) / "common_fa.txt").write_text("", encoding="utf-8")
+
+    def tearDown(self):
+        self.directory.cleanup()
+
+    def lexicon(self):
+        queries = [("acetaminophen", "101", 100), ("preeclampsia", "202", 90),
+                   ("warfarin", "303", 80), ("aspirin", "404", 70)]
+        topics = {identifier: ["", "", "", ""] for _, identifier, _ in queries}
+        return search_concepts.ConceptLexicon.from_catalog(
+            queries, topics, {"acetaminophen", "warfarin", "aspirin"}, directory=self.directory.name)
+
+    def test_persian_forms_resolve_to_english_concepts(self):
+        lexicon = self.lexicon()
+        tagging = lexicon.tag("استامینوفن در بارداری")
+        keys = [span.entries[0].key for span in tagging.spans]
+        self.assertIn("c:101", keys)
+        self.assertIn("context:pregnancy", keys)
+
+    def test_iranian_brand_resolves_to_its_generic(self):
+        lexicon = self.lexicon()
+        tagging = lexicon.tag("کومادین با آسپرین")
+        self.assertEqual(tagging.spans[0].entries[0].key, "c:303")
+
+    def test_shorthand_is_stripped_from_the_canonical_label(self):
+        lexicon = search_concepts.ConceptLexicon.from_catalog(
+            [("pe preeclampsia", "202", 100), ("preeclampsia", "202", 60)],
+            {"202": ["", "", "", ""]}, set(), directory=self.directory.name)
+        self.assertEqual(lexicon.concepts["202"].label, "preeclampsia")
+
+
+class LexiconCacheTests(SimpleTestCase):
+    """A rebuilt lexicon costs ~23s; a restart must load it from disk instead."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        write(self.directory.name, "concepts_fa.csv", ["fa", "en", "kind", "status", "note"], [])
+        write(self.directory.name, "drugs_fa.csv", ["fa", "en", "key", "article_id", "method", "status"], [])
+        write(self.directory.name, "terms.csv", ["key", "role", "forms", "status", "note"], [])
+        (Path(self.directory.name) / "common_fa.txt").write_text("", encoding="utf-8")
+        persian._RESOLVED.clear()
+        self.addCleanup(persian._RESOLVED.clear)
+
+    def lexicon(self):
+        return search_concepts.ConceptLexicon.from_catalog(
+            [("warfarin", "303", 80)], {"303": ["", "", "", ""]}, {"warfarin"},
+            directory=self.directory.name)
+
+    def test_a_built_lexicon_round_trips_through_the_disk_cache(self):
+        value = self.lexicon()
+        path = Path(self.directory.name) / "lexicon.pickle"
+        persian._save_cached(path, value)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        loaded = persian._load_cached(path)
+        self.assertIsInstance(loaded, search_concepts.ConceptLexicon)
+        self.assertEqual(loaded.concepts["303"].label, value.concepts["303"].label)
+
+    def test_a_new_process_loads_the_cached_lexicon_without_rebuilding(self):
+        value = self.lexicon()
+        with override_settings(AI_LAB_LEXICON_CACHE_DIR=self.directory.name), \
+                patch.object(persian.services, "snapshot_version", return_value="v1"), \
+                patch.object(persian, "_build", return_value=value) as build:
+            self.assertIsInstance(persian.lexicon(), search_concepts.ConceptLexicon)
+            self.assertEqual(build.call_count, 1)
+            # A new worker starts with an empty memory cache; the disk copy wins.
+            persian._RESOLVED.clear()
+            self.assertIsInstance(persian.lexicon(), search_concepts.ConceptLexicon)
+            self.assertEqual(build.call_count, 1)
+
+    def test_a_corrupt_cache_falls_back_to_a_build(self):
+        value = self.lexicon()
+        with override_settings(AI_LAB_LEXICON_CACHE_DIR=self.directory.name), \
+                patch.object(persian.services, "snapshot_version", return_value="v1"):
+            path = persian._cache_path("v1")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"not a pickle")
+            with patch.object(persian, "_build", return_value=value) as build:
+                self.assertIsInstance(persian.lexicon(), search_concepts.ConceptLexicon)
+                self.assertEqual(build.call_count, 1)
+
+    def test_an_unknown_source_version_is_never_written_to_the_cache(self):
+        value = self.lexicon()
+        with override_settings(AI_LAB_LEXICON_CACHE_DIR=self.directory.name), \
+                patch.object(persian.services, "snapshot_version", return_value=""), \
+                patch.object(persian, "_build", return_value=value):
+            self.assertIsInstance(persian.lexicon(), search_concepts.ConceptLexicon)
+        self.assertEqual(list(Path(self.directory.name).glob("persian-lexicon-*.pickle")), [])
+
+    def test_the_cache_keeps_only_the_newest_files(self):
+        directory = Path(self.directory.name) / "cache"
+        directory.mkdir()
+        files = []
+        for index in range(3):
+            path = directory / f"persian-lexicon-{index}.pickle"
+            path.write_bytes(b"x")
+            os.utime(path, (1_700_000_000 + index, 1_700_000_000 + index))
+            files.append(path)
+        with override_settings(AI_LAB_LEXICON_CACHE_DIR=str(directory)):
+            persian._prune_cached()
+        self.assertEqual(sorted(path.name for path in directory.iterdir()),
+                         ["persian-lexicon-1.pickle", "persian-lexicon-2.pickle"])

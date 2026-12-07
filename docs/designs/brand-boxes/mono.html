@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>باکس برندها — مونوگراف</title>
+<style>
+@font-face{font-family:Vz;src:url(v400.ttf);font-weight:400}
+@font-face{font-family:Vz;src:url(v600.ttf);font-weight:600}
+@font-face{font-family:Vz;src:url(v700.ttf);font-weight:700}
+@font-face{font-family:Vz;src:url(v800.ttf);font-weight:800}
+@font-face{font-family:Vz;src:url(v900.ttf);font-weight:900}
+:root{
+  --page:#EFECE4; --card:#FFFFFF; --ink:#14201D; --muted:#5F6B68;
+  --accent:#0F5C52; --accent2:#14746A; --soft:#F7F5EF; --line:#E8E4DA;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);font-family:Vz;color:var(--ink)}
+.wrap{width:390px;margin:0 auto;padding:18px 20px 26px}
+.h{font-weight:800;font-size:13px;color:var(--muted);margin:22px 2px 10px}
+.h:first-child{margin-top:0}
+.lbl{display:inline-block;background:rgba(15,92,82,.08);color:var(--accent);border-radius:8px;
+  font-weight:800;font-size:11px;padding:3px 9px;margin-bottom:8px}
+.shadow{box-shadow:0 4px 12px rgba(20,32,29,.10)}
+.row{display:flex;align-items:center;gap:12px}
+
+/* ---------- 1: big number ---------- */
+.v1{background:var(--card);border-radius:16px;padding:16px;display:flex;align-items:center;gap:14px}
+.num{text-align:center;flex:none;min-width:74px}
+.num .n{font-weight:900;font-size:30px;color:var(--accent);line-height:1.1}
+.num .c{color:var(--muted);font-weight:700;font-size:10.5px;margin-top:2px}
+.divv{width:1px;align-self:stretch;background:var(--line);flex:none}
+.body{flex:1;min-width:0}
+.t{font-weight:800;font-size:14px}
+.s{color:var(--muted);font-weight:600;font-size:11.5px;line-height:1.7;margin-top:4px}
+.go{color:var(--accent);font-weight:800;font-size:12.5px;margin-top:9px}
+.go .a{font-size:15px;line-height:1;margin-right:3px}
+
+/* ---------- 2: preview list ---------- */
+.v2{background:var(--soft);border:1px solid var(--line);border-radius:16px;padding:14px 14px 12px}
+.v2h{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.chip{background:rgba(15,92,82,.10);color:var(--accent);border-radius:8px;font-weight:800;font-size:11px;padding:4px 9px;white-space:nowrap}
+.rows{margin-top:11px;display:flex;flex-direction:column;gap:6px}
+.brow{background:#fff;border-radius:11px;padding:9px 11px;display:flex;align-items:center;justify-content:space-between;gap:10px}
+.bname{font-weight:800;font-size:12.5px}
+.bform{color:var(--muted);font-weight:600;font-size:10.5px;margin-top:2px;direction:ltr;text-align:right}
+.bco{color:var(--muted);font-weight:600;font-size:10.5px;white-space:nowrap;flex:none}
+.v2f{display:flex;align-items:center;justify-content:space-between;margin-top:10px;padding-top:9px;border-top:1px solid var(--line)}
+
+/* ---------- 3: full-colour banner ---------- */
+.v3{background:linear-gradient(135deg,var(--accent) 15%,var(--accent2));border-radius:16px;padding:16px;color:#fff}
+.v3h{display:flex;align-items:center;gap:10px}
+.v3h .t{font-weight:800;font-size:14.5px;flex:1;color:#fff}
+.v3chip{background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.3);border-radius:8px;font-weight:800;font-size:11px;padding:3px 9px;white-space:nowrap;color:#fff}
+.v3s{color:rgba(255,255,255,.85);font-weight:600;font-size:11.5px;line-height:1.7;margin-top:9px}
+.v3btn{display:inline-block;background:#fff;color:var(--accent);border-radius:11px;font-weight:800;font-size:12px;padding:8px 14px;margin-top:12px}
+.v3btn .a{font-size:14px;line-height:1;margin-right:3px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="h">باکس «برندهای دارویی ایران» در مونوگراف (یک‌مونه‌به‌آخر، قبل از خودآزمایی) — سه طرح</div>
+
+  <div class="lbl">طرح ۱ — عدد بزرگ برجسته</div>
+  <div class="v1 shadow">
+    <div class="num">
+      <div class="n">۲۸۲</div>
+      <div class="c">برند ایرانی</div>
+    </div>
+    <div class="divv"></div>
+    <div class="body">
+      <div class="t">برندهای دارویی ایران</div>
+      <div class="s">نام برند، نام ژنریک و شرکت تأمین‌کنندهٔ همین دارو در بازار ایران</div>
+      <div class="go">مشاهدهٔ فهرست <span class="a">‹</span></div>
+    </div>
+  </div>
+
+  <div class="lbl" style="margin-top:20px">طرح ۲ — پیش‌نمایش فهرست برندها</div>
+  <div class="v2">
+    <div class="v2h">
+      <div class="t">برندهای دارویی ایران</div>
+      <span class="chip">۲۸۲ برند</span>
+    </div>
+    <div class="s" style="margin-top:5px">سه مورد از برندهای متفورمین در بازار ایران:</div>
+    <div class="rows">
+      <div class="brow">
+        <div>
+          <div class="bname">گلوکوفاژ</div>
+          <div class="bform">TABLET ORAL 500 mg</div>
+        </div>
+        <div class="bco">اکتوورکو</div>
+      </div>
+      <div class="brow">
+        <div>
+          <div class="bname">مریکوم</div>
+          <div class="bform">TABLET, EXTENDED RELEASE ORAL 500 mg</div>
+        </div>
+        <div class="bco">داروسازی ابوریحان</div>
+      </div>
+      <div class="brow">
+        <div>
+          <div class="bname">گلیفورمین</div>
+          <div class="bform">TABLET ORAL 500 mg/2.5 mg</div>
+        </div>
+        <div class="bco">باختر بیوشیمی</div>
+      </div>
+    </div>
+    <div class="v2f">
+      <span style="color:var(--muted);font-weight:600;font-size:11px">و ۲۷۹ مورد دیگر</span>
+      <span class="go" style="margin-top:0">مشاهدهٔ همه <span class="a">‹</span></span>
+    </div>
+  </div>
+
+  <div class="lbl" style="margin-top:20px">طرح ۳ — بنر تمام‌رنگ</div>
+  <div class="v3">
+    <div class="v3h">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round">
+        <rect x="3.2" y="8.4" width="17.6" height="7.2" rx="3.6"/><path d="M12 8.4v7.2"/>
+      </svg>
+      <span class="t">برندهای دارویی ایران</span>
+      <span class="v3chip">۲۸۲ برند</span>
+    </div>
+    <div class="v3s">نام برند، نام ژنریک و شرکت تأمین‌کنندهٔ متفورمین در بازار ایران</div>
+    <div class="v3btn">مشاهدهٔ فهرست <span class="a">‹</span></div>
+  </div>
+
+  <div style="margin-top:22px;padding:14px 16px;background:rgba(15,92,82,.07);border-radius:16px">
+    <div style="font-weight:800;font-size:13.5px">خودآزمایی متفورمین</div>
+    <div style="color:var(--muted);font-weight:600;font-size:11.5px;margin-top:4px;line-height:1.7">برای مقایسه: باکس فعلی خودآزمایی که دقیقاً زیر همین باکس می‌آید</div>
+  </div>
+
+</div>
+</body>
+</html>
