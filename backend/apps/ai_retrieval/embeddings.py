@@ -43,6 +43,21 @@ def profile():
     return value
 
 
+# The gateway URL is not part of the vector space: the same model behind a
+# compatible endpoint returns comparable vectors.  A deployment that moves
+# from one hostname to another must keep using the vectors it already paid
+# for, so identity is the model, its dimensions and the normalization
+# contract — never the hostname.
+VECTOR_SPACE_FIELDS = ("model", "dimensions", "revision", "normalization")
+
+
+def vector_space(value):
+    """Fields that decide whether two embedding profiles share a vector space."""
+    if not isinstance(value, dict):
+        return None
+    return (str(value.get("backend") or "openai"), *[value.get(field) for field in VECTOR_SPACE_FIELDS])
+
+
 @sensitive_variables()
 def api_key():
     if settings.AI_LAB_EMBEDDING_API_KEY:

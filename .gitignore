@@ -102,6 +102,9 @@ celerybeat.pid
 # Local code-analysis cache
 .codesight-cache.json
 
+# Built Persian lexicon cache (AI_LAB_LEXICON_CACHE_DIR default)
+backend/.cache/
+
 # Playwright MCP browser output (screenshots, snapshots, console logs)
 .playwright-mcp/
 

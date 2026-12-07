@@ -181,7 +181,8 @@ def create_index(generation, profile):
 def search(generation, vector, limit, *, audience="general", source_ids=None, kinds=None):
     if source_ids is not None and not source_ids:
         return []
-    profile = embeddings.profile()
+    from . import vectors
+    profile = vectors._configuration(generation)
     if not ready(profile["id"]):
         return []
     value = json.dumps(embeddings.validate_vector(vector, profile["dimensions"]))

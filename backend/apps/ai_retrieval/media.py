@@ -454,8 +454,10 @@ def search(generation,query,*,article_ids=(),audience="general",limit=3,kinds=No
     semantic=[]
     if not implicit and getattr(settings,"AI_LAB_MEDIA_VECTORS_ENABLED",True):
         try:
-            from . import embeddings, media_vectors
-            profile=embeddings.profile()
+            from . import embeddings, media_vectors, vectors
+            # Media vectors were built under the generation's stored profile;
+            # a gateway hostname change must not hide them.
+            profile=vectors._configuration(generation)
             if media_vectors.ready(profile["id"]):
                 # The embedding endpoint is English-first: a raw Persian query
                 # lands near random.  Bridge it through the deterministic

@@ -10,8 +10,9 @@ from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import connections
-from django.test import TransactionTestCase, override_settings
+from django.test import SimpleTestCase, TransactionTestCase, override_settings
 
+from apps.ai_lab.provider import ProviderError
 from . import embeddings, indexing, vectors
 from .models import RetrievalGeneration, SearchChunk
 
@@ -164,3 +165,28 @@ class NativeVectorTests(TransactionTestCase):
             self.assertEqual(self.generation.pending_embedding_inputs,[])
             self.assertFalse(self.generation.embedding_ready)
             self.assertIn('"paused": true',output.getvalue())
+
+
+@override_settings(AI_LAB_EMBEDDING_MODEL="text-embedding-3-small", AI_LAB_EMBEDDING_DIMENSIONS=3,
+                   AI_LAB_EMBEDDING_BASE_URL="https://new.example/v1")
+class VectorSpaceIdentityTests(SimpleTestCase):
+    """The gateway hostname is a transport detail, not part of the vector space."""
+
+    def generation(self, **profile):
+        return SimpleNamespace(embedding_profile=profile)
+
+    def test_a_new_gateway_hostname_keeps_the_vectors_it_already_built(self):
+        stored = {"model": "text-embedding-3-small", "dimensions": 3, "revision": "1",
+                  "normalization": "l2-v1", "base_url": "https://old.example/v1", "id": "a" * 64}
+        self.assertEqual(vectors._configuration(self.generation(**stored)), stored)
+
+    def test_model_dimensions_revision_or_normalization_change_still_refuses_to_mix(self):
+        for change in [{"model": "other-model"}, {"dimensions": 4}, {"revision": "2"}, {"normalization": "none"}]:
+            stored = {"model": "text-embedding-3-small", "dimensions": 3, "revision": "1",
+                      "normalization": "l2-v1", "base_url": "https://new.example/v1",
+                      "id": "a" * 64, **change}
+            with self.assertRaisesMessage(ProviderError, "EMBEDDING_PROFILE_CHANGED"):
+                vectors._configuration(self.generation(**stored))
+
+    def test_no_stored_profile_uses_the_current_settings(self):
+        self.assertEqual(vectors._configuration(self.generation()), embeddings.profile())

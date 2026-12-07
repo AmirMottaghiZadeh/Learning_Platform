@@ -641,6 +641,10 @@ AI_LAB_ENABLED = config("AI_LAB_ENABLED", default=False, cast=bool)
 # Explicit public access for registered accounts; independent of pilot cohorts.
 AI_LAB_PUBLIC_ENABLED = config("AI_LAB_PUBLIC_ENABLED", default=False, cast=bool)
 AI_LAB_PREWARM_ENABLED = config("AI_LAB_PREWARM_ENABLED", default=False, cast=bool)
+# The built Persian lexicon is cached here so a worker restart loads it
+# instead of reading the whole alias catalog again. Empty means BASE_DIR/.cache;
+# point it at a persistent volume in production.
+AI_LAB_LEXICON_CACHE_DIR = config("AI_LAB_LEXICON_CACHE_DIR", default="").strip()
 # Prepared sources are read when a compatible, complete generation is active.
 AI_LAB_PREPROCESSED_MODE = config("AI_LAB_PREPROCESSED_MODE", default="prefer").strip().lower()
 AI_LAB_LEXICAL_ENABLED = config("AI_LAB_LEXICAL_ENABLED", default=True, cast=bool)

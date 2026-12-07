@@ -383,6 +383,28 @@ class RuntimeBudgetTests(SimpleTestCase):
         finally:
             provider.deadline.reset(token)
 
+    @override_settings(AI_LAB_API_KEY="test-key", AI_LAB_MODEL="test-model", AI_LAB_CREDENTIALS_FILE="")
+    def test_a_no_retry_call_spends_one_attempt_and_raises(self):
+        opener = MagicMock()
+        opener.open.return_value.__enter__.return_value.read.return_value = json.dumps(
+            {"model": "test-model", "choices": [
+                {"message": {"content": "invalid JSON"}, "finish_reason": "stop"}]}).encode()
+        with patch.object(provider, "build_opener", return_value=opener):
+            with self.assertRaisesMessage(provider.ProviderError, "INVALID_MODEL_OUTPUT"):
+                provider.chat("luna", "JSON only", {}, retries=0)
+        self.assertEqual(opener.open.call_count, 1)
+
+    @override_settings(AI_LAB_API_KEY="test-key", AI_LAB_MODEL="test-model", AI_LAB_CREDENTIALS_FILE="")
+    def test_the_default_still_repeats_a_malformed_json_once(self):
+        opener = MagicMock()
+        opener.open.return_value.__enter__.return_value.read.return_value = json.dumps(
+            {"model": "test-model", "choices": [
+                {"message": {"content": "invalid JSON"}, "finish_reason": "stop"}]}).encode()
+        with patch.object(provider, "build_opener", return_value=opener):
+            with self.assertRaisesMessage(provider.ProviderError, "INVALID_MODEL_OUTPUT"):
+                provider.chat("luna", "JSON only", {})
+        self.assertEqual(opener.open.call_count, 2)
+
     def test_existing_outer_deadline_is_not_extended(self):
         token = provider.deadline.set(0)
         try:

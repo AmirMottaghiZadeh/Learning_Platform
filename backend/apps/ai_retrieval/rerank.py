@@ -45,7 +45,9 @@ def rerank(question, rows, *, limit):
             for row in rows]}
         try:
             with telemetry.operation("rerank"):
-                data = chat("luna", PROMPT, payload, 300)
+                # A malformed order is not worth a second paid round trip:
+                # the fused order is already a valid ranking.
+                data = chat("luna", PROMPT, payload, 300, retries=0)
         except ProviderError as exc:
             audit["rerank_error"] = exc.code
             return rows[:limit], audit

@@ -14,6 +14,7 @@ import re
 from django.conf import settings
 
 from apps.ai_retrieval import embeddings
+from apps.ai_lab import telemetry
 from apps.ai_lab.provider import ProviderError, chat
 
 NUMBER = re.compile(r"\d+(?:[.,]\d+)?\s*(?:mg|mcg|µg|μg|g|grams?|ml|mL|units?|iu|%|hours?|days?|weeks?|months?)", re.I)
@@ -95,10 +96,11 @@ def verify_claims(claims, passages):
         return claims, audit
     try:
         mode = settings.AI_LAB_VERIFY_MODE
-        if mode == "llm":
-            verdicts, metadata = _llm_verdicts(claims, passages)
-        else:
-            verdicts, metadata = _embedding_verdicts(claims, passages)
+        with telemetry.operation("verification"):
+            if mode == "llm":
+                verdicts, metadata = _llm_verdicts(claims, passages)
+            else:
+                verdicts, metadata = _embedding_verdicts(claims, passages)
     except Exception as exc:
         audit["error"] = getattr(exc, "code", type(exc).__name__)
         for claim in claims:

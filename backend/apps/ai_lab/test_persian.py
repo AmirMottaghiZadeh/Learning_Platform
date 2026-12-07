@@ -2,8 +2,9 @@
 import csv
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, override_settings
 
 from apps.ai_lab import lexical, persian
 from apps.uptodate import search_concepts
@@ -83,3 +84,54 @@ class CatalogLexiconTests(SimpleTestCase):
             [("pe preeclampsia", "202", 100), ("preeclampsia", "202", 60)],
             {"202": ["", "", "", ""]}, set(), directory=self.directory.name)
         self.assertEqual(lexicon.concepts["202"].label, "preeclampsia")
+
+
+class LexiconCacheTests(SimpleTestCase):
+    """A rebuilt lexicon costs ~23s; a restart must load it from disk instead."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        write(self.directory.name, "concepts_fa.csv", ["fa", "en", "kind", "status", "note"], [])
+        write(self.directory.name, "drugs_fa.csv", ["fa", "en", "key", "article_id", "method", "status"], [])
+        write(self.directory.name, "terms.csv", ["key", "role", "forms", "status", "note"], [])
+        (Path(self.directory.name) / "common_fa.txt").write_text("", encoding="utf-8")
+        persian._RESOLVED.clear()
+        self.addCleanup(persian._RESOLVED.clear)
+
+    def lexicon(self):
+        return search_concepts.ConceptLexicon.from_catalog(
+            [("warfarin", "303", 80)], {"303": ["", "", "", ""]}, {"warfarin"},
+            directory=self.directory.name)
+
+    def test_a_built_lexicon_round_trips_through_the_disk_cache(self):
+        value = self.lexicon()
+        path = Path(self.directory.name) / "lexicon.pickle"
+        persian._save_cached(path, value)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        loaded = persian._load_cached(path)
+        self.assertIsInstance(loaded, search_concepts.ConceptLexicon)
+        self.assertEqual(loaded.concepts["303"].label, value.concepts["303"].label)
+
+    def test_a_new_process_loads_the_cached_lexicon_without_rebuilding(self):
+        value = self.lexicon()
+        with override_settings(AI_LAB_LEXICON_CACHE_DIR=self.directory.name), \
+                patch.object(persian.services, "snapshot_version", return_value="v1"), \
+                patch.object(persian, "_build", return_value=value) as build:
+            self.assertIsInstance(persian.lexicon(), search_concepts.ConceptLexicon)
+            self.assertEqual(build.call_count, 1)
+            # A new worker starts with an empty memory cache; the disk copy wins.
+            persian._RESOLVED.clear()
+            self.assertIsInstance(persian.lexicon(), search_concepts.ConceptLexicon)
+            self.assertEqual(build.call_count, 1)
+
+    def test_a_corrupt_cache_falls_back_to_a_build(self):
+        value = self.lexicon()
+        with override_settings(AI_LAB_LEXICON_CACHE_DIR=self.directory.name), \
+                patch.object(persian.services, "snapshot_version", return_value="v1"):
+            path = persian._cache_path("v1")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"not a pickle")
+            with patch.object(persian, "_build", return_value=value) as build:
+                self.assertIsInstance(persian.lexicon(), search_concepts.ConceptLexicon)
+                self.assertEqual(build.call_count, 1)

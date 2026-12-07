@@ -387,8 +387,14 @@ class HybridRetriever:
             close_old_connections()
         try:
             configuration = embeddings.profile()
-            if self.generation.embedding_profile != configuration:
-                raise ProviderError("EMBEDDING_PROFILE_CHANGED")
+            stored = self.generation.embedding_profile
+            if stored and stored != configuration:
+                if embeddings.vector_space(stored) != embeddings.vector_space(configuration):
+                    raise ProviderError("EMBEDDING_PROFILE_CHANGED")
+                # Same vector space behind a new endpoint: embed through the
+                # current host but keep the stored profile id, because that is
+                # the key the existing vectors are stored under.
+                configuration = stored
             digest = salted_hmac("hybrid-query-embedding", json.dumps([
                 str(self.request.user.pk), configuration["id"], query], ensure_ascii=False)).hexdigest()
             cache, key = caches["ai_lab"], "embedding-query:" + digest

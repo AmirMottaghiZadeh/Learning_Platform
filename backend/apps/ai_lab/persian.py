@@ -7,8 +7,13 @@ English concept labels.  It never calls a model: the planner may still phrase
 the query, but it cannot silently drop an entity the lexicon recognized.
 """
 from functools import lru_cache
+import hashlib
+import json
+import os
 from pathlib import Path
+import pickle
 import re
+import tempfile
 import threading
 
 from django.conf import settings
@@ -16,6 +21,8 @@ from django.conf import settings
 from apps.uptodate import search_concepts, services
 
 _LOCK = threading.Lock()
+_RESOLVED = {}
+LEXICON_CACHE_VERSION = 1
 _ASCII = re.compile(r"[A-Za-z]")
 _POPULATIONS = {"pediatric", "neonate", "adult", "geriatric", "pregnancy", "lactation", "patient", "prehospital"}
 # An intent that changes what part of an article is evidence.  The hint is the
@@ -85,22 +92,104 @@ def _build(version):
         return None
 
 
+def _cache_directory():
+    configured = str(getattr(settings, "AI_LAB_LEXICON_CACHE_DIR", "") or "").strip()
+    return Path(configured) if configured else Path(settings.BASE_DIR) / ".cache"
+
+
+def _generation_key():
+    """The active reference generation: aliases and topics live there."""
+    try:
+        from apps.ai_retrieval.models import RetrievalHead
+        head = RetrievalHead.objects.select_related("active").only("active_id").first()
+        return str(head.active_id) if head and head.active_id else ""
+    except Exception:
+        return ""
+
+
+def _csv_fingerprint():
+    """A code deploy can change the curated CSVs without changing the source."""
+    try:
+        return [[path.name, path.stat().st_size, path.stat().st_mtime_ns]
+                for path in sorted(Path(search_concepts.LEXICON_DIR).glob("*.csv"))]
+    except OSError:
+        return []
+
+
+def _code_fingerprint():
+    """A pickle written by older lexicon code may miss attributes it now needs."""
+    try:
+        source = Path(search_concepts.__file__).read_bytes()
+    except OSError:
+        return ""
+    return hashlib.sha256(source).hexdigest()[:16]
+
+
+def _cache_path(version):
+    key = hashlib.sha256(json.dumps(
+        [LEXICON_CACHE_VERSION, version, _generation_key(), _csv_fingerprint(), _code_fingerprint()],
+        sort_keys=True).encode()
+    ).hexdigest()[:40]
+    return _cache_directory() / f"persian-lexicon-{key}.pickle"
+
+
+def _load_cached(path):
+    try:
+        with path.open("rb") as handle:
+            value = pickle.load(handle)
+        return value if isinstance(value, search_concepts.ConceptLexicon) else None
+    except Exception:
+        return None
+
+
+def _save_cached(path, value):
+    """Atomic, owner-only write; a failed cache is never a failed search."""
+    temporary = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+        os.chmod(temporary, 0o600)
+        with os.fdopen(descriptor, "wb") as handle:
+            pickle.dump(value, handle, protocol=pickle.HIGHEST_PROTOCOL)
+        os.replace(temporary, path)
+    except Exception:
+        if temporary:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+
+
 def lexicon():
-    """One process-wide lexicon per snapshot version; builds at most once."""
+    """One process-wide lexicon per snapshot; shared across processes on disk.
+
+    Building it reads the whole alias catalog (162k rows) and took ~23s in
+    production, so the first worker wrote it to disk and every later worker
+    or restart loads it instead of rebuilding.  A cache problem falls back to
+    the build; it never breaks the search.
+    """
     try:
         version = services.snapshot_version()
     except Exception:
         version = ""
-    if _build.cache_info().currsize == 0:
-        with _LOCK:
+    if version in _RESOLVED:
+        return _RESOLVED[version]
+    with _LOCK:
+        if version in _RESOLVED:
+            return _RESOLVED[version]
+        path = _cache_path(version)
+        value = _load_cached(path)
+        if value is None:
             try:
-                return _build(version)
+                value = _build(version)
             except Exception:
                 return None
-    try:
-        return _build(version)
-    except Exception:
-        return None
+            if value is not None:
+                _save_cached(path, value)
+        if value is not None:
+            _RESOLVED.clear()
+            _RESOLVED[version] = value
+        return value
 
 
 def _label(lex, key):

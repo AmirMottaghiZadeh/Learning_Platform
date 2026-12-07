@@ -46,10 +46,16 @@ def ensure_schema():
 
 
 def _configuration(generation):
-    profile = embeddings.profile()
-    if generation.embedding_profile and generation.embedding_profile != profile:
-        raise ProviderError("EMBEDDING_PROFILE_CHANGED")
-    return profile
+    current = embeddings.profile()
+    stored = generation.embedding_profile
+    if stored and stored != current:
+        if embeddings.vector_space(stored) != embeddings.vector_space(current):
+            raise ProviderError("EMBEDDING_PROFILE_CHANGED")
+        # Same model and dimensions behind a different endpoint: the stored
+        # vectors are keyed by the profile they were built with, so keep its
+        # id for every lookup instead of re-hashing the new hostname.
+        return stored
+    return current
 
 
 def count(generation, profile_id):

@@ -263,16 +263,17 @@ def _chat_once(alias, system, payload, max_tokens):
         raise
 
 
-def chat(alias, system, payload, max_tokens=1000):
+def chat(alias, system, payload, max_tokens=1000, *, retries=1):
     if alias not in MODEL_ALIASES:
         raise ProviderError("MODEL_NOT_SUPPORTED")
-    for attempt in range(2):
+    attempts = 1 + max(0, int(retries))
+    for attempt in range(attempts):
         try:
             with telemetry.model_attempt(max_completion_tokens=max_tokens):
                 return _chat_once(alias, system, payload, max_tokens)
         except ProviderError as exc:
             exc.model = configured_models()[alias]
-            if exc.code not in {"INVALID_MODEL_OUTPUT", "MODEL_OUTPUT_TRUNCATED"} or attempt:
+            if exc.code not in {"INVALID_MODEL_OUTPUT", "MODEL_OUTPUT_TRUNCATED"} or attempt + 1 >= attempts:
                 raise
             if exc.code == "MODEL_OUTPUT_TRUNCATED":
                 max_tokens = min(8192, max(2048, max_tokens * 4))
