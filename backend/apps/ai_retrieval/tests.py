@@ -43,11 +43,17 @@ class ChunkingTests(SimpleTestCase):
         other = self.chunks([self.paragraph(1, text, path=("Dosing: Adult", "Other indication"))])[0]
         self.assertNotEqual(row["input_hash"], other["input_hash"])
 
-    def test_adult_heading_overrides_pediatric_title(self):
+    def test_title_edition_wins_over_a_heading(self):
+        # A pediatric monograph contains an "Adult dosing" heading; that
+        # heading must not relabel the chunk as adult, or the general-answer
+        # filter would admit pediatric-edition content.
         audience, _ = chunking.source_metadata("Amoxicillin: Pediatric drug information", ["Dosing: Adult", "Sinusitis"])
-        self.assertEqual(audience, "adult")
+        self.assertEqual(audience, "pediatric")
+        # A general article narrows to the population its heading names.
         audience, _ = chunking.source_metadata("Amoxicillin: Drug information", ["Dosing: Pediatric", "Sinusitis"])
         self.assertEqual(audience, "pediatric")
+        audience, _ = chunking.source_metadata("Amoxicillin: Drug information", ["Dosing: Adult", "Sinusitis"])
+        self.assertEqual(audience, "adult")
 
 
 @override_settings(AI_LAB_EMBEDDING_MODEL="text-embedding-3-small", AI_LAB_EMBEDDING_DIMENSIONS=3,

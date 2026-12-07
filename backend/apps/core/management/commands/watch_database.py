@@ -13,6 +13,7 @@ from pathlib import Path
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
+from django.db import connections
 from django.utils import timezone
 
 from apps.core import ops_report
@@ -70,6 +71,10 @@ class Command(BaseCommand):
                 self._check(options)
             except Exception as exc:  # noqa: BLE001 - one bad check must not stop the watcher
                 self.stderr.write(f"check failed: {exc}")
+            finally:
+                # Do not hold a Postgres connection through the sleep: this
+                # process lives forever and would pin one client slot.
+                connections.close_all()
             time.sleep(interval)
 
     def _check(self, options):

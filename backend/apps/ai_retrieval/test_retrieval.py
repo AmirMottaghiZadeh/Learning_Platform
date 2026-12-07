@@ -178,8 +178,12 @@ class HybridRetrievalTests(TestCase):
         for alias, identifier in [("ibuprofen","3851"),("adverse effects","3852")]:
             concept=SearchConcept.objects.create(generation=self.generation,source_id=alias,topic_lists=[identifier,"","",""])
             SearchAlias.objects.create(generation=self.generation,concept=concept,alias=alias,weight=10)
-        passages,_=self.retriever().search("ibuprofen adverse effects",lookup_kind="drug",intent="adverse_effects")
-        self.assertEqual({p.article_id for p in passages},{"3851"})
+        _,audit=self.retriever().search("ibuprofen adverse effects",lookup_kind="drug",intent="adverse_effects")
+        # The named drug tag chooses the scope; the generic "adverse effects"
+        # tag must not take it over. This fixture article does not contain the
+        # query words, so no paragraph can be returned -- the scope is the
+        # behaviour under test.
+        self.assertEqual(audit["scope"]["roots"],["3851"])
 
     def test_case_tags_include_both_drug_and_disease_even_if_the_short_query_names_only_one(self):
         from apps.ai_lab.test_question_profile import profile

@@ -57,8 +57,17 @@ case "${SERVICE_ROLE:-web}" in
         ;;
     db-watch)
         interval="${DB_WATCH_INTERVAL_SECONDS:-300}"
-        echo "[docker-start] starting database watcher every ${interval}s"
-        exec python manage.py watch_database --loop "$interval" --notify-ok
+        # A scheduler (Runflare cron) starts this container again on every
+        # tick. Looping here would leave one immortal watcher -- and one
+        # Postgres connection -- behind on every run, so the default is one
+        # check and exit. Set DB_WATCH_LOOP=1 only for a dedicated service
+        # that is meant to stay up.
+        if [ "${DB_WATCH_LOOP:-0}" = "1" ]; then
+            echo "[docker-start] watching the database every ${interval}s"
+            exec python manage.py watch_database --loop "$interval" --notify-ok
+        fi
+        echo "[docker-start] checking the database once"
+        exec python manage.py watch_database --notify-ok
         ;;
     *)
         echo "[docker-start] invalid SERVICE_ROLE"

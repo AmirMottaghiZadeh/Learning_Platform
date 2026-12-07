@@ -6,6 +6,7 @@ from functools import reduce
 from functools import lru_cache
 import json
 import operator
+import threading
 import uuid
 import re
 from types import SimpleNamespace
@@ -33,6 +34,11 @@ from .models import RetrievalHead, SearchAlias, SearchChunk
 from .chunking import token_count
 from .query_terms import query_text
 from .scope import SourceScope
+
+
+def _test_owns_connection():
+    """True when closing the connection would break the running TestCase."""
+    return settings.RUNNING_TESTS and threading.current_thread() is threading.main_thread()
 
 
 def reciprocal_rank_fusion(rankings):
@@ -375,9 +381,9 @@ class HybridRetriever:
 
     def semantic_ids(self, query, audience):
         # Drop a connection left idle by an earlier request before embedding.
-        # Never in tests: conn_max_age is 0 there, so this would close the
-        # connection the TestCase is still using.
-        if not settings.RUNNING_TESTS:
+        # The TestCase owns the main thread's connection and still needs it;
+        # a worker thread owns its own and must release it.
+        if not _test_owns_connection():
             close_old_connections()
         try:
             configuration = embeddings.profile()
@@ -405,18 +411,22 @@ class HybridRetriever:
             return vectors.search(self.generation, value, settings.AI_LAB_HYBRID_CANDIDATES,
                                   audience=audience), metadata
         finally:
-            # Release the embedding request's sockets. Never in tests: a
-            # TestCase holds one connection for the whole test, and closing it
-            # here breaks the transaction the test still needs.
-            if not settings.RUNNING_TESTS:
+            # Release the embedding request's sockets. The TestCase owns the
+            # main thread's connection and still needs it; a worker thread
+            # owns its own, and leaving it open stops the runner from
+            # dropping the test database.
+            if not _test_owns_connection():
                 connections.close_all()
 
     def _should_rebind(self, query, passages):
         if not settings.AI_LAB_TAG_SCOPED_SEARCH or not self.scope.established or self.scope.rebound:
             return ""
+        # Only a fallback-chosen scope is suspect. An exact alias or title was
+        # chosen deliberately, and a synonym need not appear in the text.
+        if not self.scope.initial_fallback:
+            return ""
         # A scoped root that still produced evidence is doing its job. Only an
-        # empty result means the root may be wrong: a synonym, an alias or a
-        # heading word need not appear in the article text itself.
+        # empty result means the fallback root may be wrong.
         if passages:
             return ""
         return "no_passages"

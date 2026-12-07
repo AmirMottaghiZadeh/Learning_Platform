@@ -12,7 +12,7 @@ from unittest import skipUnless
 
 @skipUnless(shutil.which("bash"),"Container entrypoint uses bash")
 class ContainerRoleTests(SimpleTestCase):
-    def run_entrypoint(self, role, concurrency="2"):
+    def run_entrypoint(self, role, concurrency="2", extra=None):
         with TemporaryDirectory() as directory:
             for command in ("python","celery","uvicorn","gunicorn"):
                 file=Path(directory)/command
@@ -22,6 +22,7 @@ class ContainerRoleTests(SimpleTestCase):
                  "SERVICE_ROLE":role,"AI_LAB_WORKER_CONCURRENCY":concurrency,
                  "APP_SERVER":"asgi", "REFERENCE_SEARCH_DATABASE_URL":"fixture",
                  "AI_LAB_FEEDBACK_DATABASE_URL":"fixture"}
+            env.update(extra or {})
             return subprocess.run([shutil.which("bash"),str(settings.BASE_DIR/"docker-start.sh")],
                 env=env,capture_output=True,text=True,timeout=5)
 
@@ -39,11 +40,19 @@ class ContainerRoleTests(SimpleTestCase):
         self.assertNotIn("manage.py migrate",result.stdout)
         self.assertNotIn("gunicorn",result.stdout)
 
-    def test_db_watch_role_runs_the_watcher_on_a_loop(self):
+    def test_db_watch_role_checks_once_by_default(self):
+        # Runflare cron starts the container on every tick. A loop here would
+        # leave one immortal watcher -- and one Postgres connection -- per run.
         result=self.run_entrypoint("db-watch")
         self.assertEqual(result.returncode,0,result.stderr)
-        self.assertIn("python manage.py watch_database --loop 300 --notify-ok",result.stdout)
+        self.assertIn("python manage.py watch_database --notify-ok",result.stdout)
+        self.assertNotIn("--loop",result.stdout)
         self.assertNotIn("manage.py migrate",result.stdout)
+
+    def test_db_watch_role_loops_only_when_asked(self):
+        result=self.run_entrypoint("db-watch",extra={"DB_WATCH_LOOP":"1"})
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn("python manage.py watch_database --loop 300 --notify-ok",result.stdout)
 
     def test_invalid_role_or_concurrency_stops_before_migrations_or_worker(self):
         for role,concurrency in [("invalid","2"),("ai-search-worker","0"),("ai-search-worker","100"),
