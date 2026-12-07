@@ -124,16 +124,46 @@ DATABASE_URL = config("DATABASE_URL", default="postgresql://postgres:postgres@12
 # Persistent connections in production; always 0 under the test runner, where a
 # reused connection left mid-transaction by a TestCase can deadlock the TRUNCATE
 # a following TransactionTestCase issues (Postgres has no lock timeout by default).
-# Keep the age short: every ASGI worker thread and every Celery thread holds its
-# own connection, so a ten-minute age lets idle sockets accumulate until
-# Postgres refuses new clients ("too many clients already").
-DB_CONN_MAX_AGE = config("DB_CONN_MAX_AGE", default=60, cast=int)
+# Django in ASGI runs every sync request in a fresh thread and keeps the
+# connection in that thread, so a positive age leaves an orphan socket behind
+# when the thread ends: measured 70 idle connections in one night at almost no
+# traffic. The web tier therefore uses a shared pool; workers release after
+# each task. A nonzero age is only useful for a single long-lived process.
+DB_CONN_MAX_AGE = config("DB_CONN_MAX_AGE", default=0, cast=int)
+DB_POOL_ENABLED = config("DB_POOL_ENABLED", default=False, cast=bool)
+DB_POOL_MIN_SIZE = config("DB_POOL_MIN_SIZE", default=1, cast=int)
+DB_POOL_MAX_SIZE = config("DB_POOL_MAX_SIZE", default=10, cast=int)
+DB_POOL_TIMEOUT = config("DB_POOL_TIMEOUT", default=10, cast=int)
 DATABASES = {
     "default": dj_database_url.config(
         default=DATABASE_URL, conn_max_age=0 if RUNNING_TESTS else DB_CONN_MAX_AGE
     )
 }
 DATABASES["default"]["CONN_HEALTH_CHECKS"] = True
+
+
+def _apply_pool(database):
+    """Give an alias one pool shared by every request thread.
+
+    Django requires conn_max_age=0 with a pool: the pool, not the thread,
+    owns the socket, so a request returning its connection to the pool never
+    leaves it behind. Tests keep plain connections so a TransactionTestCase
+    still sees an empty database.
+    """
+    if not DB_POOL_ENABLED or RUNNING_TESTS:
+        return
+    database["CONN_MAX_AGE"] = 0
+    # The pool checks connections itself; the per-request health check would
+    # run a SELECT 1 on every request instead.
+    database["CONN_HEALTH_CHECKS"] = False
+    database.setdefault("OPTIONS", {})["pool"] = {
+        "min_size": DB_POOL_MIN_SIZE,
+        "max_size": DB_POOL_MAX_SIZE,
+        "timeout": DB_POOL_TIMEOUT,
+    }
+
+
+_apply_pool(DATABASES["default"])
 if RUNNING_TESTS:
     # Fail a stuck query fast with a clear error instead of hanging the run.
     DATABASES["default"].setdefault("OPTIONS", {})
@@ -678,7 +708,7 @@ from django.core.exceptions import ImproperlyConfigured
 AI_LAB_FEEDBACK_DATABASE_URL = config("AI_LAB_FEEDBACK_DATABASE_URL", default="")
 AI_LAB_FEEDBACK_ENABLED = config("AI_LAB_FEEDBACK_ENABLED", default=bool(AI_LAB_FEEDBACK_DATABASE_URL) or ENVIRONMENT == "local", cast=bool)
 if AI_LAB_FEEDBACK_DATABASE_URL:
-    _feedback_db = dj_database_url.parse(AI_LAB_FEEDBACK_DATABASE_URL, conn_max_age=0 if RUNNING_TESTS else 600)
+    _feedback_db = dj_database_url.parse(AI_LAB_FEEDBACK_DATABASE_URL, conn_max_age=0)
 else:
     _feedback_db = deepcopy(DATABASES["default"])
     if _feedback_db["ENGINE"].endswith("postgresql"):
@@ -702,6 +732,7 @@ DATABASE_ROUTERS = ["apps.ai_retrieval.router.RetrievalRouter", "apps.ai_feedbac
 if _feedback_db["ENGINE"].endswith("postgresql"):
     _feedback_db.setdefault("OPTIONS", {})["connect_timeout"] = 3
     _feedback_db["OPTIONS"]["options"] = _feedback_db["OPTIONS"].get("options", "") + " -c statement_timeout=5000 -c lock_timeout=3000"
+_apply_pool(_feedback_db)
 
 # Hybrid retrieval remains isolated from the ordinary app search and its snapshots.
 REFERENCE_SEARCH_DATABASE_URL = config("REFERENCE_SEARCH_DATABASE_URL", default="")
@@ -714,6 +745,7 @@ if REFERENCE_SEARCH_DATABASE_URL:
            for name in ["default", "ai_feedback"]):
         raise ImproperlyConfigured("Reference search requires its own database, separate from application and feedback data.")
     DATABASES["reference_search"].setdefault("OPTIONS", {})["connect_timeout"] = 5
+    _apply_pool(DATABASES["reference_search"])
 AI_LAB_SEARCH_ENGINE = config("AI_LAB_SEARCH_ENGINE", default="outline").strip()
 AI_LAB_LOCAL_LEXICAL_PILOT = config("AI_LAB_LOCAL_LEXICAL_PILOT", default=False, cast=bool)
 if AI_LAB_LOCAL_LEXICAL_PILOT and ENVIRONMENT != "local":

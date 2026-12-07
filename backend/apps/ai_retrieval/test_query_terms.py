@@ -1,4 +1,5 @@
 from django.test import SimpleTestCase
+from apps.ai_lab.provider import ProviderError
 from .query_terms import question_key, query_text, unique_words
 from .scope import SourceScope
 
@@ -19,4 +20,4 @@ class QueryNormalizationTests(SimpleTestCase):
         self.assertTrue(scope.follow("10","20",limit=2))
         self.assertTrue(scope.follow("20","30",limit=2))
         self.assertFalse(scope.follow("30","40",limit=2))
-        with self.assertRaises(ValueError):scope.bind(["99"])
+        with self.assertRaises(ProviderError):scope.bind(["99"])

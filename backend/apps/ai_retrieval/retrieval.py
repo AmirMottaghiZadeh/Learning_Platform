@@ -374,7 +374,11 @@ class HybridRetriever:
         return list(dict.fromkeys([*exact, *relaxed]))[:count], curated
 
     def semantic_ids(self, query, audience):
-        close_old_connections()
+        # Drop a connection left idle by an earlier request before embedding.
+        # Never in tests: conn_max_age is 0 there, so this would close the
+        # connection the TestCase is still using.
+        if not settings.RUNNING_TESTS:
+            close_old_connections()
         try:
             configuration = embeddings.profile()
             if self.generation.embedding_profile != configuration:
@@ -401,20 +405,21 @@ class HybridRetriever:
             return vectors.search(self.generation, value, settings.AI_LAB_HYBRID_CANDIDATES,
                                   audience=audience), metadata
         finally:
-            connections.close_all()
+            # Release the embedding request's sockets. Never in tests: a
+            # TestCase holds one connection for the whole test, and closing it
+            # here breaks the transaction the test still needs.
+            if not settings.RUNNING_TESTS:
+                connections.close_all()
 
     def _should_rebind(self, query, passages):
         if not settings.AI_LAB_TAG_SCOPED_SEARCH or not self.scope.established or self.scope.rebound:
             return ""
-        if not passages:
-            return "no_passages"
-        terms = [term for term in concept_terms(query, "general") if len(term) >= 4]
-        if not terms:
+        # A scoped root that still produced evidence is doing its job. Only an
+        # empty result means the root may be wrong: a synonym, an alias or a
+        # heading word need not appear in the article text itself.
+        if passages:
             return ""
-        text = " ".join(p.title + " " + p.section + " " + p.text for p in passages[:12]).lower()
-        if not any(term in text for term in terms):
-            return "subject_absent"
-        return ""
+        return "no_passages"
 
     def _rebind_scope(self, query, audience, intent, lookup_kind, question_profile, *, reason):
         """Reopen a wrong scope once, using the whole corpus instead of its roots."""
