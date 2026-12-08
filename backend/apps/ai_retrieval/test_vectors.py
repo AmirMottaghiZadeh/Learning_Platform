@@ -1,4 +1,5 @@
 from io import StringIO
+import threading
 from unittest import SkipTest
 from unittest.mock import patch
 from types import SimpleNamespace
@@ -90,6 +91,23 @@ class NativeVectorTests(TransactionTestCase):
             with self.assertRaisesMessage(CommandError, "EMBEDDING_PREVIOUS_REQUEST_UNCERTAIN"):
                 call_command("embed_hybrid_index", str(self.generation.pk), max_inputs=3, max_tokens=100, stdout=StringIO())
         paid.assert_called_once()
+
+    def test_concurrent_requests_share_one_budget_and_store_every_batch(self):
+        sent, lock = [], threading.Lock()
+        def slow(texts):
+            with lock:
+                sent.append(len(texts))
+            return [[1, 0, 0] for _ in texts], {}
+        with patch.object(embeddings, "embed", side_effect=slow):
+            call_command("embed_hybrid_index", str(self.generation.pk), max_inputs=3, max_tokens=100,
+                         batch_size=1, concurrency=3, stdout=StringIO())
+        self.assertEqual(sorted(sent), [1, 1, 1])
+        self.assertEqual(vectors.count(self.generation, self.profile["id"]), 3)
+        self.generation.refresh_from_db()
+        self.assertTrue(self.generation.embedding_ready)
+        self.assertEqual(self.generation.embedding_requests_used, 3)
+        self.assertEqual(self.generation.embedding_tokens_reserved, 30)
+        self.assertEqual(self.generation.pending_embedding_inputs, [])
 
     def test_resuming_complete_vectors_never_rebills_and_a_budget_stop_never_marks_ready(self):
         with patch.object(embeddings, "embed") as paid:

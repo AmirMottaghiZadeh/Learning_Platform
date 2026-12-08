@@ -4,6 +4,7 @@ from pathlib import Path
 import shutil
 import time
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from apps.ai_lab.provider import ProviderError
@@ -20,6 +21,8 @@ class Command(BaseCommand):
         parser.add_argument("--max-inputs", type=int, required=True)
         parser.add_argument("--max-tokens", type=int, required=True)
         parser.add_argument("--batch-size", type=int, default=16)
+        parser.add_argument("--concurrency", type=int, default=1,
+            help="Paid requests in flight at once. Each request carries its own batch.")
         parser.add_argument("--retry-uncertain", action="store_true")
         parser.add_argument("--activate", action="store_true")
         parser.add_argument("--min-free-disk-gb", type=float, default=0,
@@ -34,7 +37,8 @@ class Command(BaseCommand):
         stage = "preflight"
         lock = None
         try:
-            if (options["max_inputs"] < 1 or options["max_tokens"] < 1 or not 1 <= options["batch_size"] <= 128
+            if (options["max_inputs"] < 1 or options["max_tokens"] < 1 or not 1 <= options["batch_size"] <= 256
+                    or not 1 <= options["concurrency"] <= 16
                     or not math.isfinite(options["min_free_disk_gb"]) or options["min_free_disk_gb"] < 0):
                 raise ProviderError("INVALID_EMBEDDING_BUDGET")
             disk_path = Path(options["disk_check_path"]).resolve()
@@ -66,6 +70,45 @@ class Command(BaseCommand):
                 "model":profile["model"], "dimensions":profile["dimensions"],
                 "stored_vectors":stored_vectors, "expected_vectors":generation.chunk_count,
                 "max_inputs":options["max_inputs"], "max_tokens":options["max_tokens"]}))
+            concurrency = options["concurrency"]
+
+            def store(batch, values):
+                nonlocal stored_vectors
+                with transaction.atomic(using=indexing.alias()):
+                    vectors.store(generation, profile, batch, values)
+                    stored = {row.input_hash for row in batch}
+                    generation.pending_embedding_inputs = [
+                        h for h in generation.pending_embedding_inputs if h not in stored]
+                    generation.save(update_fields=["pending_embedding_inputs"])
+                stored_vectors += len(batch)
+
+            def next_window(after):
+                """Up to `concurrency` batches, with already-paid inputs reused."""
+                window, reused = [], 0
+                while len(window) < concurrency:
+                    rows = vectors.missing(generation, profile["id"], options["batch_size"], after_id=after)
+                    # Respect the adapter's total-input ceiling even for batches
+                    # containing unusually long source paragraphs.
+                    batch_tokens = 0
+                    for position,row in enumerate(rows):
+                        if batch_tokens + row.token_count > 180000:
+                            rows = rows[:position]
+                            break
+                        batch_tokens += row.token_count
+                    if not rows:
+                        break
+                    after = rows[-1].pk
+                    cached = vectors.reuse(profile["id"], [row.input_hash for row in rows])
+                    cached_rows = [row for row in rows if row.input_hash in cached]
+                    if cached_rows:
+                        store(cached_rows, [cached[row.input_hash] for row in cached_rows])
+                        reused += len(cached_rows)
+                    remaining = [row for row in rows if row.input_hash not in cached]
+                    if remaining:
+                        unique = list(OrderedDict((row.input_hash, row) for row in remaining).values())
+                        window.append((remaining, unique))
+                return window, reused, after
+
             while True:
                 if options["stop_file"] and Path(options["stop_file"]).exists():
                     self.stdout.write(json.dumps({"paused":True,"generation":str(generation.pk),
@@ -75,59 +118,68 @@ class Command(BaseCommand):
                 disk_guard()
                 sources.check(generation)
                 vectors._configuration(generation)
-                rows = vectors.missing(generation, profile["id"], options["batch_size"], after_id=after_id)
-                # Respect the adapter's total-input ceiling even for batches
-                # containing unusually long source paragraphs.
-                batch_tokens = 0
-                for position,row in enumerate(rows):
-                    if batch_tokens + row.token_count > 180000:
-                        rows = rows[:position]
-                        break
-                    batch_tokens += row.token_count
-                if not rows:
+                window, reused, after_id = next_window(after_id)
+                reused_inputs += reused
+                if not window:
                     break
-                cached = vectors.reuse(profile["id"], [row.input_hash for row in rows])
-                cached_rows = [row for row in rows if row.input_hash in cached]
-                if cached_rows:
-                    vectors.store(generation, profile, cached_rows, [cached[row.input_hash] for row in cached_rows])
-                    reused_inputs += len(cached_rows)
-                    stored_vectors += len(cached_rows)
-                remaining = [row for row in rows if row.input_hash not in cached]
-                if not remaining:
-                    after_id = rows[-1].pk
-                    continue
-                unique = list(OrderedDict((row.input_hash, row) for row in remaining).values())
-                reserved = sum(row.token_count for row in unique)
-                if (paid_inputs + len(unique) > options["max_inputs"]
-                        or generation.embedding_tokens_reserved + reserved > options["max_tokens"]):
+                admitted, reserved = [], 0
+                for remaining, unique in window:
+                    cost = sum(row.token_count for row in unique)
+                    inputs_so_far = paid_inputs + sum(len(unique) for _, unique in admitted)
+                    if (inputs_so_far + len(unique) > options["max_inputs"]
+                            or generation.embedding_tokens_reserved + reserved + cost > options["max_tokens"]):
+                        break
+                    admitted.append((remaining, unique))
+                    reserved += cost
+                if not admitted:
                     self.stdout.write(json.dumps({"budget_reached":True, "generation":str(generation.pk),
                         "paid_inputs":paid_inputs, "reused_inputs":reused_inputs,
                         "cumulative_tokens_reserved":generation.embedding_tokens_reserved,
                         "vectors":vectors.count(generation,profile["id"]), "expected":generation.chunk_count}))
                     return
-                # Commit the reservation BEFORE the paid POST. If the worker
-                # dies or loses the response, resuming requires an explicit
+                # Commit the reservation BEFORE the paid POSTs. If the worker
+                # dies or loses a response, resuming requires an explicit
                 # uncertain retry and previous token reservations still count.
                 generation.embedding_tokens_reserved += reserved
-                generation.embedding_requests_used += 1
-                generation.pending_embedding_inputs = [row.input_hash for row in unique]
+                generation.embedding_requests_used += len(admitted)
+                generation.pending_embedding_inputs = [row.input_hash for _, unique in admitted for row in unique]
                 generation.save(update_fields=["embedding_tokens_reserved", "embedding_requests_used", "pending_embedding_inputs"])
                 stage = "embedding"
-                values, metadata = embeddings.embed([row.embedding_input for row in unique])
-                by_hash = dict(zip((row.input_hash for row in unique), values))
-                with transaction.atomic(using=indexing.alias()):
-                    vectors.store(generation, profile, remaining, [by_hash[row.input_hash] for row in remaining])
-                    generation.pending_embedding_inputs = []
-                    generation.save(update_fields=["pending_embedding_inputs"])
-                paid_inputs += len(unique)
-                stored_vectors += len(remaining)
-                after_id = rows[-1].pk
-                self.stdout.write(json.dumps({"paid_inputs":paid_inputs, "reused_inputs":reused_inputs,
-                    "cumulative_tokens_reserved":generation.embedding_tokens_reserved,
-                    "generation":str(generation.pk), "stored_vectors":stored_vectors,
-                    "expected_vectors":generation.chunk_count,
-                    "elapsed_seconds":round(time.monotonic()-started,1), **metadata,
-                    "computed_inputs":paid_inputs,"paid_inputs":0 if local else paid_inputs}))
+                futures = {}
+                with ThreadPoolExecutor(max_workers=concurrency) as pool:
+                    for remaining, unique in admitted:
+                        futures[pool.submit(embeddings.embed,
+                            [row.embedding_input for row in unique])] = (remaining, unique)
+                    try:
+                        for future in as_completed(futures):
+                            remaining, unique = futures[future]
+                            values, metadata = future.result()
+                            by_hash = dict(zip((row.input_hash for row in unique), values))
+                            store(remaining, [by_hash[row.input_hash] for row in remaining])
+                            paid_inputs += len(unique)
+                            self.stdout.write(json.dumps({"paid_inputs":paid_inputs, "reused_inputs":reused_inputs,
+                                "cumulative_tokens_reserved":generation.embedding_tokens_reserved,
+                                "generation":str(generation.pk), "stored_vectors":stored_vectors,
+                                "expected_vectors":generation.chunk_count,
+                                "elapsed_seconds":round(time.monotonic()-started,1), **metadata,
+                                "computed_inputs":paid_inputs,"paid_inputs":0 if local else paid_inputs}))
+                    except BaseException:
+                        # Requests that never started were never sent: give back
+                        # their reservation and stop treating them as pending.
+                        refunded, unsent = 0, set()
+                        for future, (_, unique) in futures.items():
+                            if future.cancel():
+                                refunded += sum(row.token_count for row in unique)
+                                unsent |= {row.input_hash for row in unique}
+                        if refunded:
+                            generation.embedding_tokens_reserved -= refunded
+                            generation.embedding_requests_used -= sum(
+                                1 for future in futures if future.cancelled())
+                            generation.pending_embedding_inputs = [
+                                h for h in generation.pending_embedding_inputs if h not in unsent]
+                            generation.save(update_fields=["embedding_tokens_reserved",
+                                "embedding_requests_used", "pending_embedding_inputs"])
+                        raise
             stage = "index"
             disk_guard()
             sources.check(generation)

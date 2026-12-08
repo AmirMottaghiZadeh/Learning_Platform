@@ -81,8 +81,14 @@ def validate_vector(value, dimensions):
     return [n / norm for n in value]
 
 
+# One request can carry this many inputs. The provider charges mostly per
+# request, not per input, so a larger batch is several times faster for the
+# same tokens; 256 keeps the ~7.5 MB response well under the size guard.
+MAX_INPUTS_PER_REQUEST = 256
+
+
 def embed(texts, *, check_cancelled=lambda:None, purpose="document"):
-    if not isinstance(texts,list) or not 1<=len(texts)<=128 or any(not isinstance(t,str) or not t.strip() for t in texts):
+    if not isinstance(texts,list) or not 1<=len(texts)<=MAX_INPUTS_PER_REQUEST or any(not isinstance(t,str) or not t.strip() for t in texts):
         raise ProviderError("INVALID_EMBEDDING_INPUT")
     if purpose not in {"document","query"}:
         raise ProviderError("INVALID_EMBEDDING_PURPOSE")
@@ -110,7 +116,7 @@ def embed_query(text, *, check_cancelled=lambda:None):
 @sensitive_variables()
 def _embed(texts, *, check_cancelled=lambda:None):
     configuration = profile()
-    if not isinstance(texts, list) or not 1 <= len(texts) <= 128 or any(not isinstance(t, str) or not t.strip() for t in texts):
+    if not isinstance(texts, list) or not 1 <= len(texts) <= MAX_INPUTS_PER_REQUEST or any(not isinstance(t, str) or not t.strip() for t in texts):
         raise ProviderError("INVALID_EMBEDDING_INPUT")
     sizes = [token_count(text) for text in texts]
     if max(sizes) > 8000 or sum(sizes) > 200000:

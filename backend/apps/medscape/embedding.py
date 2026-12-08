@@ -91,7 +91,7 @@ def plan(kind, limit, stream):
     return report
 
 
-def embed(kind, *, limit=0, batch_size=16, max_tokens=0, max_inputs=0,
+def embed(kind, *, limit=0, batch_size=128, concurrency=4, max_tokens=0, max_inputs=0,
           chunks_only=False, retry_uncertain=False, export="", stream=None):
     stream = stream or StringIO()
     report = _build(kind, limit, stream)
@@ -123,7 +123,7 @@ def embed(kind, *, limit=0, batch_size=16, max_tokens=0, max_inputs=0,
                          "chunks": generation.chunk_count})
         return generation
     call_command("embed_hybrid_index", str(generation.pk), max_inputs=inputs,
-                 max_tokens=tokens, batch_size=batch_size,
+                 max_tokens=tokens, batch_size=batch_size, concurrency=concurrency,
                  retry_uncertain=retry_uncertain, stdout=stream)
     generation.refresh_from_db()
     if not generation.embedding_ready:
@@ -163,7 +163,10 @@ class MedscapeEmbedCommand(BaseCommand):
         parser.add_argument("--chunks-only", action="store_true",
                             help="Build chunks and full-text vectors without paying for embeddings.")
         parser.add_argument("--limit", type=int, default=0, help="Only the first N articles (pilot).")
-        parser.add_argument("--batch-size", type=int, default=16, help="Inputs per paid request.")
+        parser.add_argument("--batch-size", type=int, default=128,
+                            help="Inputs per paid request (max 256). The provider charges per request.")
+        parser.add_argument("--concurrency", type=int, default=4,
+                            help="Paid requests in flight at once (max 16).")
         parser.add_argument("--max-tokens", type=int, default=0,
                             help="Paid token ceiling; 0 uses the measured total of this generation's chunks.")
         parser.add_argument("--max-inputs", type=int, default=0,
@@ -174,12 +177,14 @@ class MedscapeEmbedCommand(BaseCommand):
                             help="After a complete build, write the portable vector archive to this path.")
 
     def handle(self, *args, **options):
-        if options["limit"] < 0 or not 1 <= options["batch_size"] <= 128:
+        if (options["limit"] < 0 or not 1 <= options["batch_size"] <= 256
+                or not 1 <= options["concurrency"] <= 16):
             raise CommandError("INVALID_ARGUMENTS")
         if options["plan"]:
             plan(self.kind, options["limit"], self.stdout)
             return
         embed(self.kind, limit=options["limit"], batch_size=options["batch_size"],
+              concurrency=options["concurrency"],
               max_tokens=options["max_tokens"], max_inputs=options["max_inputs"],
               chunks_only=options["chunks_only"], retry_uncertain=options["retry_uncertain"],
               export=options["export"], stream=self.stdout)
