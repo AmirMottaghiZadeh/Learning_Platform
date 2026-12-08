@@ -7,6 +7,11 @@ an operator can run ``embed_medscape_diseases`` or
 ``embed_medscape_guidelines`` in a local terminal and then move the result
 to the server with ``export_hybrid_vectors`` / ``import_hybrid_vectors``.
 
+Every stage writes one JSON line per unit of work and flushes it, so the
+command shows where it is: articles while chunks are built, paid batches
+while vectors are computed, then the index build.  Redirecting to a file or
+piping through ``tee`` keeps the same live stream.
+
 Nothing here is specific to a kind: the commands pass "disease" or
 "guideline" and the same path runs.
 """
@@ -35,57 +40,67 @@ def _last_report(text):
     return report
 
 
-class _Writer:
-    """Line-oriented sink so this module and the commands it calls share stdout."""
+def _report(stream, value):
+    """One JSON line per event, flushed so a redirect or a pipe sees it at once."""
+    stream.write(json.dumps(value, ensure_ascii=False))
+    stream.flush()
 
-    def __init__(self, write):
-        self.write = write
+
+class _Tee:
+    """Writes through to the operator as each line arrives, and keeps a copy
+    so the final report line can be parsed after the command returns."""
+
+    def __init__(self, stream):
+        self.stream = stream
+        self.copy = StringIO()
+
+    def write(self, text=""):
+        self.stream.write(text)
+        self.copy.write(text)
 
     def flush(self):
-        pass
+        self.stream.flush()
+
+    def getvalue(self):
+        return self.copy.getvalue()
 
 
-def _build(kind, limit, stdout, dry_run=False):
-    buffer = StringIO()
+def _build(kind, limit, stream, dry_run=False):
+    sink = _Tee(stream)
     args = ["--kind", kind]
     if limit:
         args += ["--limit", str(limit)]
     if dry_run:
         args.append("--dry-run")
-    call_command("build_medscape_index", *args, stdout=buffer)
-    text = buffer.getvalue()
-    if not dry_run:
-        # Progress lines are useful while a long build runs; the dry run has
-        # only its single estimate line.
-        stdout(text.rstrip("\n"))
-    report = _last_report(text)
+    call_command("build_medscape_index", *args, stdout=sink)
+    report = _last_report(sink.getvalue())
     if report is None:
         raise CommandError("MEDSCAPE_BUILD_NO_REPORT")
     return report
 
 
-def plan(kind, limit, stdout):
+def plan(kind, limit, stream):
     """Count chunks and tokens without writing a row or calling the provider."""
-    report = _build(kind, limit, stdout, dry_run=True)
-    stdout(json.dumps({
+    report = _build(kind, limit, stream, dry_run=True)
+    _report(stream, {
         "plan": True, "kind": kind, "corpus": KINDS[kind],
         "chunks": report["chunks"], "tokens": report["tokens"],
         "articles_without_text": report["articles_without_text"],
         "note": "Run again without --plan to build chunks, pay for the vectors and build the HNSW index.",
-    }, ensure_ascii=False))
+    })
     return report
 
 
 def embed(kind, *, limit=0, batch_size=16, max_tokens=0, max_inputs=0,
-          chunks_only=False, retry_uncertain=False, export="", stdout=None):
-    stdout = stdout or (lambda _: None)
-    report = _build(kind, limit, stdout)
+          chunks_only=False, retry_uncertain=False, export="", stream=None):
+    stream = stream or StringIO()
+    report = _build(kind, limit, stream)
     generation = RetrievalGeneration.objects.get(pk=report["generation"])
     if report.get("already_built") and generation.embedding_ready:
-        stdout(json.dumps({"kind": kind, "generation": str(generation.pk),
-                           "chunks": generation.chunk_count, "index_ready": True,
-                           "already_embedded": True}, ensure_ascii=False))
-        return _export(generation, export, stdout, kind)
+        _report(stream, {"kind": kind, "generation": str(generation.pk),
+                         "chunks": generation.chunk_count, "index_ready": True,
+                         "already_embedded": True})
+        return _export(generation, export, stream, kind)
     manifest = indexing.manifest(generation)
     # The budget defaults are exact upper bounds measured from the chunks, not
     # guesses: no chunk costs more than its own token count, and there are
@@ -93,7 +108,7 @@ def embed(kind, *, limit=0, batch_size=16, max_tokens=0, max_inputs=0,
     # them for a trial run.
     tokens = max_tokens or generation.embedding_tokens
     inputs = max_inputs or generation.chunk_count
-    stdout(json.dumps({
+    _report(stream, {
         "kind": kind, "corpus": KINDS[kind], "generation": str(generation.pk),
         "articles": generation.built_articles, "chunks": generation.chunk_count,
         "unique_inputs": manifest["unique_inputs"],
@@ -102,38 +117,38 @@ def embed(kind, *, limit=0, batch_size=16, max_tokens=0, max_inputs=0,
         "estimated_embedding_cost": manifest.get("estimated_embedding_cost"),
         "rate_per_million": manifest.get("rate_per_million"),
         "max_inputs": inputs, "max_tokens": tokens,
-    }, ensure_ascii=False))
+    })
     if chunks_only:
-        stdout(json.dumps({"kind": kind, "chunks_only": True, "generation": str(generation.pk),
-                           "chunks": generation.chunk_count}, ensure_ascii=False))
+        _report(stream, {"kind": kind, "chunks_only": True, "generation": str(generation.pk),
+                         "chunks": generation.chunk_count})
         return generation
     call_command("embed_hybrid_index", str(generation.pk), max_inputs=inputs,
                  max_tokens=tokens, batch_size=batch_size,
-                 retry_uncertain=retry_uncertain, stdout=_Writer(stdout))
+                 retry_uncertain=retry_uncertain, stdout=stream)
     generation.refresh_from_db()
     if not generation.embedding_ready:
         raise CommandError("MEDSCAPE_EMBEDDING_INCOMPLETE")
-    return _export(generation, export, stdout, kind)
+    return _export(generation, export, stream, kind)
 
 
-def _export(generation, path, stdout, kind=""):
+def _export(generation, path, stream, kind=""):
     command = COMMANDS.get(kind, "embed_medscape_diseases")
     if not path:
-        stdout(json.dumps({
+        _report(stream, {
             "ready": True, "generation": str(generation.pk),
             "chunks": generation.chunk_count, "index_ready": generation.embedding_ready,
             "next": f"manage.py export_hybrid_vectors {generation.pk} --output <archive.gz>",
-        }, ensure_ascii=False))
+        })
         return generation
     from apps.ai_retrieval.portable_vectors import export_vectors
-    result = export_vectors(generation, path, progress=stdout)
-    stdout(json.dumps({
+    result = export_vectors(generation, path, progress=lambda value: _report(stream, value))
+    _report(stream, {
         "exported": True, "generation": str(generation.pk), **result,
         # The server builds its own chunks from its own database, so it has its
         # own generation id; the archive maps to it by article key and hash.
         "next": f"on the server: manage.py {command} --chunks-only, then "
                 "manage.py import_hybrid_vectors <its generation> --input <archive.gz> --build-index",
-    }, ensure_ascii=False))
+    })
     return generation
 
 
@@ -161,11 +176,10 @@ class MedscapeEmbedCommand(BaseCommand):
     def handle(self, *args, **options):
         if options["limit"] < 0 or not 1 <= options["batch_size"] <= 128:
             raise CommandError("INVALID_ARGUMENTS")
-        write = self.stdout.write
         if options["plan"]:
-            plan(self.kind, options["limit"], write)
+            plan(self.kind, options["limit"], self.stdout)
             return
         embed(self.kind, limit=options["limit"], batch_size=options["batch_size"],
               max_tokens=options["max_tokens"], max_inputs=options["max_inputs"],
               chunks_only=options["chunks_only"], retry_uncertain=options["retry_uncertain"],
-              export=options["export"], stdout=write)
+              export=options["export"], stream=self.stdout)

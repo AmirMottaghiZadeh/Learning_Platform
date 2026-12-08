@@ -137,6 +137,7 @@ class Command(BaseCommand):
                 if generation.built_articles % 50 == 0:
                     self.stdout.write(json.dumps({"built": generation.built_articles,
                         "expected": generation.expected_articles, "chunks": generation.chunk_count}))
+                    self.stdout.flush()
             # Medscape has no separate concept-alias catalog, so the chunk set
             # is the catalog.  This flag only unblocks vector export/import;
             # the live retriever still refuses this generation because it
@@ -151,13 +152,18 @@ class Command(BaseCommand):
             raise
 
     def _dry_run(self, articles, revision):
-        chunks = tokens = articles_without_text = 0
+        chunks = tokens = articles_without_text = scanned = 0
         for article in articles.iterator(chunk_size=20):
             rows = list(chunking.article_chunks(article, uuid.UUID(int=0)))
             if not rows:
                 articles_without_text += 1
             chunks += len(rows)
             tokens += sum(row["token_count"] for row in rows)
+            scanned += 1
+            if scanned % 500 == 0:
+                self.stdout.write(json.dumps({"scanned": scanned, "chunks": chunks, "tokens": tokens}))
+                self.stdout.flush()
         self.stdout.write(json.dumps({"dry_run": True, "revision": revision, "chunks": chunks,
                                       "tokens": tokens, "articles_without_text": articles_without_text},
                                      ensure_ascii=False))
+        self.stdout.flush()
