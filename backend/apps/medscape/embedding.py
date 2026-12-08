@@ -122,9 +122,15 @@ def embed(kind, *, limit=0, batch_size=128, concurrency=4, max_tokens=0, max_inp
         _report(stream, {"kind": kind, "chunks_only": True, "generation": str(generation.pk),
                          "chunks": generation.chunk_count})
         return generation
-    call_command("embed_hybrid_index", str(generation.pk), max_inputs=inputs,
-                 max_tokens=tokens, batch_size=batch_size, concurrency=concurrency,
-                 retry_uncertain=retry_uncertain, stdout=stream)
+    try:
+        call_command("embed_hybrid_index", str(generation.pk), max_inputs=inputs,
+                     max_tokens=tokens, batch_size=batch_size, concurrency=concurrency,
+                     retry_uncertain=retry_uncertain, stdout=stream)
+    except CommandError as exc:
+        if "EMBEDDING_PREVIOUS_REQUEST_UNCERTAIN" in str(exc):
+            raise CommandError(f"{exc} - a previous run was interrupted while a request was in "
+                               "flight. Add --retry-uncertain to send those inputs again.") from None
+        raise
     generation.refresh_from_db()
     if not generation.embedding_ready:
         raise CommandError("MEDSCAPE_EMBEDDING_INCOMPLETE")

@@ -146,40 +146,71 @@ class Command(BaseCommand):
                 generation.save(update_fields=["embedding_tokens_reserved", "embedding_requests_used", "pending_embedding_inputs"])
                 stage = "embedding"
                 futures = {}
+
+                def consume(future):
+                    nonlocal paid_inputs
+                    remaining, unique = futures[future]
+                    values, metadata = future.result()
+                    by_hash = dict(zip((row.input_hash for row in unique), values))
+                    store(remaining, [by_hash[row.input_hash] for row in remaining])
+                    paid_inputs += len(unique)
+                    self.stdout.write(json.dumps({"paid_inputs":paid_inputs, "reused_inputs":reused_inputs,
+                        "cumulative_tokens_reserved":generation.embedding_tokens_reserved,
+                        "generation":str(generation.pk), "stored_vectors":stored_vectors,
+                        "expected_vectors":generation.chunk_count,
+                        "elapsed_seconds":round(time.monotonic()-started,1), **metadata,
+                        "computed_inputs":paid_inputs,"paid_inputs":0 if local else paid_inputs}))
+
+                def release_unsent():
+                    """Requests that never started were never sent: give their
+                    reservation back and stop treating them as pending."""
+                    refunded, unsent, requests = 0, set(), 0
+                    for future, (_, unique) in futures.items():
+                        if future.cancel():
+                            refunded += sum(row.token_count for row in unique)
+                            unsent |= {row.input_hash for row in unique}
+                            requests += 1
+                    if refunded:
+                        generation.embedding_tokens_reserved -= refunded
+                        generation.embedding_requests_used -= requests
+                        generation.pending_embedding_inputs = [
+                            h for h in generation.pending_embedding_inputs if h not in unsent]
+                        generation.save(update_fields=["embedding_tokens_reserved",
+                            "embedding_requests_used", "pending_embedding_inputs"])
+
+                interrupted = False
                 with ThreadPoolExecutor(max_workers=concurrency) as pool:
                     for remaining, unique in admitted:
                         futures[pool.submit(embeddings.embed,
                             [row.embedding_input for row in unique])] = (remaining, unique)
                     try:
                         for future in as_completed(futures):
-                            remaining, unique = futures[future]
-                            values, metadata = future.result()
-                            by_hash = dict(zip((row.input_hash for row in unique), values))
-                            store(remaining, [by_hash[row.input_hash] for row in remaining])
-                            paid_inputs += len(unique)
-                            self.stdout.write(json.dumps({"paid_inputs":paid_inputs, "reused_inputs":reused_inputs,
-                                "cumulative_tokens_reserved":generation.embedding_tokens_reserved,
-                                "generation":str(generation.pk), "stored_vectors":stored_vectors,
-                                "expected_vectors":generation.chunk_count,
-                                "elapsed_seconds":round(time.monotonic()-started,1), **metadata,
-                                "computed_inputs":paid_inputs,"paid_inputs":0 if local else paid_inputs}))
+                            consume(future)
+                    except KeyboardInterrupt:
+                        interrupted = True
                     except BaseException:
-                        # Requests that never started were never sent: give back
-                        # their reservation and stop treating them as pending.
-                        refunded, unsent = 0, set()
-                        for future, (_, unique) in futures.items():
-                            if future.cancel():
-                                refunded += sum(row.token_count for row in unique)
-                                unsent |= {row.input_hash for row in unique}
-                        if refunded:
-                            generation.embedding_tokens_reserved -= refunded
-                            generation.embedding_requests_used -= sum(
-                                1 for future in futures if future.cancelled())
-                            generation.pending_embedding_inputs = [
-                                h for h in generation.pending_embedding_inputs if h not in unsent]
-                            generation.save(update_fields=["embedding_tokens_reserved",
-                                "embedding_requests_used", "pending_embedding_inputs"])
+                        release_unsent()
                         raise
+                    if interrupted:
+                        # Ctrl-C means "stop after what is already in flight".
+                        # Those requests may be charged, so keep their results
+                        # instead of leaving an uncertain reservation behind.
+                        release_unsent()
+                        for future in futures:
+                            if future.cancelled():
+                                continue
+                            try:
+                                consume(future)
+                            except BaseException:
+                                # A request interrupted mid-flight may still
+                                # have been charged; it stays pending.
+                                pass
+                        self.stdout.write(json.dumps({"interrupted":True,
+                            "generation":str(generation.pk),"stored_vectors":stored_vectors,
+                            "expected_vectors":generation.chunk_count,
+                            "cumulative_tokens_reserved":generation.embedding_tokens_reserved,
+                            "resume":"run the same command again"}))
+                        return
             stage = "index"
             disk_guard()
             sources.check(generation)

@@ -92,6 +92,27 @@ class NativeVectorTests(TransactionTestCase):
                 call_command("embed_hybrid_index", str(self.generation.pk), max_inputs=3, max_tokens=100, stdout=StringIO())
         paid.assert_called_once()
 
+    def test_interrupt_keeps_the_requests_already_in_flight(self):
+        calls, lock = [], threading.Lock()
+        def embed_or_interrupt(texts):
+            with lock:
+                calls.append(texts)
+                nth = len(calls)
+            if nth == 2:
+                raise KeyboardInterrupt
+            return [[1, 0, 0] for _ in texts], {}
+        output = StringIO()
+        with patch.object(embeddings, "embed", side_effect=embed_or_interrupt):
+            call_command("embed_hybrid_index", str(self.generation.pk), max_inputs=3, max_tokens=100,
+                         batch_size=1, concurrency=3, stdout=output)
+        self.assertIn('"interrupted": true', output.getvalue())
+        self.assertEqual(vectors.count(self.generation, self.profile["id"]), 2)
+        self.generation.refresh_from_db()
+        self.assertFalse(self.generation.embedding_ready)
+        self.assertEqual(self.generation.embedding_requests_used, 3)
+        # Only the interrupted request is uncertain; the others are stored.
+        self.assertEqual(len(self.generation.pending_embedding_inputs), 1)
+
     def test_concurrent_requests_share_one_budget_and_store_every_batch(self):
         sent, lock = [], threading.Lock()
         def slow(texts):
