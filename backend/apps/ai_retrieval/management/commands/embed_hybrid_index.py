@@ -8,7 +8,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from apps.ai_lab.provider import ProviderError
 from apps.ai_lab.transport_pool import pooled
-from apps.ai_retrieval import embeddings, indexing, vectors
+from apps.ai_retrieval import embeddings, indexing, sources, vectors
 from apps.ai_retrieval.models import RetrievalGeneration
 
 
@@ -48,13 +48,9 @@ class Command(BaseCommand):
             if options["activate"] and generation.scope != "full":
                 raise ProviderError("PARTIAL_INDEX_CANNOT_ACTIVATE")
             lock = indexing.reference_index.acquire_build_lock("hybrid-embed:" + str(generation.pk))
-            stamp = indexing.reference_index.source_stamp()
-            def validate_source():
-                if (generation.source_identity != stamp.identity or generation.source_revision != stamp.revision
-                        or generation.source_generation != indexing.reference_index.active_generation(stamp)
-                        or indexing.reference_index.source_stamp() != stamp):
-                    raise ProviderError("REFERENCE_INDEX_STALE")
-            validate_source()
+            # The generation is checked against its own source (UpToDate or
+            # Medscape), not always the UpToDate snapshot.
+            sources.check(generation)
             profile = vectors._configuration(generation)
             vectors.ensure_schema()
             local = profile.get("backend") == "onnx"
@@ -77,7 +73,7 @@ class Command(BaseCommand):
                         "cumulative_tokens_reserved":generation.embedding_tokens_reserved}))
                     return
                 disk_guard()
-                validate_source()
+                sources.check(generation)
                 vectors._configuration(generation)
                 rows = vectors.missing(generation, profile["id"], options["batch_size"], after_id=after_id)
                 # Respect the adapter's total-input ceiling even for batches
@@ -134,7 +130,7 @@ class Command(BaseCommand):
                     "computed_inputs":paid_inputs,"paid_inputs":0 if local else paid_inputs}))
             stage = "index"
             disk_guard()
-            validate_source()
+            sources.check(generation)
             if vectors.count(generation, profile["id"]) != generation.chunk_count:
                 raise ProviderError("HYBRID_EMBEDDINGS_INCOMPLETE")
             self.stdout.write(json.dumps({"stage":"hnsw", "generation":str(generation.pk),

@@ -1,4 +1,5 @@
 import gzip
+from hashlib import sha256
 from io import StringIO
 import json
 from pathlib import Path
@@ -142,6 +143,21 @@ class PortableVectorTests(TransactionTestCase):
         with override_settings(AI_LAB_EMBEDDING_DIMENSIONS=4):
             with self.assertRaisesMessage(ProviderError,"VECTOR_ARCHIVE_PROFILE_OR_CORPUS_MISMATCH"):
                 portable.import_vectors(target,self.path)
+
+    def test_archive_from_another_gateway_host_imports_into_the_same_vector_space(self):
+        self.archive();target=self.target()
+        lines=gzip.decompress(self.path.read_bytes()).splitlines()
+        header=json.loads(lines[0])
+        # Same model, dimensions and normalization behind a different hostname:
+        # the local .app gateway and the server's .ir gateway are one space.
+        header["profile"]={**header["profile"],"base_url":"https://api.gapgpt.app/v1","id":"f"*64}
+        body=[json.dumps(header).encode()]+lines[1:-1]
+        digest=sha256(b"".join(line+b"\n" for line in body)).hexdigest()
+        footer=json.dumps({"end":3,"sha256":digest}).encode()
+        self.path.write_bytes(gzip.compress(b"".join(line+b"\n" for line in body+[footer])))
+        result=portable.import_vectors(target,self.path)
+        self.assertEqual(result["imported"],3)
+        self.assertEqual(result["payload_sha256"],digest)
 
     def test_skip_verify_scans_once_and_resumes_without_decoding_existing_vector_values(self):
         exported=self.archive();target=self.target()

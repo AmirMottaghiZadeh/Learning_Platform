@@ -13,7 +13,7 @@ from django.db import connections, transaction
 from django.db.models import Q
 
 from apps.ai_lab.provider import ProviderError
-from . import embeddings, indexing, vectors
+from . import embeddings, indexing, sources, vectors
 from .models import RetrievalHead, SearchChunk
 
 FORMAT = "pharmenta-vectors-v1"
@@ -21,11 +21,9 @@ MAX_LINE = 131072
 
 
 def _source(generation):
-    stamp = indexing.reference_index.source_stamp()
-    if (generation.status != "ready" or not generation.catalog_ready or not generation.chunk_count
-            or generation.source_identity != stamp.identity or generation.source_revision != stamp.revision
-            or generation.source_generation != indexing.reference_index.active_generation(stamp)):
+    if generation.status != "ready" or not generation.catalog_ready or not generation.chunk_count:
         raise ProviderError("REFERENCE_INDEX_STALE")
+    sources.check(generation)
     if generation.pending_embedding_inputs:
         raise ProviderError("EMBEDDING_PREVIOUS_REQUEST_UNCERTAIN")
 
@@ -129,8 +127,12 @@ def _scan(generation, path, profile, batch_size, consume, progress, prepare=lamb
     count, digest = 0, sha256()
     with gzip.open(path, "rb") as stream:
         raw, header = _read(stream)
+        # The archive may have been produced on another host (local .app
+        # gateway, server .ir gateway).  Those endpoints share a vector space,
+        # so compare the space, not the exact profile dictionary.
         if (not isinstance(header, dict) or header.get("format") != FORMAT
-                or header.get("profile") != profile or header.get("chunks") != generation.chunk_count
+                or embeddings.vector_space(header.get("profile")) != embeddings.vector_space(profile)
+                or header.get("chunks") != generation.chunk_count
                 or header.get("chunker_version") != generation.chunker_version
                 or header.get("scope") != generation.scope):
             raise ProviderError("VECTOR_ARCHIVE_PROFILE_OR_CORPUS_MISMATCH")

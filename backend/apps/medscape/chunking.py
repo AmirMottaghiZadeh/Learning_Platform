@@ -16,14 +16,16 @@ import uuid
 from apps.ai_retrieval.chunking import TARGET_TOKENS, token_count
 
 CHUNKER_VERSION = "medscape-sections-v1"
-# Medscape source ids are slugs up to 73 characters, while the chunk table
-# keys an article by 32.  The local primary key is stable across re-imports
-# (the importer upserts by slug), so it is the short, readable key.
+# The chunk table keys an article by 32 characters, while Medscape slugs run
+# up to 73.  The key is derived from the unique slug rather than the row id so
+# that the same article gets the same key in the local and the production
+# database: an embedding archive built locally then imports by key.
 SOURCE_PREFIX = "md"
+SOURCE_KEY_HEX = 24
 
 
 def source_id(article):
-    return f"{SOURCE_PREFIX}{article.pk}"
+    return f"{SOURCE_PREFIX}{sha256(str(article.slug).encode()).hexdigest()[:SOURCE_KEY_HEX]}"
 
 
 def _block_text(block):
