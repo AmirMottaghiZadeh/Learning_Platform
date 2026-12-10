@@ -69,6 +69,11 @@ class NativeVectorTests(TransactionTestCase):
         self.assertEqual(result, [self.rows[1].pk, self.rows[2].pk])
         self.assertEqual(len(vectors.reuse(self.profile["id"], [r.input_hash for r in self.rows])), 3)
 
+    def test_remaining_tokens_counts_only_chunks_without_a_vector(self):
+        self.assertEqual(vectors.remaining_tokens(self.generation, self.profile["id"]), 30)
+        vectors.store(self.generation, self.profile, self.rows[:2], [[1, 0, 0], [0, 1, 0]])
+        self.assertEqual(vectors.remaining_tokens(self.generation, self.profile["id"]), 10)
+
     def test_scoped_vector_rank_cannot_return_a_closer_unrelated_article(self):
         self.rows[1].source_id="20"
         self.rows[1].save(update_fields=["source_id"])

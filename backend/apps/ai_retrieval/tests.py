@@ -35,6 +35,20 @@ class ChunkingTests(SimpleTestCase):
                             self.paragraph(3, "Second context."), self.paragraph(4, "Other section.", section=2)])
         self.assertEqual([row["block_ids"] for row in rows], [[1], [3], [4]])
 
+    def test_brand_name_sections_are_never_chunked(self):
+        rows = self.chunks([
+            self.paragraph(1, "Usual adult dose.", path=("Dosing: Adult", "Hypertension")),
+            self.paragraph(2, "Acetaminophen: many countries.", section=2,
+                           path=("International Brand Names",)),
+            self.paragraph(3, "Brand names in the United States.", section=3,
+                           path=("Drug information", "Brand Names: US")),
+            self.paragraph(4, "Monitoring after the first week.", section=4,
+                           path=("Monitoring",))])
+        self.assertEqual([row["block_ids"] for row in rows], [[1], [4]])
+        self.assertTrue(chunking.brand_section("Brand Names: International"))
+        self.assertTrue(chunking.brand_section("Dosing", ("International Brand Names",)))
+        self.assertFalse(chunking.brand_section("Dosing: Adult", ("Dosing: Adult", "Hypertension")))
+
     def test_long_block_is_not_truncated_and_hash_changes_with_context(self):
         text = "Original dose and qualifier. " * 1000
         row = self.chunks([self.paragraph(1, text)])[0]

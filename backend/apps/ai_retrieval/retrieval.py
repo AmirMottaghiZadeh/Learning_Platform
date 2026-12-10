@@ -31,7 +31,7 @@ from apps.uptodate import services as uptodate
 from apps.uptodate.search_catalog import SearchCatalog, normalize
 from . import embeddings, evidence, indexing, regimens, vectors
 from .models import RetrievalHead, SearchAlias, SearchChunk
-from .chunking import token_count
+from .chunking import BRAND_DB_PATTERN, token_count
 from .query_terms import query_text
 from .scope import SourceScope
 
@@ -308,7 +308,9 @@ class HybridRetriever:
         if connections[indexing.alias()].vendor != "postgresql":
             raise ProviderError("HYBRID_REQUIRES_POSTGRESQL")
         count = settings.AI_LAB_HYBRID_CANDIDATES
-        base = SearchChunk.objects.filter(generation=self.generation)
+        base = (SearchChunk.objects.filter(generation=self.generation)
+                .annotate(brand_path=Cast("heading_path", TextField()))
+                .exclude(Q(heading__iregex=BRAND_DB_PATTERN) | Q(brand_path__iregex=BRAND_DB_PATTERN)))
         scoped = settings.AI_LAB_TAG_SCOPED_SEARCH and self.scope.established
         if scoped:
             base = base.filter(source_id__in=self.scope.ids)

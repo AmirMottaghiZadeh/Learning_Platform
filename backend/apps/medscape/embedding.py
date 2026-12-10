@@ -21,7 +21,7 @@ from io import StringIO
 from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
 
-from apps.ai_retrieval import indexing
+from apps.ai_retrieval import indexing, vectors
 from apps.ai_retrieval.models import RetrievalGeneration
 
 KINDS = {"disease": "diseases and conditions", "guideline": "guidelines"}
@@ -106,7 +106,12 @@ def embed(kind, *, limit=0, batch_size=128, concurrency=4, max_tokens=0, max_inp
     # guesses: no chunk costs more than its own token count, and there are
     # never more paid inputs than chunks.  --max-tokens / --max-inputs lower
     # them for a trial run.
-    tokens = max_tokens or generation.embedding_tokens
+    # A retried or interrupted run reserves its tokens again, so the ceiling
+    # has to cover what is already reserved plus what is still missing; the
+    # static corpus total would stop the last batches of a resumed run.
+    profile = vectors._configuration(generation)
+    remaining = vectors.remaining_tokens(generation, profile["id"])
+    tokens = max_tokens or (generation.embedding_tokens_reserved + remaining)
     inputs = max_inputs or generation.chunk_count
     _report(stream, {
         "kind": kind, "corpus": KINDS[kind], "generation": str(generation.pk),
@@ -117,6 +122,7 @@ def embed(kind, *, limit=0, batch_size=128, concurrency=4, max_tokens=0, max_inp
         "estimated_embedding_cost": manifest.get("estimated_embedding_cost"),
         "rate_per_million": manifest.get("rate_per_million"),
         "max_inputs": inputs, "max_tokens": tokens,
+        "tokens_reserved": generation.embedding_tokens_reserved, "tokens_remaining": remaining,
     })
     if chunks_only:
         _report(stream, {"kind": kind, "chunks_only": True, "generation": str(generation.pk),

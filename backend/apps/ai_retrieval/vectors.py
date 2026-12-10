@@ -5,6 +5,7 @@ import uuid
 from django.db import connections, transaction
 from apps.ai_lab.provider import ProviderError
 from . import embeddings, indexing
+from .chunking import BRAND_DB_PATTERN
 
 TABLE = "ai_retrieval_chunk_vector"
 
@@ -64,6 +65,21 @@ def count(generation, profile_id):
     with connections[indexing.alias()].cursor() as cursor:
         cursor.execute(f"SELECT count(*) FROM {TABLE} WHERE generation_id=%s AND profile_id=%s", [generation.pk, profile_id])
         return cursor.fetchone()[0]
+
+
+def remaining_tokens(generation, profile_id):
+    """Tokens still to pay for: chunks with no vector in this profile.
+
+    A run that is interrupted and retried reserves its tokens again, so the
+    cumulative reservation can pass the exact total of the corpus while work
+    is still missing.  A budget ceiling must cover that, not the static total.
+    """
+    with connections[indexing.alias()].cursor() as cursor:
+        cursor.execute(f"SELECT coalesce(sum(c.token_count),0) FROM ai_retrieval_searchchunk c "
+                       f"WHERE c.generation_id=%s AND NOT EXISTS "
+                       f"(SELECT 1 FROM {TABLE} v WHERE v.chunk_id=c.id AND v.profile_id=%s)",
+                       [generation.pk, profile_id])
+        return int(cursor.fetchone()[0] or 0)
 
 
 def missing(generation, profile_id, limit, *, after_id=None):
@@ -146,9 +162,11 @@ def search(generation, vector, limit, *, audience="general", source_ids=None):
                 cursor.execute(f"WITH scoped AS MATERIALIZED (SELECT v.chunk_id,v.embedding FROM {TABLE} v "
                     "JOIN ai_retrieval_searchchunk c ON c.id=v.chunk_id "
                     "WHERE v.generation_id=%s AND v.profile_id=%s AND c.generation_id=%s "
-                    "AND c.audience<>%s AND c.source_id=ANY(%s)) SELECT chunk_id FROM scoped "
+                    "AND c.audience<>%s AND c.source_id=ANY(%s) "
+                    "AND c.heading !~* %s AND c.heading_path::text !~* %s) SELECT chunk_id FROM scoped "
                     f"ORDER BY embedding::vector({configuration['dimensions']}) <=> %s::vector({configuration['dimensions']}) LIMIT %s",
-                    [generation.pk,configuration["id"],generation.pk,excluded,list(source_ids),value,limit])
+                    [generation.pk,configuration["id"],generation.pk,excluded,list(source_ids),
+                     BRAND_DB_PATTERN,BRAND_DB_PATTERN,value,limit])
             else:
                 cursor.execute("SET LOCAL hnsw.ef_search = 120")
                 cursor.execute("SELECT extversion FROM pg_extension WHERE extname='vector'")
@@ -157,6 +175,7 @@ def search(generation, vector, limit, *, audience="general", source_ids=None):
                     cursor.execute("SET LOCAL hnsw.iterative_scan = 'strict_order'")
                 cursor.execute(f"SELECT v.chunk_id FROM {TABLE} v JOIN ai_retrieval_searchchunk c ON c.id=v.chunk_id "
                            "WHERE v.generation_id=%s AND v.profile_id=%s AND c.audience<>%s "
+                           "AND c.heading !~* %s AND c.heading_path::text !~* %s "
                            f"ORDER BY v.embedding::vector({configuration['dimensions']}) <=> %s::vector({configuration['dimensions']}) LIMIT %s",
-                           [generation.pk, configuration["id"], excluded, value, limit])
+                           [generation.pk, configuration["id"], excluded, BRAND_DB_PATTERN, BRAND_DB_PATTERN, value, limit])
             return [row[0] for row in cursor.fetchall()]
