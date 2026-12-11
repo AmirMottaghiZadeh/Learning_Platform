@@ -1,6 +1,7 @@
 from django.urls import path
 
 from .views import (
+    McqaTreeView,
     QuizAnswerView,
     QuizFinishView,
     QuizOverviewView,
@@ -11,6 +12,7 @@ from .views import (
 
 urlpatterns = [
     path("quiz/overview/", QuizOverviewView.as_view(), name="quiz-overview"),
+    path("quiz/mcqa/tree/", McqaTreeView.as_view(), name="quiz-mcqa-tree"),
     path("quiz/preview/", QuizPreviewView.as_view(), name="quiz-preview"),
     path("quiz/start/", QuizStartView.as_view(), name="quiz-start"),
     path("quiz/<int:session_id>/answer/", QuizAnswerView.as_view(), name="quiz-answer"),

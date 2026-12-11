@@ -1,4 +1,4 @@
-from django.test import TestCase
+from django.test import TestCase, override_settings
 
 from .models import McqaQuestion, QuizQuestion, QuizSession
 
@@ -245,3 +245,54 @@ class McqaImportTests(TestCase):
         with self.assertRaises(CommandError):
             call_command("import_mcqa_db", source=str(bad))
         self.assertEqual(McqaQuestion.objects.count(), 1)
+
+
+@override_settings(ROOT_URLCONF="apps.quiz.urls")
+class McqaTreeTests(TestCase):
+    def setUp(self):
+        from django.contrib.auth import get_user_model
+        from rest_framework.test import APIClient
+
+        from apps.drugs.models import AtcCategory, AtcCode, Ingredient
+
+        for code, name in {"C07": "Beta blockers", "C03": "Diuretics", "C09": "ACE inhibitors"}.items():
+            AtcCategory.objects.get_or_create(
+                code=code, defaults={"name_en": name, "name_fa": name, "level": 2}
+            )
+        beta = Ingredient.objects.create(name="metoprolol", rxcui="2001", slug="metoprolol-2001")
+        beta.atc_codes.add(AtcCode.objects.create(code="C07AB02", name="metoprolol"))
+        diuretic = Ingredient.objects.create(name="furosemide", rxcui="2002", slug="furosemide-2002")
+        diuretic.atc_codes.add(AtcCode.objects.create(code="C03CA01", name="furosemide"))
+
+        for index, atc in enumerate(("C07", "C07", "C03", "")):
+            McqaQuestion.objects.create(
+                uid=f"medmcqa:train:{index}", question_fa="سؤال",
+                options_fa=["a", "b", "c", "d"], correct_index=0, atc_l2=atc,
+            )
+
+        self.client = APIClient()
+        self.user = get_user_model().objects.create_user(username="u", email="u@e.com", password="x")
+        self.client.force_authenticate(self.user)
+
+    def _subgroups(self):
+        res = self.client.get("/quiz/mcqa/tree/")
+        self.assertEqual(res.status_code, 200, res.data)
+        return {sub["code"]: sub for group in res.data["groups"] for sub in group["subgroups"]}
+
+    def test_tree_lists_only_chapters_with_questions(self):
+        groups = self.client.get("/quiz/mcqa/tree/").data["groups"]
+        subgroups = {sub["code"]: sub for group in groups for sub in group["subgroups"]}
+        self.assertEqual(subgroups["C07"]["question_count"], 2)
+        self.assertEqual(subgroups["C03"]["question_count"], 1)
+        self.assertNotIn("C09", subgroups)
+        general = [group for group in groups if group["code"] == "general-pharmacology"]
+        self.assertEqual(len(general), 1)
+        self.assertEqual(general[0]["subgroups"][0]["question_count"], 1)
+
+    def test_locked_chapter_is_flagged(self):
+        from unittest.mock import patch
+
+        with patch("apps.quiz.views.is_content_locked", side_effect=lambda user, scope, value: value == "C03"):
+            subgroups = self._subgroups()
+        self.assertTrue(subgroups["C03"]["locked"])
+        self.assertFalse(subgroups["C07"]["locked"])

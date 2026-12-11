@@ -66,3 +66,14 @@ def require_atc_content(request, atc_code):
 def require_topic_content(request, topic_key):
     """A study topic's content, fenced by its category."""
     _require_content(request, SCOPE_TOPIC_CATEGORY, _TOPIC_CATEGORY.get(topic_key, ""))
+
+
+def is_content_locked(user, scope_type: str, value: str) -> bool:
+    """Whether a content feature fences this content off for `user` -- the
+    read-only counterpart of `_require_content`, for listings that mark a
+    branch instead of refusing the request."""
+    if user is None or not user.is_authenticated or user.is_staff:
+        return False
+    if not config.current().enforcement:
+        return False
+    return bool(services.content_lock(user, scope_type, value))

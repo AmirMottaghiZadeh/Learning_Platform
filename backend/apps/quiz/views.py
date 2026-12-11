@@ -2,6 +2,7 @@ import random
 from collections import defaultdict
 
 from django.db import transaction
+from django.db.models import Count
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework.permissions import IsAuthenticated
@@ -9,8 +10,15 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.core.exceptions import PlatformAPIError
-from apps.billing.enforcement import require_atc_content, require_feature, require_topic_content
+from apps.billing.catalog import SCOPE_ATC_PREFIX
+from apps.billing.enforcement import (
+    is_content_locked,
+    require_atc_content,
+    require_feature,
+    require_topic_content,
+)
 from apps.lessons.data.study_topics import STUDY_TOPICS
+from apps.lessons.selectors import lesson_groups
 from apps.progress.services import (
     XP_PER_CORRECT_ANSWER,
     bump_mistake,
@@ -21,7 +29,7 @@ from apps.progress.services import (
 
 from .bank_selectors import preview_selection, sample_bank_questions
 from .mastery_selectors import best_score_pct_for_topic, topic_mastery_map, weak_topics_count
-from .models import BankQuestion, DRUG_SESSION_CATEGORY, FIELD_META, QuizAnswer, QuizQuestion, QuizSession
+from .models import BankQuestion, DRUG_SESSION_CATEGORY, FIELD_META, McqaQuestion, QuizAnswer, QuizQuestion, QuizSession
 from .serializers import (
     QuizAnswerInSerializer,
     QuizAnswerOutSerializer,
@@ -33,6 +41,9 @@ from .serializers import (
 )
 
 _VALID_TOPIC_KEYS = {t["key"] for t in STUDY_TOPICS}
+
+# The tree's synthetic topic for questions whose text names no known drug.
+GENERAL_TOPIC_KEY = "general-pharmacology"
 
 
 def _questions_from_bank(session, picked):
@@ -69,6 +80,57 @@ class QuizOverviewView(APIView):
             "weak_topics_count": weak_topics_count(request.user),
             "mastery": topic_mastery_map(request.user),
         })
+
+
+class McqaTreeView(APIView):
+    """The chapter tree for the MedMCQA quiz box: the same category -> topic
+    -> ATC chapter taxonomy the lessons use, trimmed to chapters that hold
+    questions, plus one topic for questions that name no known drug."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        counts = dict(
+            McqaQuestion.objects.exclude(atc_l2="")
+            .values_list("atc_l2")
+            .annotate(total=Count("id"))
+        )
+        groups = []
+        for group in lesson_groups(user=None):
+            subgroups = [
+                {
+                    **subgroup,
+                    "question_count": counts[subgroup["code"]],
+                    "locked": is_content_locked(
+                        request.user, SCOPE_ATC_PREFIX, subgroup["code"]
+                    ),
+                }
+                for subgroup in group["subgroups"]
+                if counts.get(subgroup["code"])
+            ]
+            if subgroups:
+                groups.append({**group, "subgroups": subgroups})
+
+        general = McqaQuestion.objects.filter(atc_l2="").count()
+        if general:
+            groups.append({
+                "code": GENERAL_TOPIC_KEY,
+                "name_fa": "فارماکولوژی عمومی",
+                "name_en": "General pharmacology",
+                "category_code": "misc",
+                "category_name_fa": "متفرقه",
+                "category_name_en": "Miscellaneous",
+                "subgroups": [{
+                    "code": "",
+                    "name_fa": "فارماکولوژی عمومی",
+                    "name_en": "General pharmacology",
+                    "total": 0,
+                    "done": 0,
+                    "question_count": general,
+                    "locked": False,
+                }],
+            })
+        return Response({"groups": groups})
 
 
 class QuizPreviewView(APIView):
