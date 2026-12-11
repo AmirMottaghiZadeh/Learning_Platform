@@ -88,3 +88,91 @@ class McqaMatchingTests(TestCase):
             correct_index=0, matcher=self.matcher, l2_frequency=self.freq,
         )
         self.assertEqual((r.atc_l2, r.match_kind, r.drug_names), ("", "none", ()))
+
+
+class McqaBuildTests(TestCase):
+    def setUp(self):
+        import json
+        import sqlite3
+        import tempfile
+        from pathlib import Path
+
+        from apps.drugs.models import AtcCode, Ingredient
+
+        ing = Ingredient.objects.create(name="phenytoin", rxcui="1001", slug="phenytoin-1001")
+        ing.atc_codes.add(AtcCode.objects.create(code="N03AB02", name="phenytoin"))
+        ing2 = Ingredient.objects.create(name="ethosuximide", rxcui="1002", slug="ethosuximide-1002")
+        ing2.atc_codes.add(AtcCode.objects.create(code="N03AD01", name="ethosuximide"))
+
+        self.tmp = Path(tempfile.mkdtemp())
+        self.questions = self.tmp / "questions.db"
+        self.translations = self.tmp / "translations.db"
+        self.raw = self.tmp / "raw"
+        self.out = self.tmp / "out"
+        self.raw.mkdir()
+
+        q = sqlite3.connect(self.questions)
+        q.executescript("""
+            CREATE TABLE questions (
+              uid TEXT PRIMARY KEY, source TEXT, source_id TEXT, split TEXT,
+              question TEXT, option_a TEXT, option_b TEXT, option_c TEXT, option_d TEXT,
+              correct INTEGER, answer_text TEXT, explanation TEXT, subject TEXT, topic TEXT,
+              choice_type TEXT, meta TEXT, is_pharmacology INTEGER, labelled INTEGER
+            );
+        """)
+        rows = [
+            ("medmcqa:train:1", "a", "The drug used in petit mal is", "Phenytoin", "Ethosuximide", "x", "y", 1),
+            ("medmcqa:train:2", "b", "Untranslated question", "a", "b", "c", "d", 1),
+            ("medmcqa:train:3", "c", "No raw key", "a", "b", "c", "d", 1),
+            ("medmcqa:train:4", "d", "Surgery question", "a", "b", "c", "d", 0),
+        ]
+        for uid, source_id, question, a, b, c, d, pharm in rows:
+            q.execute(
+                "insert into questions values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (uid, "medmcqa", source_id, "train", question, a, b, c, d,
+                 2, b, "", "Pharmacology", "", "single", None, pharm, 1),
+            )
+        q.commit()
+        q.close()
+
+        t = sqlite3.connect(self.translations)
+        t.executescript("""
+            CREATE TABLE translations (
+              uid TEXT PRIMARY KEY, model TEXT, question_fa TEXT,
+              option_a_fa TEXT, option_b_fa TEXT, option_c_fa TEXT, option_d_fa TEXT,
+              tokens_in INTEGER, tokens_out INTEGER, translated_at TEXT
+            );
+        """)
+        for uid in ("medmcqa:train:1", "medmcqa:train:3"):
+            t.execute("insert into translations values (?,?,?,?,?,?,?,?,?,?)",
+                      (uid, "m", "ترجمه", "الف", "ب", "ج", "د", 1, 1, "now"))
+        t.commit()
+        t.close()
+
+        with (self.raw / "train.json").open("w") as f:
+            f.write(json.dumps({"id": "a", "cop": 3, "exp": "Ethosuximide is first line."}) + "\n")
+            f.write(json.dumps({"id": "b", "cop": 1, "exp": ""}) + "\n")
+        (self.raw / "dev.json").write_text("")
+
+    def test_build_uses_raw_cop_and_skips_untranslated_or_unkeyed(self):
+        import sqlite3
+
+        from django.core.management import call_command
+
+        call_command(
+            "build_mcqa_pharm_db", questions=str(self.questions),
+            translations=str(self.translations), raw_dir=str(self.raw), out=str(self.out),
+        )
+        path = self.out / "mcqa_pharm.db"
+        conn = sqlite3.connect(path)
+        rows = conn.execute(
+            "select uid, correct_index, atc_l2, question_fa, explanation_en from question"
+        ).fetchall()
+        self.assertEqual(len(rows), 1)
+        uid, correct_index, atc_l2, question_fa, explanation = rows[0]
+        self.assertEqual(uid, "medmcqa:train:1")
+        self.assertEqual(correct_index, 2)  # cop=3 (one-based) -> index 2
+        self.assertEqual(atc_l2, "N03")
+        self.assertEqual(question_fa, "ترجمه")
+        self.assertEqual(explanation, "Ethosuximide is first line.")
+        self.assertEqual(conn.execute("select value from meta where key='count.question'").fetchone()[0], "1")
