@@ -176,3 +176,72 @@ class McqaBuildTests(TestCase):
         self.assertEqual(question_fa, "ترجمه")
         self.assertEqual(explanation, "Ethosuximide is first line.")
         self.assertEqual(conn.execute("select value from meta where key='count.question'").fetchone()[0], "1")
+
+
+class McqaImportTests(TestCase):
+    def _write_file(self, path, uids, count_override=None):
+        from apps.core import reference_db
+        from apps.quiz import mcqa_reference
+
+        question_rows = [
+            {
+                "uid": uid, "question_fa": "سؤال", "options_fa": ["الف", "ب", "ج", "د"],
+                "options_en": ["a", "b", "c", "d"], "correct_index": 1,
+                "question_en": "question", "explanation_en": "because",
+                "source_topic": "", "atc_l2": "C01", "drug_names": ["x"],
+                "match_kind": "stem",
+            }
+            for uid in uids
+        ]
+        with reference_db.writing(path, mcqa_reference.DATASET) as conn:
+            written = mcqa_reference.export_rows(conn, question_rows)
+            reference_db.record_counts(
+                conn, {"question": written if count_override is None else count_override}
+            )
+
+    def test_import_is_idempotent_and_prunes(self):
+        import tempfile
+        from pathlib import Path
+
+        from django.core.management import call_command
+
+        from .models import McqaQuestion
+
+        tmp = Path(tempfile.mkdtemp())
+        two = tmp / "two.db"
+        one = tmp / "one.db"
+        self._write_file(two, ["medmcqa:train:1", "medmcqa:train:2"])
+        self._write_file(one, ["medmcqa:train:1"])
+
+        call_command("import_mcqa_db", source=str(two))
+        call_command("import_mcqa_db", source=str(two))
+        self.assertEqual(McqaQuestion.objects.count(), 2)
+        row = McqaQuestion.objects.get(uid="medmcqa:train:1")
+        self.assertEqual(row.correct_index, 1)
+        self.assertEqual(row.drug_names, ["x"])
+
+        call_command("import_mcqa_db", source=str(one), prune=True)
+        self.assertEqual(
+            list(McqaQuestion.objects.order_by("uid").values_list("uid", flat=True)),
+            ["medmcqa:train:1"],
+        )
+
+    def test_bad_row_count_aborts_and_keeps_existing_rows(self):
+        import tempfile
+        from pathlib import Path
+
+        from django.core.management import call_command
+        from django.core.management.base import CommandError
+
+        from .models import McqaQuestion
+
+        tmp = Path(tempfile.mkdtemp())
+        good = tmp / "good.db"
+        bad = tmp / "bad.db"
+        self._write_file(good, ["medmcqa:train:1"])
+        self._write_file(bad, ["medmcqa:train:1", "medmcqa:train:2"], count_override=5)
+
+        call_command("import_mcqa_db", source=str(good))
+        with self.assertRaises(CommandError):
+            call_command("import_mcqa_db", source=str(bad))
+        self.assertEqual(McqaQuestion.objects.count(), 1)

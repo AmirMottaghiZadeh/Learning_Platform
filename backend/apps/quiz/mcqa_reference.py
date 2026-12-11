@@ -9,6 +9,8 @@ too high. `build_mcqa_pharm_db` takes the key from the raw `cop` (one-based)
 and stores it zero-based here.
 """
 
+from django.core.management.base import CommandError
+
 from apps.core.reference_db import dumps, expected_count, loads, record_counts, rows
 
 from .models import McqaQuestion
@@ -87,7 +89,7 @@ def load(conn, meta, *, prune=False, log=print):
 
     expected = expected_count(meta, "question")
     if expected is not None and len(seen) != expected:
-        raise RuntimeError(
+        raise CommandError(
             f"Read {len(seen)} questions but the file says {expected}; it may be damaged."
         )
 
