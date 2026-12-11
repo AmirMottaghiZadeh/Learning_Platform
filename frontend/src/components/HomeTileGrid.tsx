@@ -26,7 +26,7 @@ export const CLINICAL_TILES: Tile[] = [
 
 export const STUDY_TILES: Tile[] = [
   { label: "lessonsLabel", icon: "edu-lessons", screen: "lessons" },
-  { label: "quizLabel", icon: "edu-quiz", screen: "quiz" },
+  { label: "quizMcqaTitle", icon: "edu-quiz", screen: "quiz" },
   { label: "tileFlashcards", icon: "edu-flashcards" },
 ];
 

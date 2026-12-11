@@ -19,7 +19,7 @@ import { useBackInterceptor } from "@/navigation/back";
 import { useTheme } from "@/theme/ThemeProvider";
 import { spacing } from "@/theme/tokens";
 import { toneColors } from "@/theme/tone";
-import { QuizSetup } from "@/components/quiz/QuizSetup";
+import { McqaSetup } from "@/components/quiz/McqaSetup";
 
 /** "metronidazole-10432" -> "metronidazole" -- the ingredient slug is a
  * name plus its RxNorm RXCUI (apps.drugs.models.Ingredient.build_slug), and
@@ -233,10 +233,10 @@ export function QuizScreen() {
         }} />
       </Card>
     </Screen>;
-    return <QuizSetup pending={start.isPending} initialSelection={lastSelection}
+    return <McqaSetup pending={start.isPending} initialSelection={lastSelection}
       onSelectionChange={() => { start.reset(); setInsufficientData(false); }}
       error={insufficientData ? t("quizInsufficientData") : start.isError ? quizErrorMessage(start.error, t("quizStartFailed")) : undefined}
-      onStart={(category, atc_code, count) => { setInsufficientData(false); setLastSelection({ category, atc_code, count }); start.mutate({ category, atc_code, count }); }} />;
+      onStart={(category, atc_code, count) => { setInsufficientData(false); setLastSelection({ category, atc_code, count }); start.mutate({ category, atc_code, count, source: "mcqa" }); }} />;
   }
 
   if (stage === "done" && result) {
@@ -448,6 +448,15 @@ export function QuizScreen() {
               </View>
             ))}
           </View>
+        </View>
+      ) : null}
+
+      {answered && answerResult.explanation ? (
+        <View style={{ backgroundColor: colors.softBg, borderRadius: 16, padding: 14, marginTop: 16, gap: 6 }}>
+          <AppText weight="800" size={11.5}>{t("quizSourceExplanation")}</AppText>
+          <AppText weight="600" size={11.5} muted style={{ lineHeight: 18, textAlign: "left" }}>
+            {answerResult.explanation}
+          </AppText>
         </View>
       ) : null}
 
