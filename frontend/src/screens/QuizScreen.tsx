@@ -72,7 +72,7 @@ export function QuizScreen() {
   };
 
   const start = useMutation({
-    mutationFn: (selection?: { category: string; atc_code: string; count: number }) =>
+    mutationFn: (selection?: { category: string; atc_code: string; count: number; source?: "bank" | "mcqa" }) =>
       ingredientSlug
         ? quizApi.start({ ingredient_slug: ingredientSlug })
         : quizApi.start(selection!),
