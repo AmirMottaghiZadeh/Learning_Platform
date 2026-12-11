@@ -50,6 +50,37 @@ DIFFICULTY_CHOICES = [
 # showing a bogus "drug" topic row on the quiz overview screen.
 DRUG_SESSION_CATEGORY = "drug"
 
+MATCH_KIND_CHOICES = [
+    ("stem", "Stem"),
+    ("answer", "Correct answer"),
+    ("options", "Options only"),
+    ("none", "No drug"),
+]
+
+
+class McqaQuestion(models.Model):
+    """One pharmacology question from the MedMCQA reference file.
+
+    `correct_index` is zero-based and comes from the raw `cop` (one-based)
+    minus one -- see apps.quiz.mcqa_matching and the build command.
+    """
+
+    uid = models.CharField(max_length=64, unique=True)
+    question_fa = models.TextField()
+    options_fa = models.JSONField(default=list)
+    options_en = models.JSONField(default=list, blank=True)
+    correct_index = models.PositiveSmallIntegerField()
+    question_en = models.TextField(blank=True, default="")
+    explanation_en = models.TextField(blank=True, default="")
+    source_topic = models.CharField(max_length=120, blank=True, default="")
+    atc_l2 = models.CharField(max_length=3, blank=True, default="", db_index=True)
+    drug_names = models.JSONField(default=list, blank=True)
+    match_kind = models.CharField(max_length=8, choices=MATCH_KIND_CHOICES, default="none")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return self.uid
+
 
 class QuizSession(models.Model):
     user = models.ForeignKey(
@@ -63,6 +94,12 @@ class QuizSession(models.Model):
     # a handful of hardcoded ATC-letter buckets. Validated against the real
     # topic list in QuizStartSerializer, not here.
     category = models.CharField(max_length=32)
+    # Which question pool this session was built from: the AI-written bank
+    # (reached only from a monograph's self-test) or the MedMCQA reference
+    # file (the app's own quiz box and the study plan's chapter quizzes).
+    source = models.CharField(
+        max_length=8, choices=[("bank", "Bank"), ("mcqa", "MedMCQA")], default="bank"
+    )
     # An optional ATC L2 chapter within that topic, to narrow the pool
     # further (e.g. just "C03" instead of every antihypertensive class).
     atc_code = models.CharField(max_length=8, blank=True)
@@ -145,6 +182,12 @@ class QuizQuestion(models.Model):
     # not sourced from the bank.
     bank_question = models.ForeignKey(
         BankQuestion, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    # The MedMCQA reference row this question was copied from, when the
+    # session's source is "mcqa" -- drives the source explanation shown
+    # after answering.
+    mcqa_question = models.ForeignKey(
+        McqaQuestion, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
     )
 
     class Meta:

@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import BankQuestion, QuizAnswer, QuizQuestion, QuizSession
+from .models import BankQuestion, McqaQuestion, QuizAnswer, QuizQuestion, QuizSession
 
 
 class QuizQuestionInline(admin.TabularInline):
@@ -22,6 +22,13 @@ class BankQuestionAdmin(admin.ModelAdmin):
     list_filter = ["field"]
     search_fields = ["ingredient__name", "prompt_fa"]
     autocomplete_fields = ["ingredient"]
+
+
+@admin.register(McqaQuestion)
+class McqaQuestionAdmin(admin.ModelAdmin):
+    list_display = ["uid", "atc_l2", "match_kind", "source_topic"]
+    list_filter = ["atc_l2", "match_kind"]
+    search_fields = ["uid", "question_fa", "question_en"]
 
 
 admin.site.register(QuizAnswer)
