@@ -450,6 +450,7 @@ export interface QuizSession {
   id: number;
   category: string;
   atc_code: string;
+  source: "bank" | "mcqa";
   question_count: number;
   questions: QuizQuestion[];
 }
@@ -458,6 +459,23 @@ export interface QuizAnswerResult {
   correct: boolean;
   correct_index: number;
   extra_context: string[];
+  /** The MedMCQA source explanation (English), empty for bank questions. */
+  explanation: string;
+}
+
+/** An ATC chapter in the MedMCQA quiz tree: the lesson subgroup plus how
+ * many reference questions it holds and whether a plan fences it off. */
+export interface McqaSubgroup extends Subgroup {
+  question_count: number;
+  locked: boolean;
+}
+
+export interface McqaGroup extends Omit<LessonGroup, "subgroups"> {
+  subgroups: McqaSubgroup[];
+}
+
+export interface McqaTree {
+  groups: McqaGroup[];
 }
 
 export interface QuizFieldBreakdown {

@@ -29,6 +29,7 @@ import {
   OfflinePackageUrls,
   PlanChapter,
   PlanToday,
+  McqaTree,
   QuizAnswerResult,
   QuizOverview,
   QuizPreview,
@@ -315,8 +316,11 @@ export const quizApi = {
       .get<QuizPreview>("/quiz/preview/", { params: { category, atc_code: atcCode, count } })
       .then((r) => r.data),
   start: (
-    body: { category: string; atc_code?: string; count: number } | { ingredient_slug: string },
+    body:
+      | { category: string; atc_code?: string; count: number; source?: "bank" | "mcqa" }
+      | { ingredient_slug: string },
   ) => apiClient.post<QuizSession>("/quiz/start/", body).then((r) => r.data),
+  mcqaTree: () => apiClient.get<McqaTree>("/quiz/mcqa/tree/").then((r) => r.data),
   answer: (
     sessionId: number,
     body: { question_id: number; selected_index: number; client_answered_at?: string },
