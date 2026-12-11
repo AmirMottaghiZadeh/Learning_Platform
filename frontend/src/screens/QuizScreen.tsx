@@ -223,13 +223,13 @@ export function QuizScreen() {
     if (planChapter) return <Screen>
       <ScreenChrome title={planTitle || planChapter} onBack={goBack} />
       <Card style={{ gap: 12 }}>
-        <AppText muted size={13}>{isFa ? "آزمون کوتاه از همین فصل دارونامه" : "A short quiz on this Drugbank chapter"}</AppText>
+        <AppText muted size={13}>{isFa ? "آزمون کوتاه از همین فصل (MedMCQA)" : "A short MedMCQA quiz on this chapter"}</AppText>
         {start.isError ? <AppText accessibilityRole="alert" size={13} color={colors.denyLabel}>
           {insufficientData ? t("quizInsufficientData") : quizErrorMessage(start.error, t("quizStartFailed"))}
         </AppText> : null}
         <Button label={t("quizStartBtn")} loading={start.isPending} onPress={() => {
           setInsufficientData(false);
-          start.mutate({ category: "", atc_code: planChapter, count: 5 });
+          start.mutate({ category: "", atc_code: planChapter, count: 5, source: "mcqa" });
         }} />
       </Card>
     </Screen>;
