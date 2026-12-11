@@ -18,6 +18,10 @@ class QuizStartSerializer(serializers.Serializer):
     # instead of a sampled, topic-scoped set -- `category`/`atc_code`/`count`
     # are ignored by the view when this is set.
     ingredient_slug = serializers.CharField(max_length=280, required=False, allow_blank=True, default="")
+    # Which question pool to draw from. "bank" is the AI-written monograph
+    # bank (only reached from a drug's self-test); "mcqa" is the MedMCQA
+    # reference file, the app's own quiz box and the study plan's quizzes.
+    source = serializers.ChoiceField(choices=["bank", "mcqa"], default="bank")
 
 
 class QuizQuestionSerializer(serializers.ModelSerializer):
@@ -45,7 +49,7 @@ class QuizSessionSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = QuizSession
-        fields = ["id", "category", "atc_code", "question_count", "questions"]
+        fields = ["id", "category", "atc_code", "source", "question_count", "questions"]
 
 
 class QuizAnswerInSerializer(serializers.Serializer):
@@ -58,6 +62,8 @@ class QuizAnswerOutSerializer(serializers.Serializer):
     correct = serializers.BooleanField()
     correct_index = serializers.IntegerField()
     extra_context = serializers.ListField(child=serializers.CharField())
+    # The MedMCQA source explanation (English), empty for bank questions.
+    explanation = serializers.CharField()
 
 
 class FieldBreakdownSerializer(serializers.Serializer):

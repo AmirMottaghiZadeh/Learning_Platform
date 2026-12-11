@@ -41,6 +41,8 @@ from .serializers import (
 )
 
 _VALID_TOPIC_KEYS = {t["key"] for t in STUDY_TOPICS}
+# The ATC L2 chapters each study topic covers, for a whole-topic mcqa draw.
+_TOPIC_L2_CODES = {t["key"]: t["l2"] for t in STUDY_TOPICS}
 
 # The tree's synthetic topic for questions whose text names no known drug.
 GENERAL_TOPIC_KEY = "general-pharmacology"
@@ -62,6 +64,23 @@ def _questions_from_bank(session, picked):
             bank_question=bq,
         )
         for i, bq in enumerate(picked)
+    ]
+
+
+def _questions_from_mcqa(session, picked):
+    return [
+        QuizQuestion(
+            session=session,
+            order=i,
+            prompt_fa=q.question_fa,
+            prompt_en=q.question_en or q.question_fa,
+            options_fa=q.options_fa,
+            options_en=q.options_en or q.options_fa,
+            correct_index=q.correct_index,
+            field="",
+            mcqa_question=q,
+        )
+        for i, q in enumerate(picked)
     ]
 
 
@@ -170,8 +189,10 @@ class QuizStartView(APIView):
         body = QuizStartSerializer(data=request.data)
         body.is_valid(raise_exception=True)
         ingredient_slug = body.validated_data["ingredient_slug"].strip()
+        source = body.validated_data["source"]
 
         if ingredient_slug:
+            source = "bank"
             # Every available question for this one drug, not a sampled
             # subset -- this is "test yourself on what you just read", not a
             # topic-scoped quiz, so category is the DRUG_SESSION_CATEGORY
@@ -199,26 +220,47 @@ class QuizStartView(APIView):
             # chapter can be reached under more than one topic, or (the
             # lesson_groups "other-<L1>" fallback) under none of the curated
             # ones, and atc_code alone is enough to resolve the question pool.
-            if not atc_code and category not in _VALID_TOPIC_KEYS:
+            if not atc_code and category not in _VALID_TOPIC_KEYS and category != GENERAL_TOPIC_KEY:
                 raise PlatformAPIError(
                     "Unknown study topic.", code="INVALID_CATEGORY", status_code=400
                 )
             require_topic_content(request, category)
             require_atc_content(request, atc_code)
 
-            picked = sample_bank_questions(category, atc_code, count)
-            if len(picked) < count:
-                raise PlatformAPIError(
-                    "Not enough question material for that selection yet.",
-                    code="INSUFFICIENT_QUESTIONS",
-                    status_code=422,
-                )
+            if source == "mcqa":
+                pool = McqaQuestion.objects.all()
+                if atc_code:
+                    pool = pool.filter(atc_l2=atc_code)
+                elif category == GENERAL_TOPIC_KEY:
+                    pool = pool.filter(atc_l2="")
+                else:
+                    pool = pool.filter(atc_l2__in=_TOPIC_L2_CODES.get(category, ()))
+                ids = list(pool.values_list("id", flat=True))
+                if len(ids) < count:
+                    raise PlatformAPIError(
+                        "Not enough question material for that selection yet.",
+                        code="INSUFFICIENT_QUESTIONS",
+                        status_code=422,
+                    )
+                picked = list(McqaQuestion.objects.in_bulk(random.sample(ids, count)).values())
+            else:
+                picked = sample_bank_questions(category, atc_code, count)
+                if len(picked) < count:
+                    raise PlatformAPIError(
+                        "Not enough question material for that selection yet.",
+                        code="INSUFFICIENT_QUESTIONS",
+                        status_code=422,
+                    )
 
         with transaction.atomic():
             session = QuizSession.objects.create(
-                user=request.user, category=category, atc_code=atc_code, question_count=count
+                user=request.user, category=category, atc_code=atc_code,
+                source=source, question_count=count,
             )
-            QuizQuestion.objects.bulk_create(_questions_from_bank(session, picked[:count]))
+            if source == "mcqa":
+                QuizQuestion.objects.bulk_create(_questions_from_mcqa(session, picked[:count]))
+            else:
+                QuizQuestion.objects.bulk_create(_questions_from_bank(session, picked[:count]))
         session.refresh_from_db()
         return Response(QuizSessionSerializer(session).data, status=201)
 
@@ -250,6 +292,7 @@ class QuizReviewMistakesView(APIView):
                 user=request.user,
                 category=source.category,
                 atc_code=source.atc_code,
+                source=source.source,
                 question_count=len(missed),
             )
             QuizQuestion.objects.bulk_create([
@@ -264,6 +307,7 @@ class QuizReviewMistakesView(APIView):
                     subject_slug=q.subject_slug,
                     field=q.field,
                     bank_question_id=q.bank_question_id,
+                    mcqa_question_id=q.mcqa_question_id,
                 )
                 for i, q in enumerate(missed)
             ])
@@ -311,6 +355,9 @@ class QuizAnswerView(APIView):
             "correct": is_correct,
             "correct_index": question.correct_index,
             "extra_context": _extra_context(question),
+            "explanation": (
+                question.mcqa_question.explanation_en if question.mcqa_question_id else ""
+            ),
         })
 
 

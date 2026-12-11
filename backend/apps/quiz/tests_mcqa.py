@@ -296,3 +296,127 @@ class McqaTreeTests(TestCase):
             subgroups = self._subgroups()
         self.assertTrue(subgroups["C03"]["locked"])
         self.assertFalse(subgroups["C07"]["locked"])
+
+
+@override_settings(ROOT_URLCONF="apps.quiz.urls", BILLING_ENFORCEMENT_ENABLED=True)
+class McqaStartTests(TestCase):
+    def setUp(self):
+        from django.contrib.auth import get_user_model
+        from rest_framework.test import APIClient
+
+        from apps.billing import config as billing_config
+        from apps.drugs.models import AtcCategory, AtcCode, Ingredient
+
+        billing_config.clear_cache()
+        self.addCleanup(billing_config.clear_cache)
+
+        for code, name in {"C07": "Beta blockers", "C03": "Diuretics"}.items():
+            AtcCategory.objects.get_or_create(
+                code=code, defaults={"name_en": name, "name_fa": name, "level": 2}
+            )
+        beta = Ingredient.objects.create(name="metoprolol", rxcui="3001", slug="metoprolol-3001")
+        beta.atc_codes.add(AtcCode.objects.create(code="C07AB02", name="metoprolol"))
+        diuretic = Ingredient.objects.create(name="furosemide", rxcui="3002", slug="furosemide-3002")
+        diuretic.atc_codes.add(AtcCode.objects.create(code="C03CA01", name="furosemide"))
+
+        for index in range(6):
+            McqaQuestion.objects.create(
+                uid=f"medmcqa:train:{index}", question_fa=f"سؤال {index}",
+                options_fa=["الف", "ب", "ج", "د"], options_en=["a", "b", "c", "d"],
+                correct_index=index % 4, atc_l2="C07",
+                explanation_en=f"توضیح {index}",
+            )
+        for index in range(3):
+            McqaQuestion.objects.create(
+                uid=f"medmcqa:dev:{index}", question_fa=f"سؤال د {index}",
+                options_fa=["الف", "ب", "ج", "د"], correct_index=0, atc_l2="C03",
+            )
+
+        self.client = APIClient()
+        self.user = get_user_model().objects.create_user(username="u", email="u@e.com", password="x")
+        self.client.force_authenticate(self.user)
+
+    def _start(self, atc_code="C07", count=5):
+        return self.client.post(
+            "/quiz/start/",
+            {"source": "mcqa", "category": "cardio", "atc_code": atc_code, "count": count},
+            format="json",
+        )
+
+    def test_start_mcqa_uses_reference_questions_and_key(self):
+        res = self._start()
+        self.assertEqual(res.status_code, 201, res.data)
+        self.assertEqual(res.data["source"], "mcqa")
+        self.assertEqual(len(res.data["questions"]), 5)
+        session = QuizSession.objects.get(pk=res.data["id"])
+        for question in session.questions.select_related("mcqa_question"):
+            self.assertIsNotNone(question.mcqa_question)
+            self.assertEqual(question.correct_index, question.mcqa_question.correct_index)
+            self.assertEqual(question.prompt_fa, question.mcqa_question.question_fa)
+
+    def test_start_mcqa_does_not_repeat_questions(self):
+        res = self._start()
+        self.assertEqual(res.status_code, 201, res.data)
+        session = QuizSession.objects.get(pk=res.data["id"])
+        ids = list(session.questions.values_list("mcqa_question_id", flat=True))
+        self.assertEqual(len(ids), len(set(ids)))
+
+    def test_start_mcqa_returns_422_when_the_pool_is_too_small(self):
+        res = self._start(atc_code="C03", count=5)
+        self.assertEqual(res.status_code, 422, res.data)
+        self.assertEqual(res.data["code"], "INSUFFICIENT_QUESTIONS")
+
+    def test_locked_chapter_is_refused(self):
+        from apps.billing.catalog import SCOPE_ATC_PREFIX
+        from apps.billing.models import Feature
+
+        Feature.objects.create(
+            key="cardio-pack", name_fa="بستهٔ قلب", kind=Feature.KIND_CONTENT,
+            scope_type=SCOPE_ATC_PREFIX, scope_value="C07",
+        )
+        res = self._start()
+        self.assertEqual(res.status_code, 402, res.data)
+        self.assertEqual(res.data["code"], "PREMIUM_REQUIRED")
+        self.assertFalse(QuizSession.objects.exists())
+
+    def test_answer_returns_the_source_explanation(self):
+        res = self._start()
+        session = QuizSession.objects.get(pk=res.data["id"])
+        question = session.questions.select_related("mcqa_question").first()
+        answer = self.client.post(
+            f"/quiz/{session.pk}/answer/",
+            {"question_id": question.pk, "selected_index": question.correct_index},
+            format="json",
+        )
+        self.assertEqual(answer.status_code, 200, answer.data)
+        self.assertTrue(answer.data["correct"])
+        self.assertEqual(answer.data["explanation"], question.mcqa_question.explanation_en)
+
+    def test_finish_mcqa_has_no_field_breakdown(self):
+        res = self._start()
+        session = QuizSession.objects.get(pk=res.data["id"])
+        for question in session.questions.all():
+            self.client.post(
+                f"/quiz/{session.pk}/answer/",
+                {"question_id": question.pk, "selected_index": question.correct_index},
+                format="json",
+            )
+        finish = self.client.post(f"/quiz/{session.pk}/finish/")
+        self.assertEqual(finish.status_code, 200, finish.data)
+        self.assertEqual(finish.data["score"], 5)
+        self.assertEqual(finish.data["by_field"], [])
+
+    def test_review_mistakes_keeps_the_mcqa_source(self):
+        res = self._start()
+        session = QuizSession.objects.get(pk=res.data["id"])
+        for question in session.questions.all():
+            wrong = (question.correct_index + 1) % 4
+            self.client.post(
+                f"/quiz/{session.pk}/answer/",
+                {"question_id": question.pk, "selected_index": wrong},
+                format="json",
+            )
+        self.client.post(f"/quiz/{session.pk}/finish/")
+        review = self.client.post(f"/quiz/{session.pk}/review-mistakes/")
+        self.assertEqual(review.status_code, 201, review.data)
+        self.assertEqual(review.data["source"], "mcqa")
