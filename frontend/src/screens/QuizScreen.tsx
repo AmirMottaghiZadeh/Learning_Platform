@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useState } from "react";
 import { Pressable, View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 
@@ -49,7 +49,6 @@ export function QuizScreen() {
   const ingredientSlug = String(useNav((s) => s.params.ingredientSlug ?? ""));
   const planChapter = String(useNav((s) => s.params.planChapter ?? ""));
   const planTitle = String(useNav((s) => s.params.planTitle ?? ""));
-  const autoStarted = useRef(false);
 
   const [lastSelection, setLastSelection] = useState<{ category: string; atc_code: string; count: number }>();
   const [stage, setStage] = useState<"setup" | "running" | "done">("setup");
@@ -89,14 +88,6 @@ export function QuizScreen() {
       // button not being wired up at all.
     },
   });
-
-  useEffect(() => {
-    if (ingredientSlug && !autoStarted.current) {
-      autoStarted.current = true;
-      start.mutate();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ingredientSlug]);
 
   const answer = useMutation({
     mutationFn: (selected: number) =>
@@ -186,34 +177,41 @@ export function QuizScreen() {
     return (
       <Screen>
         <ScreenChrome title={drugNameFromSlug(ingredientSlug)} onBack={goBack} help="quiz" />
-        <Card>
-          <View style={{ alignItems: "center", gap: 12, paddingVertical: 24 }}>
+        <Card style={{ gap: 14 }}>
+          <View style={{ flexDirection: row, alignItems: "center", gap: 12 }}>
             <View
               style={{
-                width: 60,
-                height: 60,
-                borderRadius: 18,
+                width: 52,
+                height: 52,
+                borderRadius: 16,
                 backgroundColor: colors.softBg,
                 alignItems: "center",
                 justifyContent: "center",
               }}
             >
-              <IconImage name="edu-quiz" size={34} />
+              <IconImage name="edu-quiz" size={30} />
             </View>
-            {insufficientData ? (
-              <AppText weight="700" size={13} color={colors.denyLabel} center>
-                {t("quizInsufficientData")}
-              </AppText>
-            ) : start.isError ? (
-              <AppText weight="700" size={13} color={colors.denyLabel} center>
-                {quizErrorMessage(start.error, t("quizStartFailed"))}
-              </AppText>
-            ) : (
-              <AppText muted weight="600" size={13} center>
-                {t("quizStartBtn")}…
-              </AppText>
-            )}
+            <AppText weight="800" size={15} style={{ flex: 1 }}>
+              {t("quizSelfTestNoticeTitle")}
+            </AppText>
           </View>
+          <AppText weight="600" size={13} muted style={{ lineHeight: 21 }}>
+            {t("quizSelfTestNoticeBody")}
+          </AppText>
+          {insufficientData ? (
+            <AppText weight="700" size={13} color={colors.denyLabel}>
+              {t("quizInsufficientData")}
+            </AppText>
+          ) : start.isError ? (
+            <AppText weight="700" size={13} color={colors.denyLabel}>
+              {quizErrorMessage(start.error, t("quizStartFailed"))}
+            </AppText>
+          ) : null}
+          <Button label={t("quizSelfTestStart")} loading={start.isPending} onPress={() => {
+            setInsufficientData(false);
+            start.mutate();
+          }} />
+          <Button label={t("quizBackHome")} variant="secondary" onPress={goBack} />
         </Card>
       </Screen>
     );
