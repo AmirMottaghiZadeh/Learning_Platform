@@ -229,9 +229,10 @@
 | روش | مسیر | توضیح |
 |---|---|---|
 | GET | `/quiz/overview/` | آمار و نشان‌های صفحهٔ انتخاب آزمون |
+| GET | `/quiz/mcqa/tree/` | درخت دسته → موضوع → فصل ATC برای باکس آزمون MedMCQA؛ هر فصل `question_count` و `locked` دارد و موضوع `general-pharmacology` سؤال‌های بدون داروی شناسایی‌شده را نشان می‌دهد |
 | GET | `/quiz/preview/?category=&atc_code=&count=` | اینکه آزمون با این انتخاب چه چیزهایی را پوشش می‌دهد. 400 `INVALID_CATEGORY` |
-| POST | `/quiz/start/` | `{category, atc_code?, count}` (count: ۵، ۱۰، ۱۵ یا ۲۰) ← جلسه با سؤال‌ها، بدون کلید پاسخ. 422 `INSUFFICIENT_QUESTIONS` |
-| POST | `/quiz/{id}/answer/` | `{question_id, selected_index, client_answered_at?}` ← `{correct, correct_index, extra_context}`. 409 `ALREADY_ANSWERED` / `QUIZ_ALREADY_FINISHED`، 400 `INVALID_QUESTION`. با اعمال فروش، هر پاسخ از سهمیه کم می‌کند (402 ممکن است) |
+| POST | `/quiz/start/` | `{category, atc_code?, count, source?}` (count: ۵، ۱۰، ۱۵ یا ۲۰؛ source: `bank` پیش‌فرض یا `mcqa`) ← جلسه با سؤال‌ها، بدون کلید پاسخ. 422 `INSUFFICIENT_QUESTIONS` |
+| POST | `/quiz/{id}/answer/` | `{question_id, selected_index, client_answered_at?}` ← `{correct, correct_index, extra_context, explanation}` (`explanation` توضیح انگلیسی MedMCQA است و برای بانک خالی). 409 `ALREADY_ANSWERED` / `QUIZ_ALREADY_FINISHED`، 400 `INVALID_QUESTION`. با اعمال فروش، هر پاسخ از سهمیه کم می‌کند (402 ممکن است) |
 | POST | `/quiz/{id}/finish/` | ← `{score, total, mistakes_added}`؛ فقط یک بار. XP و آمار و اشتباه‌ها را ثبت می‌کند |
 | POST | `/quiz/{id}/review-mistakes/` | آزمون تازه از سؤال‌های غلط همان جلسه. 409 `QUIZ_NOT_FINISHED`، 422 `NOTHING_TO_REVIEW` |
 

@@ -70,6 +70,8 @@ python manage.py <دستور> [گزینه‌ها]                # کنسول س
 | `import_study_content` | quiz | سؤال و نکتهٔ آموزشی از دیتابیس پایپلاین | دستی، روی لپ‌تاپ |
 | `export_study_content_db` | quiz | فایل قابل‌حمل سؤال و نکتهٔ آموزشی | دستی، روی لپ‌تاپ |
 | `import_study_content_db` | quiz | ایمپورت آن فایل | دستی |
+| `build_mcqa_pharm_db` | quiz | ساخت فایل مرجع سؤال‌های فارماکولوژی MedMCQA (کلید از `cop` خام) | دستی، روی لپ‌تاپ |
+| `import_mcqa_db` | quiz | ایمپورت فایل مرجع MedMCQA | دستی |
 | `migrate_uptodate_to_mysql` | uptodate | کپی UpToDate به MySQL | دستی، روی لپ‌تاپ |
 | `build_offline_package` | offline | ساخت بستهٔ آفلاین | دستی، روی لپ‌تاپ |
 | `prepare_offline_upload` | offline | ساخت بسته، بررسی خروجی و تولید راهنمای آپلود؛ `--existing` برای بررسی ساخت موجود | دستی، روی لپ‌تاپ؛ آپلود نمی‌کند |
@@ -364,6 +366,22 @@ python manage.py import_study_content_db --source s3://<bucket>/reference/study_
   - داروها با RxCUI تطبیق داده می‌شوند. داروی ناموجود روی سرور رد و گزارش می‌شود.
   - `--reset` بانک سؤال سرور را پیش از نوشتن خالی می‌کند؛ بدون آن سؤال‌های بیلد قبلی که شناسه‌شان در فایل نیست باقی می‌مانند (یا با `--prune` حذف می‌شوند).
   - کل کار در یک تراکنش است.
+
+### سؤال‌های فارماکولوژی MedMCQA
+
+منبع، `/home/amir/Documents/mcqa` است: `questions.db` (متن و گزینه‌ها)، `translations.db` (ترجمهٔ فارسی) و `medmcqa/raw/{train,dev}.json` (کلید `cop` و توضیح). کلید پاسخ **فقط** از `cop` خوانده می‌شود، چون ستون `correct` در `questions.db` یک گزینه جابه‌جا ذخیره شده است.
+
+```bash
+# روی لپ‌تاپ
+python manage.py build_mcqa_pharm_db --upload
+# → /home/amir/Documents/pharmenta-reference-data/mcqa_pharm.db
+
+# روی سرور
+python manage.py import_mcqa_db --source s3://<bucket>/reference/mcqa_pharm.db --dry-run
+python manage.py import_mcqa_db --source s3://<bucket>/reference/mcqa_pharm.db --prune
+```
+
+`import_mcqa_db` سؤال‌ها را با `uid` اضافه/به‌روز می‌کند و در یک تراکنش اجرا می‌شود؛ `--prune` ردیف‌های غایب را پاک می‌کند. جزئیات و اعداد در [سند ۵۴](54-mcqa-pharmacology-exam.fa.md).
 
 ## UpToDate
 
