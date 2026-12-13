@@ -298,6 +298,8 @@ def _evidence_payload(passages):
 
 def _admit_evidence(evidence, short_ids, passages, *, token_budget=None):
     """Apply the model-input ceiling without separating attached qualifiers."""
+    budget = settings.AI_LAB_HYBRID_CONTEXT_TOKENS if token_budget is None else token_budget
+    used = token_count(json.dumps(_evidence_payload(list(evidence.values())), ensure_ascii=False))
     fresh = []
     for passage in passages:
         mapped = short_ids.get(passage.id)
@@ -317,14 +319,24 @@ def _admit_evidence(evidence, short_ids, passages, *, token_budget=None):
         mapping = {**short_ids, **bindings}
         additions = [replace(p, relations=tuple({**r, "source_id":mapping.get(r["source_id"], r["source_id"])}
                      for r in p.relations)) for p in additions]
-        payload = _evidence_payload([*evidence.values(),*additions])
-        budget = settings.AI_LAB_HYBRID_CONTEXT_TOKENS if token_budget is None else token_budget
-        if token_count(json.dumps(payload,ensure_ascii=False)) > budget:
+        remaining = budget - used
+        if remaining <= 0:
+            # No positive-size addition can fit; stop rebuilding the payload
+            # and tokenizing it for every candidate that is left.
+            break
+        # Text alone is a lower bound on the addition's JSON cost (ids,
+        # contexts and relations only add to it), so a candidate above the
+        # remaining budget is rejected without rebuilding the whole payload.
+        if token_count(json.dumps([p.text for p in additions],ensure_ascii=False)) > remaining:
+            continue
+        exact = token_count(json.dumps(_evidence_payload([*evidence.values(),*additions]),ensure_ascii=False))
+        if exact > budget:
             continue
         short_ids.update(bindings)
         for addition in additions:
             evidence[addition.id] = addition
             fresh.append(addition)
+        used = exact
     return fresh
 
 

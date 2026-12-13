@@ -164,6 +164,19 @@ class HybridAgentTests(SimpleTestCase):
         self.assertNotIn(dose.id,bindings)
         self.assertFalse(any(p.text==dose.text for p in evidence.values()))
 
+    def test_a_full_budget_stops_tokenizing_the_remaining_candidates(self):
+        first = reference(10, "Short source.")
+        rest = [reference(number, "x" * 2000) for number in range(11, 41)]
+        capacity = token_count(json.dumps(agent._evidence_payload([first]), ensure_ascii=False))
+        evidence, bindings = {}, {}
+        with override_settings(AI_LAB_HYBRID_CONTEXT_TOKENS=capacity), \
+                patch.object(agent, "_evidence_payload", wraps=agent._evidence_payload) as payload:
+            fresh = agent._admit_evidence(evidence, bindings, [first, *rest])
+        self.assertEqual(len(fresh), 1)
+        # One initial count and one exact admission check; a full budget must
+        # not rebuild and tokenize the payload for every remaining candidate.
+        self.assertLessEqual(payload.call_count, 3)
+
     def test_citation_formatting_drops_uncited_writer_text(self):
         sources = [reference(1)]
         blocks, uncited = agent._claims("عنوان پاسخ\n\nمتن مدل. [P1]\n\nمدت مصرف در منبع نیامده است.", sources)
