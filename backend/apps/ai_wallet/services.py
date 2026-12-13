@@ -172,6 +172,16 @@ def finish_attempt(attempt_id, event):
 
 @transaction.atomic
 def settle(job_id, *, outcome="", reviewed_charge=None, actor=None, note=""):
+    # Lock order is wallet -> reservation on every path. Taking the
+    # reservation first here inverted the order against get_wallet and against
+    # a concurrent reconcile/start_search on the same wallet, which deadlocked
+    # two requests (one holding the wallet waiting for the other's
+    # reservation). wallet_id is immutable, so reading it before the lock is
+    # safe.
+    wallet_id = CreditReservation.objects.filter(pk=job_id).values_list("wallet_id", flat=True).first()
+    if wallet_id is None:
+        return None
+    wallet = CreditWallet.objects.select_for_update().get(pk=wallet_id)
     reservation = CreditReservation.objects.select_for_update().filter(pk=job_id).first()
     if reservation is None or reservation.status == "settled":
         return reservation
@@ -189,7 +199,6 @@ def settle(job_id, *, outcome="", reviewed_charge=None, actor=None, note=""):
         charge = Decimal(reviewed_charge)
         if not charge.is_finite() or not ZERO <= charge <= MAX_CHARGE:
             raise PlatformAPIError("مبلغ مصرف معتبر نیست.", code="INVALID", status_code=400)
-    wallet = CreditWallet.objects.select_for_update().get(pk=reservation.wallet_id)
     delta = charge - reservation.charged
     if delta:
         _entry(wallet, -delta, source_key=f"search:{reservation.pk}:{'review' if reviewed_charge is not None else format(charge, 'f')}",

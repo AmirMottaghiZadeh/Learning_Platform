@@ -4,7 +4,9 @@ from unittest.mock import patch
 import uuid
 
 from django.contrib.auth import get_user_model
+from django.db import connection
 from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -17,7 +19,7 @@ from apps.billing.models import BillingSettings, Entitlement, Order
 from apps.billing.services import mark_paid
 from apps.core.exceptions import PlatformAPIError
 from . import services, fx
-from .models import CreditAttempt, CreditEntry, CreditPackage, CreditReservation, CreditSettings
+from .models import CreditAttempt, CreditEntry, CreditPackage, CreditReservation, CreditSettings, CreditWallet
 
 
 TEST_CACHES = {key:{"BACKEND":"django.core.cache.backends.locmem.LocMemCache","LOCATION":"credit-tests-"+key}
@@ -64,6 +66,18 @@ class WalletTests(TestCase):
         services.start_search(self.alice,res.pk)
         self.assertEqual(services.get_wallet(self.alice).balance,100)
         with self.assertRaises(PlatformAPIError):services.start_search(self.bob,res.pk)
+
+    def test_settle_locks_the_wallet_before_the_reservation(self):
+        # The opposite order deadlocked two concurrent requests on one wallet:
+        # one held the wallet and waited for the other's reservation.
+        res=self.reserve()
+        self.attempt(res)
+        with CaptureQueriesContext(connection) as queries:
+            services.settle(res.pk)
+        locks=[query["sql"] for query in queries.captured_queries if "FOR UPDATE" in query["sql"]]
+        self.assertGreaterEqual(len(locks),2)
+        self.assertIn(CreditWallet._meta.db_table,locks[0])
+        self.assertIn(CreditReservation._meta.db_table,locks[1])
 
     def test_known_chat_embedding_and_cached_usage_settle_once(self):
         res=self.reserve();self.attempt(res)
