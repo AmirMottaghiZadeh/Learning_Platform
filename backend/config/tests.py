@@ -43,6 +43,34 @@ class ProductionSearchSettingsTests(SimpleTestCase):
         self.assertIn("Lexical pilot mode cannot run with production settings.", result.stdout)
 
 
+class ProductionLegacyPipelineGateTests(SimpleTestCase):
+    """The outline engine and the free agent loop must never ship by accident."""
+
+    script = (
+        "from django.core.exceptions import ImproperlyConfigured\n"
+        "try:\n import config.settings.production\n"
+        "except ImproperlyConfigured as error:\n print(str(error))\n raise SystemExit(2)\n"
+    )
+
+    def import_production(self, **overrides):
+        return subprocess.run([sys.executable, "-c", self.script], capture_output=True, text=True, timeout=20,
+            env={**os.environ, "AI_LAB_ENABLED": "True", **overrides})
+
+    def test_production_rejects_the_outline_engine_without_an_explicit_rollback(self):
+        result = self.import_production(AI_LAB_SEARCH_ENGINE="outline")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("hybrid tag-scoped pipeline", result.stdout)
+
+    def test_production_rejects_the_free_agent_loop_without_an_explicit_rollback(self):
+        result = self.import_production(AI_LAB_SEARCH_ENGINE="hybrid", AI_LAB_TAG_SCOPED_SEARCH="False")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("hybrid tag-scoped pipeline", result.stdout)
+
+    def test_an_explicit_rollback_flag_opens_the_gate(self):
+        result = self.import_production(AI_LAB_SEARCH_ENGINE="outline", AI_LAB_ALLOW_LEGACY_PIPELINE="True")
+        self.assertNotIn("hybrid tag-scoped pipeline", result.stdout)
+
+
 class CorsPreflightTests(SimpleTestCase):
     endpoints = (
         "/api/v1/auth/login/",

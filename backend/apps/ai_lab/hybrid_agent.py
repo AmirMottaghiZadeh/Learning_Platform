@@ -353,6 +353,11 @@ def answer_hybrid(question, history, request, *, progress=lambda _:None,publish=
 
 def _answer_agent_loop(question, history, request, *, progress=lambda _:None,publish=lambda _:None,
                   observe=lambda _:None,on_event=lambda _:None,check_cancelled=lambda:None,retriever=None):
+    """Legacy free agent loop: local evaluation and explicit rollback only.
+
+    Reached only with AI_LAB_TAG_SCOPED_SEARCH=False; production settings
+    refuse that combination unless AI_LAB_ALLOW_LEGACY_PIPELINE=True.
+    """
     retriever = retriever or HybridRetriever(request, check_cancelled=check_cancelled)
     retriever.check_cancelled = check_cancelled
     stages, parts = [], []

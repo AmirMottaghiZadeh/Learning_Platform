@@ -318,6 +318,11 @@ def _select_outline_headings(model, part, articles, headings, stages):
 
 
 def _answer(question, model, history, request, progress, publish, observe):
+    """Legacy outline engine: local default, evaluation and explicit rollback.
+
+    Production settings refuse it unless AI_LAB_ALLOW_LEGACY_PIPELINE=True;
+    the deployed pipeline is hybrid_agent.answer_hybrid.
+    """
     from apps.ai_retrieval import media
     from .models import ReferenceArticle
     from .hybrid_agent import related_citations
