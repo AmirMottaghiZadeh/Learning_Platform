@@ -44,18 +44,11 @@ def configure_runtime(sender, **kwargs):
         "accounts.send_otp_sms": {"queue": "otp"},
         "accounts.send_otp_email": {"queue": "otp"},
         "ai_lab.run_search": {"queue": "ai_search"},
-        "ai_lab.promote_queue": {"queue": "ai_search"},
         "ai_retrieval.build_index": {"queue": "ai_indexing"},
     }
-    # Drains the waiting queue when a slot frees without a completion event
-    # (crashed worker, expired lease). Deployments without a beat scheduler
-    # still promote on submit and on every finished search.
-    conf.beat_schedule = {
-        "ai-lab-promote-queue": {
-            "task": "ai_lab.promote_queue",
-            "schedule": settings.AI_LAB_QUEUE_PROMOTE_SECONDS,
-        },
-    }
+    # Nothing is scheduled: a search is never parked waiting for capacity, so
+    # there is no queue for a periodic task to drain.
+    conf.beat_schedule = {}
 
 
 app.autodiscover_tasks()

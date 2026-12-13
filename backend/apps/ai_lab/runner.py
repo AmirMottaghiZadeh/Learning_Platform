@@ -1,5 +1,4 @@
 """Durable admission and at-most-once worker start for paid searches."""
-import math
 import re
 import time
 from uuid import uuid4
@@ -80,50 +79,18 @@ def _acquire_slot(job_id):
     return None
 
 
-def queue_position(run):
-    """How many waiting searches are ahead of this one (1 means next)."""
-    ahead = SearchRun.objects.filter(status="queued", slot="", created_at__lt=run.created_at).count()
-    return ahead + 1
+def dispatch(run, slot):
+    """Hand an admitted search to its executor.
 
-
-def queue_status(run):
-    position = queue_position(run)
-    batches = math.ceil(position / _capacity())
-    return {"queue_position": position, "eta_seconds": batches * settings.AI_LAB_QUEUE_ETA_SECONDS}
-
-
-def promote():
-    """Move waiting searches onto free slots, oldest first.
-
-    Called after a search finishes and by the periodic task, so a queue drains
-    even when no new request arrives. Returns how many were promoted."""
-    promoted = 0
-    waiting = list(SearchRun.objects.filter(status="queued", slot="").order_by("created_at")[:_capacity()])
-    for run in waiting:
-        slot = _acquire_slot(str(run.pk))
-        if slot is None:
-            break
-        try:
-            with transaction.atomic():
-                updated = SearchRun.objects.filter(pk=run.pk, status="queued", slot="").update(slot=slot)
-                if not updated:
-                    caches["throttle"].delete(slot)
-                    continue
-        except IntegrityError:
-            caches["throttle"].delete(slot)
-            continue
-        promote_one(run, slot)
-        promoted += 1
-    return promoted
-
-
-def promote_one(run, slot):
+    There is no queue. A search either has a slot and starts now, or the
+    request is refused so the caller can retry in seconds. Parking a user for
+    minutes and then failing them was worse than an honest 429.
+    """
     job_id = str(run.pk)
     run.slot = slot
     record = job_store.snapshot(run)
-    # The moment the job was handed to a worker. Without it the only figure
-    # available is "time since admission", which mixes two different waits:
-    # for a free slot, and for a free Celery worker after promotion.
+    # The moment the job was handed to a worker, so the wait a user sees can
+    # be split into "waited for a slot" and "waited for a worker to pick it up".
     record["promoted_at"] = time.time()
     caches["throttle"].set(f"ai-lab:job:{job_id}", record, jobs.TTL)
     try:
@@ -133,7 +100,9 @@ def promote_one(run, slot):
     if settings.AI_LAB_EXECUTOR == "celery":
         from .tasks import enqueue_search
         enqueue_search(job_id)
-    elif settings.AI_LAB_EXECUTOR == "thread" and settings.ENVIRONMENT == "local":
+    elif settings.AI_LAB_EXECUTOR == "thread":
+        # In-process threads: one lexicon per process, shared by every
+        # concurrent search, instead of one process per search.
         from .views import _executor
         _executor.submit(execute, job_id)
     else:
@@ -152,8 +121,6 @@ def submit(request, payload):
         if previous.payload_digest!=digest:
             raise PlatformAPIError("شناسهٔ درخواست قبلاً برای سؤال دیگری استفاده شده است.",code="IDEMPOTENCY_CONFLICT",status_code=409)
         body={"job_id":str(previous.pk)}
-        if previous.status=="queued" and not previous.slot:
-            body.update(queue_status(previous))
         if previous.conversation_id:
             body["conversation_id"]=str(previous.conversation_id)
         response=Response(body,status=202)
@@ -187,40 +154,25 @@ def submit(request, payload):
     try:
         if not cache.add(user_lock,job_id,jobs.LEASE):
             raise PlatformAPIError("جست‌وجوی قبلی هنوز در حال اجراست.",code="AI_LAB_BUSY",status_code=429)
-        # Draining the queue used to happen here, inside the caller's HTTP
-        # request: promote() costs seconds of slot scans and DB round-trips,
-        # and under load it turned every route behind this worker into a 502.
-        # The beat task (every AI_LAB_QUEUE_PROMOTE_SECONDS) and every finished
-        # search both promote already, so admission stays O(1).
         slot=_acquire_slot(job_id)
         quota=f"ai-lab:budget:{request.user.pk}:{timezone.now():%Y%m%d%H}"
         cache.add(quota,0,3700)
         if cache.incr(quota)>settings.AI_LAB_HOURLY_LIMIT:
             raise PlatformAPIError("سقف جست‌وجوی ساعتی پر شده است.",code="AI_LAB_LIMIT",status_code=429)
-        if slot:
-            run.slot=slot
-            run.status="queued"
-        else:
-            waiting=SearchRun.objects.filter(status="queued",slot="").exclude(pk=run.pk).count()
-            if waiting>=settings.AI_LAB_QUEUE_MAX_LENGTH:
-                raise PlatformAPIError("صف جست‌وجو پر است؛ چند دقیقهٔ دیگر دوباره تلاش کنید.",code="AI_LAB_QUEUE_FULL",status_code=429)
-            # No slot yet: the search keeps its place in line instead of being
-            # refused. pump() promotes it as soon as a slot frees.
-            run.slot=""
-            run.status="queued"
+        if not slot:
+            # Capacity is full. A user is never parked in a queue: waiting
+            # minutes for a slot and then failing is worse than an immediate
+            # answer the client can retry in a couple of seconds.
+            raise PlatformAPIError("ظرفیت جست‌وجوی هم‌زمان پر است؛ چند ثانیهٔ دیگر دوباره تلاش کنید.",
+                code="AI_LAB_BUSY",status_code=429,details={"retry_after":2})
+        run.slot=slot
+        run.status="queued"
         try:
             with transaction.atomic():
                 run.save(update_fields=["slot","status"])
         except IntegrityError:
             raise PlatformAPIError("ظرفیت جست‌وجوی هم‌زمان پر است.",code="AI_LAB_BUSY",status_code=429) from None
-        if slot:
-            # Snapshots the job, publishes it and hands it to a worker: one
-            # place for both the fresh admission and a later queue promotion.
-            promote_one(run,slot)
-        else:
-            record=job_store.snapshot(run)
-            cache.set(f"ai-lab:job:{job_id}",record,jobs.TTL)
-            events.append(job_id,{"type":"snapshot","job":jobs.public(record)})
+        dispatch(run,slot)
     except Exception:
         # A broker acknowledgement can be lost after a worker started. Never
         # overwrite that running job or create an automatic second paid run.
@@ -233,8 +185,6 @@ def submit(request, payload):
             jobs.release(job_id,request.user.pk,run.slot or None)
             raise
     body={"job_id":job_id,"conversation_id":str(conversation.pk)}
-    if not run.slot:
-        body.update(queue_status(run))
     response=Response(body,status=202)
     response["Cache-Control"]="private, no-store"
     return response
@@ -272,10 +222,5 @@ def execute(job_id):
             jobs.release(str(job_id),run.owner_id,run.slot or None)
     finally:
         close_old_connections()
-        # The slot this search held (if any) is released by _run; hand it to
-        # whoever is waiting instead of leaving it idle until the next request.
-        try:
-            if SearchRun.objects.filter(status="queued", slot="").exists():
-                promote()
-        except Exception:
-            telemetry.log_failure(job_id, ProviderError("QUEUE_PROMOTION_FAILED"), stage="queue")
+        # The slot this search held is released by _run; there is no waiting
+        # queue to hand it to, so nothing else has to happen here.

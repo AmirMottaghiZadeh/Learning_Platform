@@ -698,6 +698,10 @@ AI_LAB_MAX_CONCURRENT_JOBS = config("AI_LAB_MAX_CONCURRENT_JOBS", default=2, cas
 # code; a deployment that sizes its workers and provider quota for more can
 # raise it without touching code.
 AI_LAB_MAX_CONCURRENT_SLOTS = config("AI_LAB_MAX_CONCURRENT_SLOTS", default=64, cast=int)
+# In-process execution: one thread per concurrent search, sharing the
+# process's lexicon instead of forking a process per search. Zero keeps the
+# old pool size (slots capped by AI_LAB_MAX_CONCURRENT_JOBS).
+AI_LAB_EXECUTOR_THREADS = config("AI_LAB_EXECUTOR_THREADS", default=0, cast=int)
 # Accepted searches per account per clock hour; past it the API answers 429
 # AI_LAB_LIMIT. It counts admissions, so a queued search uses one unit of the cap.
 AI_LAB_HOURLY_LIMIT = config("AI_LAB_HOURLY_LIMIT", default=20, cast=int)

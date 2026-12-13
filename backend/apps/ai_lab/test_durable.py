@@ -198,13 +198,12 @@ class DurableSearchTests(TestCase):
         self.assertNotIn("error", response.data)
 
     @override_settings(AI_LAB_QUEUE_MAX_WAIT_SECONDS=600)
-    def test_queue_wait_does_not_use_the_running_worker_heartbeat_timeout(self):
+    def test_a_running_job_expires_when_its_worker_stops_heartbeating(self):
         identifier = self.submit().data["job_id"]
         created = caches["throttle"].get(f"ai-lab:job:{identifier}")["created_at"]
-        with patch.object(jobs.time, "time", return_value=created+60):
+        with patch.object(jobs.time, "time", return_value=created+10):
             self.assertEqual(jobs.read(identifier, self.user.pk)["status"], "running")
-        self.assertEqual(SearchRun.objects.get(pk=identifier).status, "queued")
-        with patch.object(jobs.time, "time", return_value=created+601):
+        with patch.object(jobs.time, "time", return_value=created+60):
             self.assertEqual(jobs.read(identifier, self.user.pk)["error"]["code"], "EXPERIMENT_EXPIRED")
         self.assertEqual(SearchRun.objects.get(pk=identifier).status, "failed")
 
@@ -234,12 +233,12 @@ class DurableSearchTests(TestCase):
         third=get_user_model().objects.create_user("stream-third",is_staff=True,is_superuser=True)
         self.client.force_authenticate(third)
         response=self.submit(request_id="third-request")
-        # Past the persisted capacity the search waits in line (202) instead of
-        # being refused; it must not take a slot or reach a worker.
-        self.assertEqual(response.status_code,202)
-        self.assertEqual(response.data["queue_position"],1)
+        # Past the persisted capacity the search is refused at once; it is
+        # never parked in a queue and never reaches a worker.
+        self.assertEqual(response.status_code,429)
+        self.assertEqual(response.data["code"],"AI_LAB_BUSY")
         self.assertEqual(SearchRun.objects.filter(status__in=["queued","running"],slot__gt="").count(),2)
-        self.assertEqual(SearchRun.objects.filter(status="queued",slot="").count(),1)
+        self.assertEqual(SearchRun.objects.filter(status="queued",slot="").count(),0)
         self.assertEqual(self.enqueue.call_count,2)
 
     @override_settings(AI_LAB_LOCAL_LEXICAL_PILOT=True)

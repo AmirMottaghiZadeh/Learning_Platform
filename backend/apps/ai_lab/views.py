@@ -29,7 +29,10 @@ from .models import SearchConversation, SearchRun
 from . import telemetry
 from .workflow import apply_event
 
-_executor = ThreadPoolExecutor(max_workers=max(1, min(settings.AI_LAB_MAX_CONCURRENT_SLOTS, settings.AI_LAB_MAX_CONCURRENT_JOBS)), thread_name_prefix="reference-lab")
+_executor = ThreadPoolExecutor(
+    max_workers=max(1, settings.AI_LAB_EXECUTOR_THREADS or min(settings.AI_LAB_MAX_CONCURRENT_SLOTS,
+                                                             settings.AI_LAB_MAX_CONCURRENT_JOBS)),
+    thread_name_prefix="reference-lab")
 _instance = uuid4().hex
 TTL = jobs.TTL
 
