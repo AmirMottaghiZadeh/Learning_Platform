@@ -1,0 +1,22 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 30s
+
+scrape_configs:
+  - job_name: pharmenta
+    metrics_path: __APP_PATH__
+    scheme: __APP_SCHEME__
+    authorization:
+      type: Bearer
+      credentials: __METRICS_TOKEN__
+    static_configs:
+      - targets: ["__APP_TARGET__"]
+        labels:
+          service: pharmenta-api
+
+  - job_name: locust
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["127.0.0.1:9101"]
+        labels:
+          service: locust

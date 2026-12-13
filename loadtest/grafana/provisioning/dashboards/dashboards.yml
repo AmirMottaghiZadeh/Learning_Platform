@@ -1,0 +1,10 @@
+apiVersion: 1
+
+providers:
+  - name: pharmenta
+    folder: Pharmenta
+    type: file
+    disableDeletion: true
+    updateIntervalSeconds: 30
+    options:
+      path: /opt/loadtest/grafana/dashboards

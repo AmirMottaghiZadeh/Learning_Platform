@@ -1,41 +1,48 @@
+# Load-test service image: Locust + Prometheus + Grafana behind one nginx.
+#
+# This file exists only on the deploy-loadtest branch. Runflare builds the
+# Dockerfile at the root of the branch selected for a service, so this branch
+# must never be merged into main: main's root Dockerfile builds the app.
+#
+# The application image itself (metrics endpoint + load-test fake provider)
+# comes from main; this service only drives load and draws the dashboards.
+
 FROM python:3.11-slim
 
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    DJANGO_SETTINGS_MODULE=config.settings.production \
-    ALLOWED_HOSTS=localhost \
-    SECURE_SSL_REDIRECT=False \
-    SECURE_HSTS_SECONDS=0
+ARG GRAFANA_VERSION=11.3.1
+ARG PROMETHEUS_VERSION=2.55.1
+ARG TARGETARCH=amd64
 
-WORKDIR /app
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends tini postgresql-client libexpat1 libxrender1 libxext6 libx11-6 libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fonts-dejavu-core \
+    && apt-get install -y --no-install-recommends nginx curl ca-certificates tini \
     && rm -rf /var/lib/apt/lists/*
 
-COPY backend/requirements.txt .
-COPY backend/check_queue_dependencies.py .
+# Prometheus: scrape storage lives on a mounted disk in production.
+RUN set -eux; \
+    curl -fsSL "https://github.com/prometheus/prometheus/releases/download/v${PROMETHEUS_VERSION}/prometheus-${PROMETHEUS_VERSION}.linux-${TARGETARCH}.tar.gz" -o /tmp/prometheus.tgz; \
+    tar -xzf /tmp/prometheus.tgz -C /tmp; \
+    mv "/tmp/prometheus-${PROMETHEUS_VERSION}.linux-${TARGETARCH}" /opt/prometheus; \
+    rm /tmp/prometheus.tgz
+
+# Grafana OSS; the tarball's top directory carries a "v" prefix.
+RUN set -eux; \
+    curl -fsSL "https://dl.grafana.com/oss/release/grafana-${GRAFANA_VERSION}.linux-${TARGETARCH}.tar.gz" -o /tmp/grafana.tgz; \
+    tar -xzf /tmp/grafana.tgz -C /opt; \
+    mv /opt/grafana-v* /opt/grafana; \
+    rm /tmp/grafana.tgz
+
+COPY loadtest/requirements.txt /tmp/loadtest-requirements.txt
 RUN pip install --no-cache-dir --upgrade pip \
-    && pip install --no-cache-dir -r requirements.txt \
-    && pip check \
-    && python check_queue_dependencies.py
+    && pip install --no-cache-dir -r /tmp/loadtest-requirements.txt
 
-# Fail the build if the RDKit drawing runtime cannot load on the slim image.
-RUN python -c "from rdkit.Chem.Draw import rdMolDraw2D; rdMolDraw2D.MolDraw2DSVG(640, 360)"
-RUN python -c "from weasyprint import HTML; assert HTML(string='<p>PDF runtime check</p>').write_pdf().startswith(b'%PDF')"
+COPY loadtest/ /opt/loadtest/
 
-COPY backend/ .
+RUN mkdir -p /var/lib/grafana /var/lib/prometheus /etc/nginx/conf.d
 
-# The executable bit can be lost depending on how the platform fetches the repo
-# (a zip archive drops Unix modes); set it here and invoke via bash so the entry
-# point runs regardless.
-RUN chmod +x docker-start.sh web-start.sh release.sh build.sh
+EXPOSE 8080
 
-RUN DJANGO_SETTINGS_MODULE=config.settings.local python manage.py collectstatic --no-input
-
-EXPOSE 8000
-
-# Reap orphaned child processes and forward termination to the runtime manager.
 ENTRYPOINT ["/usr/bin/tini", "--"]
-# Run migrations once, then the selected web/worker service role.
-CMD ["bash", "docker-start.sh"]
+CMD ["python", "/opt/loadtest/supervisor.py"]
