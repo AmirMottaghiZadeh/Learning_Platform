@@ -215,9 +215,17 @@ CACHES = {
     },
     "throttle": _throttle_cache,
 }
-# Answer caching must not evict job leases or change authentication cache timeouts.
+# The answer cache may live on its own Redis instance. A different database
+# number on the same instance does NOT isolate eviction: maxmemory and its
+# policy apply to the whole instance. Point this at a separate instance (or
+# run the lease instance with noeviction) when answer caching must never
+# evict a job lease. Losing a lease is recoverable: _acquire_slot falls back
+# to the persisted SearchRun.slot column.
+AI_LAB_CACHE_URL = config("AI_LAB_CACHE_URL", default=THROTTLE_CACHE_URL)
 _ai_lab_cache = {**_throttle_cache, "KEY_PREFIX": f"{CACHE_KEY_PREFIX}:ai-lab"}
 if _ai_lab_cache["BACKEND"] == "django.core.cache.backends.redis.RedisCache":
+    if AI_LAB_CACHE_URL:
+        _ai_lab_cache["LOCATION"] = AI_LAB_CACHE_URL
     _ai_lab_cache["OPTIONS"] = {"socket_connect_timeout": 0.3, "socket_timeout": 0.3, "retry_on_timeout": False}
 else:
     _ai_lab_cache["LOCATION"] = f"{CACHE_LOCATION}-ai-lab"
