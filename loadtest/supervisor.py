@@ -114,7 +114,10 @@ def main():
                       "--host", locust_host,
                       "--users", users, "--spawn-rate", spawn_rate]
     if run_time:
-        locust_command += ["--run-time", run_time, "--autostart", "--autoquit"]
+        # --autoquit takes a number of seconds and exits the process, which
+        # would stop this container. Without it the test still stops after
+        # --run-time, but Locust, Grafana and Prometheus stay up for review.
+        locust_command += ["--run-time", run_time, "--autostart"]
 
     children = []
     stopping = False
