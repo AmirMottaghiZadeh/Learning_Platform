@@ -18,6 +18,7 @@ Environment:
   LOADTEST_ASK_TIMEOUT seconds to wait for one smart-search job (default 90)
 """
 
+import itertools
 import json
 import os
 import random
@@ -67,7 +68,21 @@ def accounts():
 
 
 ACCOUNTS = accounts()
-PHONES = json.loads(os.environ.get("LOADTEST_PHONES", '["09000000001","09000000002","09000000003"]'))
+# Reserved numbers for sign-up pressure. A single number is capped (resend
+# gap, per-day and per-window limits), so requests rotate over a block of
+# them; every one of them is suppressed by the backend's load-test mode.
+PHONE_PREFIX = os.environ.get("LOADTEST_PHONE_PREFIX", "090000000")
+PHONE_POOL = json.loads(os.environ.get("LOADTEST_PHONES", "[]") or "[]")
+_phone_counter = itertools.count()
+_phone_lock = threading.Lock()
+
+
+def next_phone():
+    if PHONE_POOL:
+        return random.choice(PHONE_POOL)
+    with _phone_lock:
+        index = next(_phone_counter)
+    return f"{PHONE_PREFIX}{index % 100:02d}"[:11]
 
 # username -> access token, shared by every simulated user of that account.
 _TOKENS = {}
@@ -219,8 +234,15 @@ class ApiUser(HttpUser):
         with self.client.post("/api/v1/quiz/start/", name="quiz-start",
                               json={"ingredient_slug": random.choice(self.drug_slugs)},
                               catch_response=True) as response:
-            if response.status_code in (402, 403, 422, 429):
+            if response.status_code in (422, 429):
+                # No question material for this drug, or the per-account
+                # limits: expected content/capacity outcomes.
                 response.success()
+                return
+            if response.status_code in (402, 403):
+                # The account's plan does not include the quiz; a setup gap
+                # that must stay visible instead of hiding the journey.
+                response.failure(f"quiz plan gate {response.status_code}")
                 return
             if response.status_code != 200:
                 response.failure(f"quiz start {response.status_code}")
@@ -261,8 +283,10 @@ class ApiUser(HttpUser):
     def supplements(self):
         if not self.token:
             return
-        self._api("GET", "/api/v1/supplements/categories/", name="supplement-categories")
-        self._api("GET", "/api/v1/supplements/monographs/", name="supplement-monographs")
+        self._api("GET", "/api/v1/supplements/categories/", name="supplement-categories",
+                  params={"store": "supplement"})
+        self._api("GET", "/api/v1/supplements/monographs/", name="supplement-monographs",
+                  params={"store": "supplement"})
 
 
 class SiteUser(HttpUser):
@@ -302,8 +326,16 @@ class OtpUser(HttpUser):
     @task
     def request_code(self):
         with self.client.post("/api/v1/auth/otp/request/", name="auth-otp-request",
-                              json={"phone": random.choice(PHONES)}, catch_response=True) as response:
-            if response.status_code in (200, 202, 429):
+                              json={"phone": next_phone(), "purpose": "signup"},
+                              catch_response=True) as response:
+            if response.status_code in (200, 202):
+                response.success()
+            elif response.status_code == 409:
+                # This number already finished sign-up: a real state, not a
+                # server failure.
+                response.success()
+            elif response.status_code == 429:
+                # Resend gap, per-number or per-address caps.
                 response.success()
             else:
                 response.failure(f"otp {response.status_code}")
