@@ -202,8 +202,13 @@ def answer_scoped(question, history, request, *, progress, publish, observe, on_
         except Exception:pass
     requirements=agent._requirements(original,intent,profile)
     progress("retrieving");check_cancelled()
+    def early_titles(articles):
+        # Report the ranked articles as soon as retrieval has them, before the
+        # source-context expansion that used to delay every title to ~30s.
+        observe({"type":"titles","part_index":0,"question_fa":original,"query":query,"articles":articles})
     with telemetry.operation("retrieval"):
-        passages,audit=retriever.search(query,question=retrieval_question,question_profile=profile,**arguments)
+        passages,audit=retriever.search(query,question=retrieval_question,question_profile=profile,
+            on_candidates=early_titles,**arguments)
     searches=[audit];queries=[query]
     explicit_media = media.requested(original)
     found = media.media_answer(original, passages) if explicit_media else {}

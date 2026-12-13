@@ -480,7 +480,7 @@ class HybridRetriever:
         self._label_cache.clear()
         return True
 
-    def search(self, query, *, lookup_kind="topic", audience="general", intent="general", keywords=(), question=None, question_profile=None, supplement=False, _rebinding=False):
+    def search(self, query, *, lookup_kind="topic", audience="general", intent="general", keywords=(), question=None, question_profile=None, supplement=False, on_candidates=None, _rebinding=False):
         from . import media
 
         self.validate()
@@ -653,6 +653,13 @@ class HybridRetriever:
                 if supplemented:
                     chosen = core
                     total_tokens = trial_tokens
+        if on_candidates is not None and not supplement:
+            # The ranked articles are known here, before the expensive source
+            # context expansion; the reader can see titles seconds earlier.
+            articles = list({row.source_id: {"id": row.source_id, "title": row.title}
+                             for row in chosen}.values())
+            if articles:
+                on_candidates(articles)
         with telemetry.operation("passage_build"):
             passages = self.passages(chosen, consume=False)
         from . import source_context

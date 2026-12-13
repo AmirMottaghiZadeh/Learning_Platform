@@ -11,7 +11,7 @@ from apps.ai_lab import test_reference_index as fixtures
 from apps.ai_lab.models import ReferenceParagraph
 from apps.ai_lab.provider import ProviderError
 from apps.uptodate import services as utd
-from . import indexing
+from . import indexing, source_context
 from .models import RetrievalGeneration, SearchAlias, SearchConcept, SearchChunk
 from .retrieval import HybridRetriever
 
@@ -67,6 +67,19 @@ class HybridRetrievalTests(TestCase):
         self.assertEqual(audit["selected_chunks"], 1)
         self.assertTrue(any("newly diagnosed" in p.text for p in rows))
         self.assertFalse(any("Differentmed" in p.text for p in rows))
+
+    def test_ranked_articles_are_reported_before_source_context_expansion(self):
+        seen = []
+        original = source_context.expand
+
+        def expand(*args, **kwargs):
+            self.assertTrue(seen, "titles must be reported before the expansion")
+            return original(*args, **kwargs)
+
+        with patch("apps.ai_retrieval.source_context.expand", side_effect=expand):
+            self.retriever().search("nocturnal enuresis", intent="dose", on_candidates=seen.append)
+        self.assertTrue(seen)
+        self.assertTrue(all(set(item) == {"id", "title"} for item in seen[0]))
 
     @override_settings(AI_LAB_HYBRID_TOP_K=1, AI_LAB_RERANK_ENABLED=True)
     def test_a_supplement_search_skips_rerank_and_media(self):

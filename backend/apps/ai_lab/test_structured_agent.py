@@ -60,6 +60,23 @@ class StructuredAgentTests(SimpleTestCase):
         self.assertTrue(r.search.call_args_list[1].kwargs["supplement"])
         self.assertEqual(r.search.call_args_list[1].kwargs["intent"],"monitoring")
 
+    def test_ranked_titles_reach_the_reader_before_the_expensive_expansion(self):
+        p=reference(10,"An original source describes the medication's adverse reactions.")
+        r=self.retriever([p])
+        observed=[]
+        def search(query,**kwargs):
+            callback=kwargs.get("on_candidates")
+            if callback:
+                callback([{"id":"10","title":"Reference title"}])
+            return [p],{}
+        r.search.side_effect=search
+        with patch.object(scoped,"stream_chat",side_effect=[(self.plan(),{}),({"content":"عارضه مطابق منبع. [P1]"},{})]), \
+                patch.object(agent,"chat",side_effect=approved):
+            agent.answer_hybrid("عوارض دارو چیست؟",[],None,retriever=r,observe=observed.append)
+        self.assertEqual(observed[0]["type"],"question")
+        self.assertEqual(observed[1]["type"],"titles")
+        self.assertEqual(observed[1]["articles"],[{"id":"10","title":"Reference title"}])
+
     def test_a_facet_without_a_searchable_intent_does_not_start_a_second_search(self):
         p=reference(10,"Use in pregnancy is described by the original source.")
         r=self.retriever([p])
