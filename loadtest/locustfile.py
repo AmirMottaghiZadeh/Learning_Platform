@@ -5,10 +5,16 @@ provider calls and SMS are replaced by the backend's load-test mode, which
 applies only to accounts whose username starts with LOADTEST_USER_PREFIX and
 phones that start with LOADTEST_PHONE_PREFIX.
 
-Sign-in is done once per account and the token is shared by every simulated
-user of that account: a hundred users should not mean a hundred logins, and
-the login throttle is per address, so a burst would otherwise fail almost
-everyone. A 401 from any call drops the cached token and signs in again once.
+Each simulated user signs in with its own account, taken round-robin from
+LOCUST_ACCOUNTS. Two users on one account revoke each other's session: the
+backend keeps AUTH_MAX_ACTIVE_SESSIONS sessions per account and
+issue_user_session revokes the older ones, so a shared account produces a
+permanent 401 storm that looks like a server failure and is not one.
+
+The bearer token is never written onto the shared session headers. DRF
+authenticates before permissions, so a stale Authorization header makes
+/api/v1/auth/login/ itself answer 401 and the harness can never recover;
+every call therefore carries its own header and sign-in carries none.
 
 Environment:
   LOCUST_HOST          API base URL
@@ -20,6 +26,7 @@ Environment:
 
 import itertools
 import json
+import logging
 import os
 import random
 import re
@@ -86,7 +93,39 @@ def next_phone():
         index = next(_phone_counter)
     return f"{PHONE_PREFIX}{index % 100:02d}"[:11]
 
-# username -> access token, shared by every simulated user of that account.
+# One account per simulated user, handed out in order. Round-robin rather than
+# random.choice: random sends many users to the same account and the backend's
+# session cap then revokes their tokens while they are still running.
+_ACCOUNT_COUNTER = itertools.count()
+_ACCOUNT_LOCK = threading.Lock()
+_ACCOUNT_WARNING_SHOWN = False
+
+
+def next_account():
+    if not ACCOUNTS:
+        return None
+    with _ACCOUNT_LOCK:
+        index = next(_ACCOUNT_COUNTER)
+    return ACCOUNTS[index % len(ACCOUNTS)]
+
+
+def warn_if_accounts_are_short(environment):
+    """Say it loudly once: too few accounts invalidate the whole run."""
+    global _ACCOUNT_WARNING_SHOWN
+    if _ACCOUNT_WARNING_SHOWN or not ACCOUNTS:
+        return
+    _ACCOUNT_WARNING_SHOWN = True
+    wanted = getattr(getattr(environment, "parsed_options", None), "num_users", None)
+    if not isinstance(wanted, int) or wanted <= len(ACCOUNTS):
+        return
+    logger = getattr(getattr(environment, "runner", None), "logger", None) or logging.getLogger("locust.loadtest")
+    logger.warning(        "only %d account(s) for %d simulated user(s): users beyond that share an "
+        "account and revoke each other's sessions, which shows up as 401s in the "
+        "report and is a harness limit, not a server limit", len(ACCOUNTS), wanted)
+
+
+# username -> access token. One user per account normally, so this only
+# matters when there are fewer accounts than users.
 _TOKENS = {}
 _TOKENS_LOCK = threading.Lock()
 
@@ -118,7 +157,10 @@ class ApiUser(HttpUser):
         if API_HOST:
             self.client.base_url = API_HOST.rstrip("/")
         self.token = ""
-        self.account = random.choice(ACCOUNTS) if ACCOUNTS else None
+        # Never inherit a bearer token from the session: see the module note.
+        self.client.headers.pop("Authorization", None)
+        warn_if_accounts_are_short(self.environment)
+        self.account = next_account()
         self.drug_slugs = list(FALLBACK_DRUGS)
         self.calculators = list(FALLBACK_CALCULATORS)
         if not self.account:
@@ -145,6 +187,9 @@ class ApiUser(HttpUser):
         if token:
             self._use(token)
             return
+        # No token, and no header on the session: this request is anonymous,
+        # which is the only way the login endpoint can accept it.
+        self.token = ""
         with self.client.post("/api/v1/auth/login/", name="auth-login",
                               json={"username": username, "password": self.account["password"],
                                     "device_name": "locust"},
@@ -169,17 +214,27 @@ class ApiUser(HttpUser):
 
     def _use(self, token):
         self.token = token
-        self.client.headers.update({"Authorization": f"Bearer {token}"})
+
+    def _auth(self):
+        return {"Authorization": f"Bearer {self.token}"} if self.token else {}
 
     def _api(self, method, path, **kwargs):
-        """Call the API; on 401 sign in again once and retry."""
+        """Call the API; on 401 sign in again once and retry.
+
+        The header is per request, never on the session, so a dead token can
+        only fail this one call instead of poisoning every later sign-in.
+        """
         name = kwargs.pop("name", path)
-        response = self.client.request(method, path, name=name, **kwargs)
+        extra = kwargs.pop("headers", None) or {}
+        headers = {**self._auth(), **extra}
+        response = self.client.request(method, path, name=name, headers=headers, **kwargs)
         if response.status_code == 401 and self.account:
             remember_token(self.account["username"], "")
             self._sign_in()
-            if self.token:
-                response = self.client.request(method, path, name=name, **kwargs)
+            if not self.token:
+                return response  # Sign-in failed; a retry would only repeat it.
+            headers = {**self._auth(), **extra}
+            response = self.client.request(method, path, name=name, headers=headers, **kwargs)
         return response
 
     def _get_json(self, path, name):
@@ -196,7 +251,7 @@ class ApiUser(HttpUser):
         payload = {"question": random.choice(QUESTIONS), "model": "luna", "sources": ["uptodate"],
                    "request_id": f"locust-{uuid.uuid4().hex}"}
         with self.client.post("/api/v1/ai-lab/ask/", name="ai-lab-ask", json=payload,
-                              catch_response=True) as response:
+                              headers=self._auth(), catch_response=True) as response:
             if response.status_code in (402, 403, 429):
                 # One active job per account, the hourly cap, the plan and the
                 # wallet are expected outcomes under load, not defects.
@@ -240,7 +295,7 @@ class ApiUser(HttpUser):
             return
         with self.client.post("/api/v1/quiz/start/", name="quiz-start",
                               json={"ingredient_slug": random.choice(self.drug_slugs)},
-                              catch_response=True) as response:
+                              headers=self._auth(), catch_response=True) as response:
             if response.status_code in (422, 429):
                 # No question material for this drug, or the per-account
                 # limits: expected content/capacity outcomes.
