@@ -22,6 +22,7 @@ import itertools
 import json
 import os
 import random
+import re
 import threading
 import time
 import uuid
@@ -52,6 +53,7 @@ QUESTIONS = [
 
 FALLBACK_DRUGS = ["metformin", "atorvastatin", "amoxicillin", "ibuprofen", "omeprazole"]
 FALLBACK_CALCULATORS = ["bmi", "gfr"]
+DRUG_LINK = re.compile(r'href="(?:https?://[^/"]+)?/drugs/([A-Za-z0-9_%\-]+)/?"')
 
 
 def accounts():
@@ -249,7 +251,8 @@ class ApiUser(HttpUser):
                 # that must stay visible instead of hiding the journey.
                 response.failure(f"quiz plan gate {response.status_code}")
                 return
-            if response.status_code != 200:
+            if response.status_code not in (200, 201):
+                # The API answers 201 Created for a new quiz session.
                 response.failure(f"quiz start {response.status_code}")
                 return
             try:
@@ -305,6 +308,12 @@ class SiteUser(HttpUser):
         # See ApiUser.on_start: this is what keeps the site off the API host.
         if SITE_HOST:
             self.client.base_url = SITE_HOST.rstrip("/")
+        # The public site publishes only some drugs, so fixed slugs would
+        # answer 404. Take the ones the index actually links to.
+        self.site_drugs = []
+        response = self.client.get("/drugs/", name="site-drugs-index")
+        if response.status_code == 200:
+            self.site_drugs = list(dict.fromkeys(DRUG_LINK.findall(response.text)))[:50]
 
     @task(3)
     def home(self):
@@ -313,7 +322,8 @@ class SiteUser(HttpUser):
     @task(3)
     def drug_pages(self):
         self.client.get("/drugs/", name="site-drugs")
-        self.client.get(f"/drugs/{random.choice(FALLBACK_DRUGS)}/", name="site-drug")
+        if self.site_drugs:
+            self.client.get(f"/drugs/{random.choice(self.site_drugs)}/", name="site-drug")
 
     @task(2)
     def blog_and_pages(self):
