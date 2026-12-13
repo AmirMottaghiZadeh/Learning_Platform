@@ -352,12 +352,30 @@ class HTTPPoolTests(SimpleTestCase):
 
 @override_settings(AI_LAB_TOTAL_TIMEOUT_SECONDS=18, AI_LAB_MAX_PROVIDER_REQUESTS=2)
 class RuntimeBudgetTests(SimpleTestCase):
+    @override_settings(AI_LAB_MAX_PROVIDER_REQUESTS=12, AI_LAB_OUTLINE_MAX_PROVIDER_REQUESTS=0)
+    def test_the_provider_request_ceiling_is_the_real_setting(self):
+        self.assertEqual(services.provider_request_limit(), 12)
+
+    @override_settings(AI_LAB_MAX_PROVIDER_REQUESTS=0, AI_LAB_OUTLINE_MAX_PROVIDER_REQUESTS=20)
+    def test_the_outline_setting_remains_a_fallback(self):
+        self.assertEqual(services.provider_request_limit(), 20)
+
+    @override_settings(AI_LAB_TOTAL_TIMEOUT_SECONDS=0)
+    def test_a_zero_total_timeout_disables_the_deadline(self):
+        self.assertIsNone(services.search_deadline())
+
+    @override_settings(AI_LAB_TOTAL_TIMEOUT_SECONDS=120)
+    def test_a_positive_total_timeout_becomes_a_deadline(self):
+        deadline = services.search_deadline()
+        self.assertGreater(deadline, time.monotonic())
+        self.assertLessEqual(deadline, time.monotonic() + 121)
+
     @override_settings(CACHES=TEST_CACHES)
     def test_fresh_heartbeat_does_not_keep_a_job_alive_beyond_worker_budget(self):
         cache = caches["throttle"]
         now = time.time()
         cache.set("ai-lab:job:runtime-expired", {"user_id": "runtime-user", "status": "running", "model": "luna",
-            "sources": ["uptodate"], "created_at": now - 25, "heartbeat_at": now})
+            "sources": ["uptodate"], "created_at": now - 130, "heartbeat_at": now})
         cache.set("ai-lab:user:runtime-user", "runtime-expired")
         record = jobs.read("runtime-expired", "runtime-user")
         self.assertEqual(record["status"], "failed")

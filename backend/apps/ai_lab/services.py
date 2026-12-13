@@ -159,6 +159,28 @@ def _explain_batch(model, question, passages, stages, progress, requirements=())
     return result, answer_ids
 
 
+def provider_request_limit():
+    """The per-search provider-call ceiling.
+
+    ``AI_LAB_MAX_PROVIDER_REQUESTS`` was never read on the hybrid path; the
+    outline-era name remains a fallback for deployments that set it.
+    """
+    return settings.AI_LAB_MAX_PROVIDER_REQUESTS or settings.AI_LAB_OUTLINE_MAX_PROVIDER_REQUESTS
+
+
+def search_deadline():
+    """Wall-clock ceiling for one search; zero keeps the old unlimited behavior.
+
+    An outer deadline (a benchmark or an enclosing job) is never extended.
+    """
+    seconds = settings.AI_LAB_TOTAL_TIMEOUT_SECONDS
+    current = deadline.get()
+    configured = time.monotonic() + seconds if seconds > 0 else None
+    if current is None:
+        return configured
+    return current if configured is None else min(current, configured)
+
+
 def answer(question, model, selected_sources, history, request, progress=lambda _: None, publish=lambda _: None, observe=lambda _: None, *, trace=None, on_event=lambda _:None, check_cancelled=lambda:None):
     if model not in MODEL_ALIASES:
         raise ProviderError("MODEL_NOT_SUPPORTED")
@@ -180,8 +202,8 @@ def answer(question, model, selected_sources, history, request, progress=lambda 
     from . import resource_lookup
     from apps.ai_retrieval import media
 
-    with trace.activate(), request_snapshot(), request_budget(limit=settings.AI_LAB_OUTLINE_MAX_PROVIDER_REQUESTS):
-        token = deadline.set(deadline.get())
+    with trace.activate(), request_snapshot(), request_budget(limit=provider_request_limit()):
+        token = deadline.set(search_deadline())
         try:
             check_cancelled()
             check_deadline()
