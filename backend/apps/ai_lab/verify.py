@@ -66,7 +66,10 @@ def _llm_verdicts(claims, passages):
          "sources": [{"id": identifier, "text": passages[identifier].text[:1600]}
                      for identifier in claim.get("source_ids", ()) if identifier in passages]}
         for index, claim in enumerate(claims)]}
-    data = chat("luna", VERIFY_PROMPT, payload, 700)
+    # chat() returns (data, meta). Reading the tuple as the payload turned
+    # every verdict into an AttributeError, so the paid call never checked a
+    # claim. The configured budget covers a verdict for every claim.
+    data, _meta = chat("luna", VERIFY_PROMPT, payload, settings.AI_LAB_VERIFY_MAX_OUTPUT_TOKENS)
     rows = data.get("verdicts") if isinstance(data, dict) else None
     if not isinstance(rows, list) or len(rows) != len(claims):
         raise ProviderError("INVALID_VERIFY_OUTPUT")
