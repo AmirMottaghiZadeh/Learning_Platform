@@ -110,6 +110,11 @@ class ApiUser(HttpUser):
     weight = 6
 
     def on_start(self):
+        # Pin this class's host on the session itself: a value typed into the
+        # Locust web UI (or a leftover --host) would otherwise send the
+        # public-site journeys to the API host and turn every page into 404.
+        if API_HOST:
+            self.client.base_url = API_HOST.rstrip("/")
         self.token = ""
         self.account = random.choice(ACCOUNTS) if ACCOUNTS else None
         self.drug_slugs = list(FALLBACK_DRUGS)
@@ -296,6 +301,11 @@ class SiteUser(HttpUser):
     wait_time = between(1, 5)
     weight = 3
 
+    def on_start(self):
+        # See ApiUser.on_start: this is what keeps the site off the API host.
+        if SITE_HOST:
+            self.client.base_url = SITE_HOST.rstrip("/")
+
     @task(3)
     def home(self):
         self.client.get("/", name="site-home")
@@ -322,6 +332,10 @@ class OtpUser(HttpUser):
     host = API_HOST
     wait_time = between(2, 6)
     weight = 1
+
+    def on_start(self):
+        if API_HOST:
+            self.client.base_url = API_HOST.rstrip("/")
 
     @task
     def request_code(self):
