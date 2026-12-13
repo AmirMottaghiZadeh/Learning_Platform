@@ -28,7 +28,24 @@ def require_feature(request, key, *, item=None, consume=False):
     this use of `item` against the feature's cap."""
     if not _applies(request):
         return
-    access = services.check_feature(request.user, key, item=item, consume=consume)
+    if consume:
+        access = services.check_feature(request.user, key, item=item, consume=True)
+    else:
+        # One search asks the same question once per candidate row (up to 24
+        # times) and each answer costs about five queries. The answer cannot
+        # change inside one request, so it is remembered there.
+        memo = getattr(request, "_feature_access", None)
+        if memo is None:
+            memo = {}
+            try:
+                request._feature_access = memo
+            except AttributeError:
+                memo = None
+        access = memo.get((key, item)) if memo is not None else None
+        if access is None:
+            access = services.check_feature(request.user, key, item=item, consume=False)
+            if memo is not None:
+                memo[(key, item)] = access
     if access.allowed:
         return
     if access.reason == "quota":

@@ -7,7 +7,10 @@ from django.core.cache import caches
 from .provider import MODEL_ALIASES
 
 TTL = 900
-LEASE = 660
+# A search now takes seconds, not minutes, so a crashed worker's leases must
+# expire on that scale: a dead 11-minute lock kept the account and its slot
+# unusable long after the user could have retried.
+LEASE = 120
 STALE_AFTER = 45
 MAX_AGE = 600
 MAX_FINDINGS = 48
