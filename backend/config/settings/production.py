@@ -92,7 +92,13 @@ REST_FRAMEWORK["DEFAULT_RENDERER_CLASSES"] = ["rest_framework.renderers.JSONRend
 if AI_LAB_ENABLED and AI_LAB_SEARCH_ENGINE == "hybrid":
     if not REFERENCE_SEARCH_DATABASE_URL:
         raise ImproperlyConfigured("Hybrid search requires REFERENCE_SEARCH_DATABASE_URL.")
-    if AI_LAB_EXECUTOR != "celery" or CELERY_TASK_ALWAYS_EAGER:
-        raise ImproperlyConfigured("Hybrid search requires a separate Celery worker; eager execution is unsupported.")
+    if CELERY_TASK_ALWAYS_EAGER:
+        raise ImproperlyConfigured("Search never runs inside the request; eager execution is unsupported.")
+    # "thread" runs searches in the web process's own thread pool: one lexicon
+    # per process shared by every concurrent search, instead of one process
+    # per search. "celery" keeps the separate worker, whose concurrency is the
+    # real capacity ceiling.
+    if AI_LAB_EXECUTOR not in {"celery", "thread"}:
+        raise ImproperlyConfigured("AI_LAB_EXECUTOR must be celery or thread.")
     if not AI_LAB_EVENT_REDIS_URL or any("redis" not in CACHES[name]["BACKEND"].lower() for name in ["throttle", "ai_lab"]):
         raise ImproperlyConfigured("Hybrid search requires shared Redis for event delivery, leases and cache.")
