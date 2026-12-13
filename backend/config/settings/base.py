@@ -815,8 +815,9 @@ AI_LAB_SOURCE_LINK_CACHE_TTL_SECONDS = config("AI_LAB_SOURCE_LINK_CACHE_TTL_SECO
 AI_LAB_EVENT_REDIS_URL = config("AI_LAB_EVENT_REDIS_URL", default=REDIS_URL)
 AI_LAB_EXECUTOR = config("AI_LAB_EXECUTOR", default="thread" if ENVIRONMENT == "local" else "celery")
 # Stream the Persian draft while it is written, then replace it with the
-# verified answer (answer_reset). The UI labels it "draft under review", so
-# the reader sees progress at ~20s instead of waiting for the full verify.
-AI_LAB_STREAM_ANSWER_DRAFTS = config("AI_LAB_STREAM_ANSWER_DRAFTS", default=True, cast=bool)
+# verified answer (answer_reset). Off by default: each flushed delta rewrites
+# the whole job record in Redis (~10 writes/s), and the documented production
+# profile already disables it. The UI still shows stage progress.
+AI_LAB_STREAM_ANSWER_DRAFTS = config("AI_LAB_STREAM_ANSWER_DRAFTS", default=False, cast=bool)
 AI_LAB_RETRIEVAL_CACHE_TTL_SECONDS = config("AI_LAB_RETRIEVAL_CACHE_TTL_SECONDS", default=120, cast=int)
 AI_LAB_PLAN_CACHE_TTL_SECONDS = config("AI_LAB_PLAN_CACHE_TTL_SECONDS", default=300, cast=int)
