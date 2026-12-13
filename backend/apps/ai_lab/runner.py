@@ -187,13 +187,11 @@ def submit(request, payload):
     try:
         if not cache.add(user_lock,job_id,jobs.LEASE):
             raise PlatformAPIError("جست‌وجوی قبلی هنوز در حال اجراست.",code="AI_LAB_BUSY",status_code=429)
-        # A waiting search may have been started while this request was being
-        # admitted; drain first so a freed slot is not wasted.
-        if SearchRun.objects.filter(status="queued",slot="").exclude(pk=run.pk).exists():
-            try:
-                promote()
-            except Exception:
-                pass  # The periodic task retries; admission still proceeds.
+        # Draining the queue used to happen here, inside the caller's HTTP
+        # request: promote() costs seconds of slot scans and DB round-trips,
+        # and under load it turned every route behind this worker into a 502.
+        # The beat task (every AI_LAB_QUEUE_PROMOTE_SECONDS) and every finished
+        # search both promote already, so admission stays O(1).
         slot=_acquire_slot(job_id)
         quota=f"ai-lab:budget:{request.user.pk}:{timezone.now():%Y%m%d%H}"
         cache.add(quota,0,3700)

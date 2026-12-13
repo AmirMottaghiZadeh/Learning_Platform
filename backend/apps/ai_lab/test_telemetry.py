@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 import json
+import time
 from threading import Barrier
 from unittest.mock import MagicMock, patch
 from urllib.error import HTTPError
@@ -154,6 +155,23 @@ class TelemetryTests(SimpleTestCase):
         self.assertEqual(set(left["operations"]), {"planning"})
         self.assertEqual(set(right["operations"]), {"answering"})
         self.assertIsNone(telemetry.current_trace())
+
+    def test_time_outside_every_stage_is_attributed_to_the_pair_it_sits_between(self):
+        """A search that spends a minute between two stages must name that minute."""
+        trace = telemetry.Trace()
+        with trace.activate():
+            with telemetry.operation("planning"):
+                pass
+            time.sleep(0.05)
+            with telemetry.operation("retrieval"):
+                with telemetry.operation("source_context"):
+                    time.sleep(0.05)
+        metrics = trace.snapshot()
+        # Nested time belongs to the parent, so it creates no gap of its own.
+        self.assertNotIn("retrieval->source_context", metrics["gaps_ms"])
+        self.assertEqual(set(metrics["gaps_ms"]), {"start->planning", "planning->retrieval"})
+        self.assertGreaterEqual(metrics["gaps_ms"]["planning->retrieval"], 50)
+        self.assertAlmostEqual(metrics["unmeasured_ms"], sum(metrics["gaps_ms"].values()), places=2)
 
     def test_attempt_storage_is_bounded_without_losing_totals(self):
         trace = telemetry.Trace()

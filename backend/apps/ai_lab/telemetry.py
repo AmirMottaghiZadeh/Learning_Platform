@@ -63,6 +63,27 @@ class Trace:
         self.answer_complete = False
         self.response_cache = "bypass"
         self.credit_reservation_id = credit_reservation_id
+        # Time that no measured stage accounted for, attributed to the pair of
+        # stages it sits between. A search that spends 100s outside every
+        # operation is invisible in a per-operation table; this names it.
+        self.gaps = {}
+        self._depth = 0
+        self._last_end = self.started
+        self._last_stage = "start"
+
+    def begin_operation(self, name, now):
+        # Only top-level stages own a gap; a nested stage's time is already
+        # inside its parent's.
+        if self._depth == 0:
+            key = f"{self._last_stage}->{name}"
+            self.gaps[key] = round(self.gaps.get(key, 0) + max(0, now - self._last_end) * 1000, 3)
+        self._depth += 1
+
+    def end_operation(self, name, now):
+        self._depth = max(0, self._depth - 1)
+        if self._depth == 0:
+            self._last_end = now
+            self._last_stage = name
 
     def elapsed(self):
         return round((time.perf_counter() - self.started) * 1000, 3)
@@ -99,6 +120,8 @@ class Trace:
                   "provider_elapsed_ms": round(self.provider_elapsed_ms, 3),
                   "known_usage": dict(self.tokens), "unknown_usage_requests": self.unknown_usage_requests,
                   "operations": {name: dict(value) for name, value in self.operations.items()},
+                  "gaps_ms": dict(self.gaps),
+                  "unmeasured_ms": round(sum(self.gaps.values()), 3),
                   "attempts_limited": self.attempt_count > len(self.attempts)}
         result["response_cache"] = self.response_cache
         result.update({name: round(value + self.queue_wait_ms, 3) for name, value in self.milestones.items()})
@@ -135,6 +158,7 @@ def operation(name):
     token = _stage.set(name)
     started, failed = time.perf_counter(), False
     counter = {"queries": 0}
+    trace.begin_operation(name, started)
     try:
         with _count_queries(counter):
             yield
@@ -142,10 +166,12 @@ def operation(name):
         failed = True
         raise
     finally:
+        ended = time.perf_counter()
+        trace.end_operation(name, ended)
         stats = trace.operations.setdefault(name, {"count": 0, "failed": 0, "elapsed_ms": 0, "queries": 0})
         stats["count"] += 1
         stats["failed"] += int(failed)
-        stats["elapsed_ms"] = round(stats["elapsed_ms"] + (time.perf_counter() - started) * 1000, 3)
+        stats["elapsed_ms"] = round(stats["elapsed_ms"] + (ended - started) * 1000, 3)
         stats["queries"] = stats.get("queries", 0) + counter["queries"]
         _stage.reset(token)
 
