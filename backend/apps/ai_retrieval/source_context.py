@@ -78,7 +78,8 @@ class SourceContext:
     def sections(self, article):
         cached = self.r._section_cache.get(article.pk)
         if cached is None:
-            cached = list(ReferenceSection.objects.filter(article=article).order_by("ordinal"))
+            with telemetry.operation("source_context_query"):
+                cached = list(ReferenceSection.objects.filter(article=article).order_by("ordinal"))
             self.r._section_cache[article.pk] = cached
         return cached
 
@@ -92,8 +93,9 @@ class SourceContext:
             return None
         article = self.r._article_cache.get(identifier)
         if article is None:
-            article = ReferenceArticle.objects.filter(generation_id=self.r.generation.source_generation,
-                                                      source_id=identifier).first()
+            with telemetry.operation("source_context_query"):
+                article = ReferenceArticle.objects.filter(generation_id=self.r.generation.source_generation,
+                                                          source_id=identifier).first()
             if article is not None:
                 self.r._article_cache[identifier] = article
         self.articles[identifier] = article
@@ -131,8 +133,9 @@ class SourceContext:
         chunks = [SimpleNamespace(source_id=items[0].article.source_id,
                   content_hash=items[0].article.content_hash, block_ids=[row.pk for row in items])
                   for items in grouped.values()]
-        return self.r.passages(chunks, consume=False,
-            prefetched=[row for items in grouped.values() for row in items], allow_unretrievable=True)
+        with telemetry.operation("source_context_passages"):
+            return self.r.passages(chunks, consume=False,
+                prefetched=[row for items in grouped.values() for row in items], allow_unretrievable=True)
 
     def add(self, passage, parent, kind, label=""):
         if passage.id == parent.id or (passage.id in self.original and kind != "dose_sweep"):
@@ -517,7 +520,8 @@ class SourceContext:
         added = 0
         limit = max(0, settings.AI_LAB_SOURCE_CONTEXT_DOSE_DRUGS)
         if self.profile and self.profile["regimen_requested"] and self.concepts and limit:
-            self.complete_regimens(names, limit)
+            with telemetry.operation("source_context_regimens"):
+                self.complete_regimens(names, limit)
             return
         self.reserve = limit * 6
 
@@ -581,78 +585,81 @@ class SourceContext:
         self.result = {p.id:p for p in seeds}
         self.original = set(self.result)
         leading = list(dict.fromkeys(p.article_id for p in seeds if not p.media))[:settings.AI_LAB_SOURCE_CONTEXT_START_ARTICLES]
-        self.therapy_subsections([seed for seed in seeds if seed.article_id in leading and not seed.media])
-        # A drug monograph reached directly (not among the leading articles)
-        # still needs the dose rows that sit below its indication label. Without
-        # them the answer sees the label only and reports "no dose evidence"
-        # while the dose is in the next source paragraph. Bounded by the same
-        # linked-article budget so one question cannot pull every monograph.
-        neighbor_articles = set(leading)
-        extra_articles = max(0, settings.AI_LAB_SOURCE_CONTEXT_LINKED_ARTICLES)
-        for seed in seeds:
-            if seed.media:
-                continue
-            if seed.article_id in neighbor_articles:
+        with telemetry.operation("source_context_seeds"):
+            self.therapy_subsections([seed for seed in seeds if seed.article_id in leading and not seed.media])
+            # A drug monograph reached directly (not among the leading articles)
+            # still needs the dose rows that sit below its indication label. Without
+            # them the answer sees the label only and reports "no dose evidence"
+            # while the dose is in the next source paragraph. Bounded by the same
+            # linked-article budget so one question cannot pull every monograph.
+            neighbor_articles = set(leading)
+            extra_articles = max(0, settings.AI_LAB_SOURCE_CONTEXT_LINKED_ARTICLES)
+            for seed in seeds:
+                if seed.media:
+                    continue
+                if seed.article_id in neighbor_articles:
+                    self.neighbors(seed)
+                    continue
+                if not self.regimen or extra_articles <= 0:
+                    continue
+                article = self.article(seed.article_id)
+                if article is None or "drug information" not in article.title.lower():
+                    continue
+                neighbor_articles.add(seed.article_id)
+                extra_articles -= 1
                 self.neighbors(seed)
-                continue
-            if not self.regimen or extra_articles <= 0:
-                continue
-            article = self.article(seed.article_id)
-            if article is None or "drug information" not in article.title.lower():
-                continue
-            neighbor_articles.add(seed.article_id)
-            extra_articles -= 1
-            self.neighbors(seed)
         # Resolve local section references first. Their paragraphs can contain
         # the actual drug links (summary -> selection/dosing -> monograph).
         # Only then follow one outward hop; never crawl linked article bodies.
         counts = {"section":0, "article":0, "graphic":0}
         scanned, related_scanned, pending = set(), set(), []
-        while True:
-            parents = [p for p in self.result.values() if p.article_id in leading
-                       and not p.media and p.id not in scanned]
-            if not parents:
-                break
-            local = []
-            for parent in parents:
-                scanned.add(parent.id)
-                article = self.article(parent.article_id)
-                if article is None:
-                    continue
-                if parent.article_id not in self.links:
-                    with telemetry.operation("source_links"):
-                        self.links[parent.article_id] = source_links.load(article)
-                if parent.article_id not in related_scanned:
-                    related_scanned.add(parent.article_id)
-                    terms = set(self.concepts) | self.medications
-                    for link in self.links[parent.article_id].get(source_links.RELATED, []):
-                        shared = terms.intersection(lexical.tokens(link["label"]))
-                        if shared:
-                            pending.append((4,-len(shared),len(pending),parent,link))
-                anchor = parent.target.get("params", {}).get("searchAnchor")
-                for link in self.links[parent.article_id].get(anchor, []):
-                    if self.regimen and link.get("drug") and re.search(
-                            r"\b(?:to avoid|contraindicat\w*)\b", " > ".join(parent.heading_path) or parent.section,re.I):
+        with telemetry.operation("source_context_scan"):
+            while True:
+                parents = [p for p in self.result.values() if p.article_id in leading
+                           and not p.media and p.id not in scanned]
+                if not parents:
+                    break
+                local = []
+                for parent in parents:
+                    scanned.add(parent.id)
+                    article = self.article(parent.article_id)
+                    if article is None:
                         continue
-                    score = lexical.heading_score(parent.section, parent.heading_path, self.context)
-                    same_article = link.get("target_id",parent.article_id) == parent.article_id
-                    if link["kind"] == "section" or (same_article and link.get("section_id")):
-                        label_score = lexical.heading_score(link["label"],[link["label"]],self.context)
-                        if self.regimen and re.search(
-                                r"dosing|dosage|selection|regimen|medical|medication|pharmacolog",link["label"],re.I):
-                            label_score += 8
-                        local.append((-label_score,-score,len(local),parent,link))
-                    elif not same_article or link["kind"] == "graphic":
-                        priority = 1 if link["kind"] == "graphic" else 3
-                        pending.append((priority,-score,len(pending),parent,link))
-            before = set(self.result)
-            for _, _, _, parent, link in sorted(local,key=lambda row:row[:3]):
-                self.follow(parent,link,counts)
-            if not (set(self.result)-before):
-                break
+                    if parent.article_id not in self.links:
+                        with telemetry.operation("source_links"):
+                            self.links[parent.article_id] = source_links.load(article)
+                    if parent.article_id not in related_scanned:
+                        related_scanned.add(parent.article_id)
+                        terms = set(self.concepts) | self.medications
+                        for link in self.links[parent.article_id].get(source_links.RELATED, []):
+                            shared = terms.intersection(lexical.tokens(link["label"]))
+                            if shared:
+                                pending.append((4,-len(shared),len(pending),parent,link))
+                    anchor = parent.target.get("params", {}).get("searchAnchor")
+                    for link in self.links[parent.article_id].get(anchor, []):
+                        if self.regimen and link.get("drug") and re.search(
+                                r"\b(?:to avoid|contraindicat\w*)\b", " > ".join(parent.heading_path) or parent.section,re.I):
+                            continue
+                        score = lexical.heading_score(parent.section, parent.heading_path, self.context)
+                        same_article = link.get("target_id",parent.article_id) == parent.article_id
+                        if link["kind"] == "section" or (same_article and link.get("section_id")):
+                            label_score = lexical.heading_score(link["label"],[link["label"]],self.context)
+                            if self.regimen and re.search(
+                                    r"dosing|dosage|selection|regimen|medical|medication|pharmacolog",link["label"],re.I):
+                                label_score += 8
+                            local.append((-label_score,-score,len(local),parent,link))
+                        elif not same_article or link["kind"] == "graphic":
+                            priority = 1 if link["kind"] == "graphic" else 3
+                            pending.append((priority,-score,len(pending),parent,link))
+                before = set(self.result)
+                for _, _, _, parent, link in sorted(local,key=lambda row:row[:3]):
+                    self.follow(parent,link,counts)
+                if not (set(self.result)-before):
+                    break
         targets = {row[4].get("target_id") for row in pending if row[4]["kind"] == "article"}
-        drug_ids = set(ReferenceArticle.objects.filter(generation_id=self.r.generation.source_generation,
-            source_id__in=targets, title__icontains="drug information").values_list("source_id", flat=True))
+        with telemetry.operation("source_context_targets"):
+            drug_ids = set(ReferenceArticle.objects.filter(generation_id=self.r.generation.source_generation,
+                source_id__in=targets, title__icontains="drug information").values_list("source_id", flat=True))
         if self.regimen:
             def drug_priority(priority, parent, link):
                 if link.get("target_id") not in drug_ids:
@@ -686,15 +693,18 @@ class SourceContext:
         # incidental outgoing links can exhaust the shared allowance.
         targeted = self.profile and self.profile["regimen_requested"] and self.concepts
         if targeted:
-            self.sweep_drug_doses()
+            with telemetry.operation("source_context_sweep"):
+                self.sweep_drug_doses()
         topic_ids = {p.id for p in self.result.values() if "drug information" not in p.title.lower()}
-        for _, _, _, _, parent, link in sorted(balanced, key=lambda row:row[:4]):
-            self.follow(parent, link, counts)
+        with telemetry.operation("source_context_follow"):
+            for _, _, _, _, parent, link in sorted(balanced, key=lambda row:row[:4]):
+                self.follow(parent, link, counts)
         # The linked sections name drugs the seeds never mentioned (a NSAID
         # list inside the treatment topic). Sweep again over the whole set.
         if not targeted or any(p.id not in topic_ids and "drug information" not in p.title.lower()
                                for p in self.result.values()):
-            self.sweep_drug_doses()
+            with telemetry.operation("source_context_sweep"):
+                self.sweep_drug_doses()
         return list(self.result.values()), self.stats
 
 

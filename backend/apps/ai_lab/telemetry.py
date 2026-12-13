@@ -13,7 +13,11 @@ _stage = ContextVar("reference_search_stage", default="unclassified")
 _attempt = ContextVar("reference_search_attempt", default=None)
 STAGES = frozenset({"planning", "article_selection", "search_repair", "retrieval", "lexical_retrieval", "rerank", "source_context", "source_links", "source_read", "extraction", "index_read",
                     "scope_bind", "candidate_fetch", "candidate_rank", "entitlement", "passage_build", "evidence_focus", "media_search",
-                    "section_selection", "answering", "verification", "embedding", "cache_lookup", "cache_validation", "cache_write", "unclassified"})
+                    "section_selection", "answering", "verification", "embedding", "cache_lookup", "cache_validation", "cache_write", "unclassified",
+                    # Source-context expansion, one stage per phase. One coarse
+                    # "source_context" total hid which phase spent the seconds.
+                    "source_context_seeds", "source_context_scan", "source_context_targets", "source_context_sweep",
+                    "source_context_follow", "source_context_regimens", "source_context_query", "source_context_passages"})
 TOKEN_FIELDS = ("prompt_tokens", "completion_tokens", "total_tokens")
 
 
@@ -40,9 +44,14 @@ def _error(exc):
 
 
 class Trace:
-    def __init__(self, *, queue_wait_ms=0, credit_reservation_id=None):
+    def __init__(self, *, queue_wait_ms=0, slot_wait_ms=0, broker_wait_ms=0, credit_reservation_id=None):
         self.started = time.perf_counter()
+        # queue_wait_ms is the whole wait before the worker starts: time spent
+        # queued for a slot plus time spent in the broker after promotion. The
+        # two halves answer different questions, so they are reported apart.
         self.queue_wait_ms = max(0, queue_wait_ms)
+        self.slot_wait_ms = max(0, slot_wait_ms)
+        self.broker_wait_ms = max(0, broker_wait_ms)
         self.operations = {}
         self.attempts = []
         self.attempt_count = self.request_count = self.unknown_usage_requests = 0
@@ -81,6 +90,7 @@ class Trace:
         elapsed = self.elapsed() if self.finished_ms is None else self.finished_ms
         result = {"schema": 1, "scope": "server_worker", "outcome": self.outcome,
                   "worker_elapsed_ms": elapsed, "queue_wait_ms": round(self.queue_wait_ms, 3),
+                  "slot_wait_ms": round(self.slot_wait_ms, 3), "broker_wait_ms": round(self.broker_wait_ms, 3),
                   "server_elapsed_ms": round(elapsed + self.queue_wait_ms, 3),
                   "machine_answer_complete": self.answer_complete,
                   "final_answer_ms": round(elapsed + self.queue_wait_ms, 3) if self.answer_complete else None,
@@ -98,6 +108,23 @@ class Trace:
 
 
 @contextmanager
+def _count_queries(counter):
+    """Count SQL statements issued inside one measured operation.
+
+    A stage that is slow because it runs 300 statements looks identical to one
+    that runs 3 heavy ones until the count is reported next to the time.
+    """
+    from django.db import connection
+
+    def wrapper(execute, sql, params, many, context):
+        counter["queries"] += 1
+        return execute(sql, params, many, context)
+
+    with connection.execute_wrapper(wrapper):
+        yield
+
+
+@contextmanager
 def operation(name):
     trace = _current.get()
     if trace is None:
@@ -107,16 +134,19 @@ def operation(name):
         raise ValueError("Unknown measurement stage")
     token = _stage.set(name)
     started, failed = time.perf_counter(), False
+    counter = {"queries": 0}
     try:
-        yield
+        with _count_queries(counter):
+            yield
     except Exception:
         failed = True
         raise
     finally:
-        stats = trace.operations.setdefault(name, {"count": 0, "failed": 0, "elapsed_ms": 0})
+        stats = trace.operations.setdefault(name, {"count": 0, "failed": 0, "elapsed_ms": 0, "queries": 0})
         stats["count"] += 1
         stats["failed"] += int(failed)
         stats["elapsed_ms"] = round(stats["elapsed_ms"] + (time.perf_counter() - started) * 1000, 3)
+        stats["queries"] = stats.get("queries", 0) + counter["queries"]
         _stage.reset(token)
 
 

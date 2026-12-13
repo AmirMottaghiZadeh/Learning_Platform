@@ -121,6 +121,10 @@ def promote_one(run, slot):
     job_id = str(run.pk)
     run.slot = slot
     record = job_store.snapshot(run)
+    # The moment the job was handed to a worker. Without it the only figure
+    # available is "time since admission", which mixes two different waits:
+    # for a free slot, and for a free Celery worker after promotion.
+    record["promoted_at"] = time.time()
     caches["throttle"].set(f"ai-lab:job:{job_id}", record, jobs.TTL)
     try:
         events.append(job_id, {"type": "snapshot", "job": jobs.public(record)})

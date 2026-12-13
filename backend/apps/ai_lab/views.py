@@ -74,8 +74,22 @@ def _run(job_id, user, payload, slot, *, durable=False):
     key = f"ai-lab:job:{job_id}"
     initial = cache.get(key) or {}
     created = initial.get("created_at")
-    queue_wait_ms = max(0, (time.time() - created) * 1000) if isinstance(created, (int, float)) else 0
-    trace = telemetry.Trace(queue_wait_ms=queue_wait_ms,credit_reservation_id=job_id if durable else None)
+    now = time.time()
+    queue_wait_ms = max(0, (now - created) * 1000) if isinstance(created, (int, float)) else 0
+    # Split the wait the user experienced into the part spent queueing for a
+    # slot and the part spent waiting for a free worker after promotion. The
+    # slot count and the Celery worker count are configured separately, so a
+    # queue that looks slot-starved may be worker-starved instead.
+    promoted = initial.get("promoted_at")
+    if isinstance(promoted, (int, float)) and isinstance(created, (int, float)):
+        promoted = min(promoted, now)
+        slot_wait_ms = max(0, (promoted - created) * 1000)
+        broker_wait_ms = max(0, (now - promoted) * 1000)
+    else:
+        slot_wait_ms, broker_wait_ms = queue_wait_ms, 0
+    trace = telemetry.Trace(queue_wait_ms=queue_wait_ms, slot_wait_ms=slot_wait_ms,
+                            broker_wait_ms=broker_wait_ms,
+                            credit_reservation_id=job_id if durable else None)
     last_stage = "starting"
     close_old_connections()
     stopped, state_lock = Event(), Lock()
