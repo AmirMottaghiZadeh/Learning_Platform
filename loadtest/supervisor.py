@@ -108,10 +108,12 @@ def main():
         "APP_PATH": path, "APP_SCHEME": scheme, "APP_TARGET": target,
         "METRICS_TOKEN": token}))
 
+    # No --host: it overrides the host of every User class, which sent the
+    # public-site journeys to the API host and turned every page into a 404.
+    # Each class reads LOCUST_HOST or SITE_HOST itself.
     locust_command = [sys.executable, "-m", "locust",
                       "-f", str(ROOT / "locustfile.py"),
                       "--web-host", "127.0.0.1", "--web-port", "8089",
-                      "--host", locust_host,
                       "--users", users, "--spawn-rate", spawn_rate]
     if run_time:
         # --autoquit takes a number of seconds and exits the process, which
@@ -154,7 +156,7 @@ def main():
         start(children, "locust", locust_command)
         start(children, "locust-exporter", [sys.executable, str(ROOT / "locust_exporter.py")])
         start(children, "nginx", ["nginx", "-c", str(RUNTIME / "nginx.conf"), "-g", "daemon off;"])
-        log(f"ready on :{port}; grafana at /grafana/, locust at /")
+        log(f"ready on :{port}; grafana at /grafana/, locust at / (api {locust_host})")
         while not stopping:
             for name, child in children:
                 code = child.poll()

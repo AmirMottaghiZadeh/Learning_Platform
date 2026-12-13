@@ -5,8 +5,13 @@ provider calls and SMS are replaced by the backend's load-test mode, which
 applies only to accounts whose username starts with LOADTEST_USER_PREFIX and
 phones that start with LOADTEST_PHONE_PREFIX.
 
+Sign-in is done once per account and the token is shared by every simulated
+user of that account: a hundred users should not mean a hundred logins, and
+the login throttle is per address, so a burst would otherwise fail almost
+everyone. A 401 from any call drops the cached token and signs in again once.
+
 Environment:
-  LOCUST_HOST          API base URL (also the default for the site)
+  LOCUST_HOST          API base URL
   SITE_HOST            public site base URL (defaults to LOCUST_HOST)
   LOCUST_ACCOUNTS      JSON list [{"username","password"}, ...]
   LOCUST_ACCOUNTS_FILE path to the same JSON when inline is too long
@@ -16,6 +21,7 @@ Environment:
 import json
 import os
 import random
+import threading
 import time
 import uuid
 
@@ -63,6 +69,23 @@ def accounts():
 ACCOUNTS = accounts()
 PHONES = json.loads(os.environ.get("LOADTEST_PHONES", '["09000000001","09000000002","09000000003"]'))
 
+# username -> access token, shared by every simulated user of that account.
+_TOKENS = {}
+_TOKENS_LOCK = threading.Lock()
+
+
+def cached_token(username):
+    with _TOKENS_LOCK:
+        return _TOKENS.get(username, "")
+
+
+def remember_token(username, token):
+    with _TOKENS_LOCK:
+        if token:
+            _TOKENS[username] = token
+        else:
+            _TOKENS.pop(username, None)
+
 
 class ApiUser(HttpUser):
     """A signed-in app user: smart search, wallet, quiz, progress, content."""
@@ -73,22 +96,12 @@ class ApiUser(HttpUser):
 
     def on_start(self):
         self.token = ""
+        self.account = random.choice(ACCOUNTS) if ACCOUNTS else None
         self.drug_slugs = list(FALLBACK_DRUGS)
         self.calculators = list(FALLBACK_CALCULATORS)
-        if not ACCOUNTS:
+        if not self.account:
             return
-        account = random.choice(ACCOUNTS)
-        with self.client.post("/api/v1/auth/login/", name="auth-login",
-                              json={"username": account["username"], "password": account["password"],
-                                    "device_name": "locust"},
-                              catch_response=True) as response:
-            if response.status_code == 200:
-                self.token = response.json().get("access_token", "")
-                self.client.headers.update({"Authorization": f"Bearer {self.token}"})
-            elif response.status_code in (400, 401, 403, 429):
-                response.success()
-            else:
-                response.failure(f"login {response.status_code}")
+        self._sign_in()
         if not self.token:
             return
         drugs = self._get_json("/api/v1/drugs/", "drug-list")
@@ -104,9 +117,52 @@ class ApiUser(HttpUser):
             if slugs:
                 self.calculators = slugs[:50]
 
+    def _sign_in(self):
+        username = self.account["username"]
+        token = cached_token(username)
+        if token:
+            self._use(token)
+            return
+        with self.client.post("/api/v1/auth/login/", name="auth-login",
+                              json={"username": username, "password": self.account["password"],
+                                    "device_name": "locust"},
+                              catch_response=True) as response:
+            if response.status_code == 200:
+                try:
+                    token = response.json().get("access_token") or ""
+                except ValueError:
+                    token = ""
+                if token:
+                    remember_token(username, token)
+                    self._use(token)
+                    response.success()
+                else:
+                    response.failure("login returned no access_token")
+            elif response.status_code == 429:
+                # The per-address login throttle; raise it for a load test.
+                response.success()
+            else:
+                # A wrong password or a disabled account must be visible.
+                response.failure(f"login {response.status_code}")
+
+    def _use(self, token):
+        self.token = token
+        self.client.headers.update({"Authorization": f"Bearer {token}"})
+
+    def _api(self, method, path, **kwargs):
+        """Call the API; on 401 sign in again once and retry."""
+        name = kwargs.pop("name", path)
+        response = self.client.request(method, path, name=name, **kwargs)
+        if response.status_code == 401 and self.account:
+            remember_token(self.account["username"], "")
+            self._sign_in()
+            if self.token:
+                response = self.client.request(method, path, name=name, **kwargs)
+        return response
+
     def _get_json(self, path, name):
         try:
-            response = self.client.get(path, name=name)
+            response = self._api("GET", path, name=name)
             return response.json() if response.status_code == 200 else {}
         except ValueError:
             return {}
@@ -115,14 +171,13 @@ class ApiUser(HttpUser):
     def smart_search(self):
         if not self.token:
             return
-        question = random.choice(QUESTIONS)
-        payload = {"question": question, "model": "luna", "sources": ["uptodate"],
+        payload = {"question": random.choice(QUESTIONS), "model": "luna", "sources": ["uptodate"],
                    "request_id": f"locust-{uuid.uuid4().hex}"}
         with self.client.post("/api/v1/ai-lab/ask/", name="ai-lab-ask", json=payload,
                               catch_response=True) as response:
-            if response.status_code == 429:
-                # One active job per account and the hourly cap are expected
-                # outcomes under load, not defects.
+            if response.status_code in (402, 403, 429):
+                # One active job per account, the hourly cap, the plan and the
+                # wallet are expected outcomes under load, not defects.
                 response.success()
                 return
             if response.status_code != 202:
@@ -137,7 +192,7 @@ class ApiUser(HttpUser):
         deadline = time.monotonic() + ASK_TIMEOUT
         while time.monotonic() < deadline:
             time.sleep(1)
-            response = self.client.get(f"/api/v1/ai-lab/results/{job_id}/", name="ai-lab-result")
+            response = self._api("GET", f"/api/v1/ai-lab/results/{job_id}/", name="ai-lab-result")
             if response.status_code != 200:
                 return
             try:
@@ -150,12 +205,12 @@ class ApiUser(HttpUser):
     @task(2)
     def wallet(self):
         if self.token:
-            self.client.get("/api/v1/ai-lab/wallet/", name="ai-lab-wallet")
+            self._api("GET", "/api/v1/ai-lab/wallet/", name="ai-lab-wallet")
 
     @task(2)
     def progress_dashboard(self):
         if self.token:
-            self.client.get("/api/v1/me/dashboard/", name="me-dashboard")
+            self._api("GET", "/api/v1/me/dashboard/", name="me-dashboard")
 
     @task(2)
     def quiz_round(self):
@@ -164,7 +219,7 @@ class ApiUser(HttpUser):
         with self.client.post("/api/v1/quiz/start/", name="quiz-start",
                               json={"ingredient_slug": random.choice(self.drug_slugs)},
                               catch_response=True) as response:
-            if response.status_code in (422, 403, 429):
+            if response.status_code in (402, 403, 422, 429):
                 response.success()
                 return
             if response.status_code != 200:
@@ -182,27 +237,32 @@ class ApiUser(HttpUser):
             question_id = question.get("id") if isinstance(question, dict) else None
             if question_id is None:
                 continue
-            self.client.post(f"/api/v1/quiz/{session_id}/answer/", name="quiz-answer",
-                             json={"question_id": question_id, "selected_index": random.randint(0, 3)})
-        self.client.post(f"/api/v1/quiz/{session_id}/finish/", name="quiz-finish")
+            self._api("POST", f"/api/v1/quiz/{session_id}/answer/", name="quiz-answer",
+                      json={"question_id": question_id, "selected_index": random.randint(0, 3)})
+        self._api("POST", f"/api/v1/quiz/{session_id}/finish/", name="quiz-finish")
 
     @task(3)
     def drug_browse(self):
-        slug = random.choice(self.drug_slugs)
-        self.client.get("/api/v1/drugs/", name="drug-list")
-        self.client.get(f"/api/v1/drugs/{slug}/", name="drug-detail")
+        if not self.token:
+            return
+        self._api("GET", "/api/v1/drugs/", name="drug-list")
+        self._api("GET", f"/api/v1/drugs/{random.choice(self.drug_slugs)}/", name="drug-detail")
 
     @task(2)
     def lessons_and_calculators(self):
-        self.client.get("/api/v1/lessons/groups/", name="lesson-groups")
-        self.client.get("/api/v1/lessons/chapters/J01/", name="lesson-chapter")
-        self.client.get("/api/v1/calculators/", name="calculator-list")
-        self.client.get(f"/api/v1/calculators/{random.choice(self.calculators)}/", name="calculator-detail")
+        if not self.token:
+            return
+        self._api("GET", "/api/v1/lessons/groups/", name="lesson-groups")
+        self._api("GET", "/api/v1/lessons/chapters/J01/", name="lesson-chapter")
+        self._api("GET", "/api/v1/calculators/", name="calculator-list")
+        self._api("GET", f"/api/v1/calculators/{random.choice(self.calculators)}/", name="calculator-detail")
 
     @task(1)
     def supplements(self):
-        self.client.get("/api/v1/supplements/categories/", name="supplement-categories")
-        self.client.get("/api/v1/supplements/monographs/", name="supplement-monographs")
+        if not self.token:
+            return
+        self._api("GET", "/api/v1/supplements/categories/", name="supplement-categories")
+        self._api("GET", "/api/v1/supplements/monographs/", name="supplement-monographs")
 
 
 class SiteUser(HttpUser):
