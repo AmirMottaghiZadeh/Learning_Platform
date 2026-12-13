@@ -116,6 +116,13 @@ while True: time.sleep(.02)
         # The threaded sender must not pin one Postgres connection per thread.
         self.assertEqual(otp[2]["DB_CONN_MAX_AGE"],"0")
 
+    def test_a_beat_process_drains_the_queue_when_no_request_arrives(self):
+        commands = {entry[0]: entry for entry in container_runtime.commands(
+            {"AI_LAB_WORKER_CONCURRENCY": "1", "CELERY_BEAT_SCHEDULE_FILE": "/tmp/test-beat"})}
+        beat = commands["beat"]
+        self.assertIn("beat", beat[1])
+        self.assertEqual(beat[1][beat[1].index("--schedule") + 1], "/tmp/test-beat")
+
     def test_invalid_runtime_configuration_does_not_start_children_or_log_value(self):
         for values in ({"AI_LAB_WORKER_CONCURRENCY":"0"},
                        {"AI_LAB_WORKER_CONCURRENCY":"1; unsafe"},

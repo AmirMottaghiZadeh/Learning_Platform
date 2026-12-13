@@ -45,6 +45,13 @@ def commands(environ):
          # provider call, and the few short queries around it can connect and
          # release each time.
          {"DB_CONN_MAX_AGE": "0"}),
+        # ai_lab.promote_queue is the safety net for a slot freed by a crashed
+        # worker or an expired lease. Without a beat process the schedule in
+        # config/celery.py never runs and a queued search waits for the next
+        # request instead of the next five seconds.
+        ("beat", ["celery", "-A", "config", "beat", "--loglevel", "INFO",
+                  "--schedule", environ.get("CELERY_BEAT_SCHEDULE_FILE", "/tmp/celerybeat-schedule")],
+         {"AI_LAB_WORKER_WARMUP": "0"}),
     ]
 
 
