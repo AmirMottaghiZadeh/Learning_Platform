@@ -10,6 +10,7 @@ from . import telemetry
 from . import lexical, monographs
 from . import selection
 from . import response_cache
+from . import loadtest
 from .reference_index import request_snapshot
 
 PLAN_PROMPT = """Prepare a reference search for ONE question. Return JSON only:
@@ -202,7 +203,7 @@ def answer(question, model, selected_sources, history, request, progress=lambda 
     from . import resource_lookup
     from apps.ai_retrieval import media
 
-    with trace.activate(), request_snapshot(), request_budget(limit=provider_request_limit()):
+    with loadtest.fake_for(request), trace.activate(), request_snapshot(), request_budget(limit=provider_request_limit()):
         token = deadline.set(search_deadline())
         try:
             check_cancelled()
@@ -228,9 +229,16 @@ def answer(question, model, selected_sources, history, request, progress=lambda 
             if resource_part and not clinical_question:
                 result = {"model": model, "pipeline": "reference-discovery", "parts": [resource_part], "warnings": [], "stages": []}
             else:
-                with telemetry.operation("cache_lookup"):
-                    lookup = response_cache.prepare(clinical_question, model, selected_sources, history, request)
-                    result = response_cache.load(lookup, request)
+                fake = loadtest.active()
+                if fake:
+                    # A canned answer must never be stored for replay; the
+                    # cache is per account, but the test account would then
+                    # skip the work the test is measuring.
+                    lookup = result = None
+                else:
+                    with telemetry.operation("cache_lookup"):
+                        lookup = response_cache.prepare(clinical_question, model, selected_sources, history, request)
+                        result = response_cache.load(lookup, request)
                 if result is not None:
                     response_cache.replay(result, progress, traced_publish, traced_observe)
                 else:
@@ -253,8 +261,9 @@ def answer(question, model, selected_sources, history, request, progress=lambda 
                         if fallback:
                             result["parts"].insert(0, fallback)
                             result.setdefault("warnings", []).append("lexicomp_fallback")
-                    with telemetry.operation("cache_write"):
-                        response_cache.store(lookup, result)
+                    if not fake:
+                        with telemetry.operation("cache_write"):
+                            response_cache.store(lookup, result)
                 if resource_part:
                     result["parts"].append(resource_part)
             result["stages"] = resource_stages + result["stages"]

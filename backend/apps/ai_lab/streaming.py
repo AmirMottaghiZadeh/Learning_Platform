@@ -9,6 +9,7 @@ from django.conf import settings
 from django.views.decorators.debug import sensitive_variables
 from . import provider, telemetry
 from . import transport_pool
+from . import loadtest
 from .provider import ProviderError
 
 
@@ -62,6 +63,9 @@ def response_events(response):
 @sensitive_variables()
 def stream_chat(messages, *, tools=(), tool_choice="auto", max_tokens=2400,
                 on_delta=lambda _: None, check_cancelled=lambda: None, response_format=None):
+    if loadtest.active():
+        return loadtest.stream_reply(messages, tools=tools, on_delta=on_delta,
+                                     response_format=response_format)
     url = endpoint()
     model = settings.AI_LAB_MODEL
     if not re.fullmatch(r"[A-Za-z0-9_.:/-]{1,120}", model):

@@ -92,6 +92,9 @@ def embed(texts, *, check_cancelled=lambda:None, purpose="document"):
         raise ProviderError("INVALID_EMBEDDING_INPUT")
     if purpose not in {"document","query"}:
         raise ProviderError("INVALID_EMBEDDING_PURPOSE")
+    from apps.ai_lab import loadtest
+    if loadtest.active():
+        return loadtest.embed(texts)
     if settings.AI_LAB_EMBEDDING_BACKEND == "onnx":
         from .local_embeddings import embed as local_embed
         with telemetry.operation("embedding"):

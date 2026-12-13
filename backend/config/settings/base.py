@@ -821,3 +821,15 @@ AI_LAB_EXECUTOR = config("AI_LAB_EXECUTOR", default="thread" if ENVIRONMENT == "
 AI_LAB_STREAM_ANSWER_DRAFTS = config("AI_LAB_STREAM_ANSWER_DRAFTS", default=False, cast=bool)
 AI_LAB_RETRIEVAL_CACHE_TTL_SECONDS = config("AI_LAB_RETRIEVAL_CACHE_TTL_SECONDS", default=120, cast=int)
 AI_LAB_PLAN_CACHE_TTL_SECONDS = config("AI_LAB_PLAN_CACHE_TTL_SECONDS", default=300, cast=int)
+# Prometheus scrape endpoint for the load-test stack. Both values are required;
+# without them /metrics answers 404.
+METRICS_ENABLED = config("METRICS_ENABLED", default=False, cast=bool)
+METRICS_TOKEN = config("METRICS_TOKEN", default="")
+# Load tests: fake model/embedding responses and suppressed SMS apply only to
+# accounts and phone numbers carrying these reserved prefixes. Every other
+# account keeps the real provider. The simulated latency, when non-zero, makes
+# each fake call sleep so worker occupancy resembles a real provider call.
+LOADTEST_FAKE_PROVIDER = config("LOADTEST_FAKE_PROVIDER", default=False, cast=bool)
+LOADTEST_USER_PREFIX = config("LOADTEST_USER_PREFIX", default="loadtest_")
+LOADTEST_PHONE_PREFIX = config("LOADTEST_PHONE_PREFIX", default="090000000")
+LOADTEST_SIMULATED_LATENCY_MS = config("LOADTEST_SIMULATED_LATENCY_MS", default=0, cast=int)

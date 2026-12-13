@@ -4,11 +4,15 @@ from django.urls import include, path, re_path
 from django.views.generic import RedirectView
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
+from apps.core.prometheus import metrics_view
 from apps.manage.views import moved
 from apps.website import views_public
 
 urlpatterns = [
     path("", RedirectView.as_view(url="/api/v1/docs/", permanent=False)),
+    # Prometheus scrape target. Answers 404 unless METRICS_ENABLED and a
+    # METRICS_TOKEN are both set, so an unconfigured deployment exposes nothing.
+    path("metrics", metrics_view, name="metrics"),
     path("admin/", admin.site.urls),
     path("api/v1/schema/", SpectacularAPIView.as_view(), name="api-v1-schema"),
     path("api/v1/docs/", SpectacularSwaggerView.as_view(url_name="api-v1-schema"), name="api-v1-docs"),

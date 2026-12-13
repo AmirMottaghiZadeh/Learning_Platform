@@ -59,6 +59,13 @@ def configuration_problem() -> str:
 def send_code(phone: str, code: str) -> str:
     """Sends `code` to `phone`; returns the provider's message id ("" for
     the console backend). Raises SmsSendError when it couldn't be sent."""
+    prefix = getattr(settings, "LOADTEST_PHONE_PREFIX", "")
+    if getattr(settings, "LOADTEST_FAKE_PROVIDER", False) and prefix and phone.startswith(prefix):
+        # Reserved test numbers never reach the real provider: a load test
+        # must not spend SMS credit or message a real person.
+        outbox.append(SentCode(phone, code))
+        logger.warning("SMS (load test, not sent) to %s", mask(phone))
+        return ""
     backend = getattr(settings, "SMS_BACKEND", "console")
     if backend == "smsir":
         return _send_smsir(phone, code)

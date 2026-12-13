@@ -27,10 +27,14 @@ def _empty():
 
 _lock = threading.Lock()
 _counts = _empty()
+# Per-route counts for the Prometheus endpoint. Bounded so an unmatched URL
+# cannot grow the dict without limit; the overflow bucket is named "other".
+ROUTE_LIMIT = 64
+_route_counts = {}
 _thread = None
 
 
-def record(status_code, duration_ms):
+def record(status_code, duration_ms, route="unmatched"):
     """Count one finished request. Pure Python, safe to call on every request."""
     global _thread
 
@@ -41,16 +45,24 @@ def record(status_code, duration_ms):
             break
 
     with _lock:
-        _counts["total"] += 1
-        _counts["us"] += int(duration_ms * 1000)
-        _counts["buckets"][bucket] += 1
-        if status_code >= 500:
-            _counts["e5"] += 1
-        elif status_code >= 400:
-            _counts["e4"] += 1
+        _bump(_counts, status_code, duration_ms, bucket)
+        route = route or "unmatched"
+        if route not in _route_counts and len(_route_counts) >= ROUTE_LIMIT:
+            route = "other"
+        _bump(_route_counts.setdefault(route, _empty()), status_code, duration_ms, bucket)
         if _thread is None:
             _thread = threading.Thread(target=_run, name="request-metrics", daemon=True)
             _thread.start()
+
+
+def _bump(counter, status_code, duration_ms, bucket):
+    counter["total"] += 1
+    counter["us"] += int(duration_ms * 1000)
+    counter["buckets"][bucket] += 1
+    if status_code >= 500:
+        counter["e5"] += 1
+    elif status_code >= 400:
+        counter["e4"] += 1
 
 
 def _run():
@@ -63,10 +75,11 @@ def _run():
 
 
 def _take():
-    global _counts
+    global _counts, _route_counts
     with _lock:
         taken, _counts = _counts, _empty()
-    return taken
+        routes, _route_counts = _route_counts, {}
+    return taken, routes
 
 
 def _peek():
@@ -74,17 +87,58 @@ def _peek():
         return {key: (list(value) if isinstance(value, list) else value) for key, value in _counts.items()}
 
 
+def _merge(target, source):
+    target["total"] += source["total"]
+    target["us"] += source["us"]
+    target["e4"] += source["e4"]
+    target["e5"] += source["e5"]
+    for index, value in enumerate(source["buckets"]):
+        target["buckets"][index] += value
+
+
 def flush():
-    data = _take()
-    if not data["total"]:
+    data, routes = _take()
+    if not data["total"] and not routes:
         return
     key = f"{KEY_PREFIX}:{int(time.time()) // WINDOW_SECONDS}"
-    for name, value in (("n", data["total"]), ("us", data["us"]), ("e4", data["e4"]), ("e5", data["e5"])):
-        if value:
-            _incr(f"{key}:{name}", value)
-    for index, value in enumerate(data["buckets"]):
-        if value:
-            _incr(f"{key}:b{index}", value)
+    if data["total"]:
+        for name, value in (("n", data["total"]), ("us", data["us"]), ("e4", data["e4"]), ("e5", data["e5"])):
+            if value:
+                _incr(f"{key}:{name}", value)
+        for index, value in enumerate(data["buckets"]):
+            if value:
+                _incr(f"{key}:b{index}", value)
+    if routes:
+        # One small read-modify-write per minute per worker, not per request.
+        # A lost update in this merge only shifts a dashboard number.
+        merged = cache.get(f"{key}:routes") or {}
+        for route, values in routes.items():
+            _merge(merged.setdefault(route, _empty()), values)
+        cache.set(f"{key}:routes", merged, KEY_TIMEOUT)
+
+
+def route_snapshot(minutes=5):
+    """Per-route totals over the last ``minutes`` windows, including this process."""
+    now = int(time.time()) // WINDOW_SECONDS
+    merged = {}
+    for offset in range(minutes):
+        for route, values in (cache.get(f"{KEY_PREFIX}:{now - offset}:routes") or {}).items():
+            _merge(merged.setdefault(route, _empty()), values)
+    with _lock:
+        live = {route: {**values, "buckets": list(values["buckets"])} for route, values in _route_counts.items()}
+    for route, values in live.items():
+        _merge(merged.setdefault(route, _empty()), values)
+    return merged
+
+
+def _percentile(buckets, total, fraction):
+    target = total * fraction
+    running = 0
+    for index, count in enumerate(buckets):
+        running += count
+        if running >= target:
+            return BUCKET_EDGES_MS[index] if index < len(BUCKET_EDGES_MS) else None
+    return None
 
 
 def _incr(key, delta):
@@ -142,12 +196,18 @@ class RequestMetricsMiddleware:
     def __init__(self, get_response):
         self.get_response = get_response
 
+    @staticmethod
+    def _route(request):
+        match = getattr(request, "resolver_match", None)
+        name = getattr(match, "view_name", "") or "unmatched"
+        return name[:120]
+
     def __call__(self, request):
         started = time.monotonic()
         try:
             response = self.get_response(request)
         except Exception:
-            record(500, (time.monotonic() - started) * 1000)
+            record(500, (time.monotonic() - started) * 1000, self._route(request))
             raise
-        record(response.status_code, (time.monotonic() - started) * 1000)
+        record(response.status_code, (time.monotonic() - started) * 1000, self._route(request))
         return response

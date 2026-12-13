@@ -53,10 +53,17 @@ def rerank(question, rows, *, limit):
         return rows[:limit], audit
     identifiers = [str(row.pk) for row in rows]
     key = _cache_key(question, identifiers)
-    try:
-        cached = caches["ai_lab"].get(key)
-    except Exception:
+    from apps.ai_lab import loadtest
+    fake = loadtest.active()
+    # The key has no account in it, so a fake order must never be cached for
+    # a real user asking the same question.
+    if fake:
         cached = None
+    else:
+        try:
+            cached = caches["ai_lab"].get(key)
+        except Exception:
+            cached = None
     order = cached if isinstance(cached, list) else None
     if order is None:
         labels = {"c" + str(index + 1): row for index, row in enumerate(rows)}
@@ -81,10 +88,11 @@ def rerank(question, rows, *, limit):
             return rows[:limit], audit
         # The cache stores the stable chunk ids, not this call's labels.
         order = [str(labels[label].pk) for label in dict.fromkeys(raw_order)]
-        try:
-            caches["ai_lab"].set(key, order, 3600)
-        except Exception:
-            pass
+        if not fake:
+            try:
+                caches["ai_lab"].set(key, order, 3600)
+            except Exception:
+                pass
     index = {str(row.pk): row for row in rows}
     ranked = [index[identifier] for identifier in order if identifier in index]
     ranked += [row for row in rows if row not in ranked]

@@ -15,6 +15,7 @@ from django.views.decorators.debug import sensitive_variables
 
 from . import telemetry
 from . import http_transport
+from . import loadtest
 
 # Stable wire alias for existing clients/jobs, independent of the upstream model.
 MODEL_ALIASES = ("luna",)
@@ -264,6 +265,8 @@ def _chat_once(alias, system, payload, max_tokens):
 
 
 def chat(alias, system, payload, max_tokens=1000, *, retries=1):
+    if loadtest.active():
+        return loadtest.chat_reply(system, payload)
     if alias not in MODEL_ALIASES:
         raise ProviderError("MODEL_NOT_SUPPORTED")
     attempts = 1 + max(0, int(retries))
