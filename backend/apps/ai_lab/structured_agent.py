@@ -221,19 +221,31 @@ def answer_scoped(question, history, request, *, progress, publish, observe, on_
             and not any(lexical.initial_match(p.heading_path or (p.section,), p.text) > 0 for p in passages)):
         missing.insert(0, "initial_treatment")
     empty_scope = audit.get("scope") is not None and not audit["scope"].get("roots")
-    if missing and not empty_scope and settings.AI_LAB_HYBRID_MAX_SEARCH_ROUNDS>1:
+    # A follow-up is worth paying for only when it has a new query to try: a
+    # missing aspect the lexical scorer recognizes (monitoring, dose, …) or
+    # the first-line phrase. "nonpregnant" is a reporting gap, not a search
+    # term, and a second identical search only repeats the first one.
+    facets = [name for name in missing
+              if name in lexical.INTENTS or name == "initial_treatment"][:2]
+    if facets and not empty_scope and settings.AI_LAB_HYBRID_MAX_SEARCH_ROUNDS>1:
         hints = {**lexical.HINTS, "initial_treatment": lexical.INITIAL_LOOKUP,
-                 "pregnancy": "pregnancy", "nonpregnant": "nonpregnant"}
-        suffix = " ".join(hints.get(name, name) for name in missing[:2])
-        if "dose" in missing and drugs:
+                 "pregnancy": "pregnancy"}
+        suffix = " ".join(hints.get(name, name) for name in facets)
+        if "dose" in facets and drugs:
             covered = set().union(*roles.values())
             outstanding = [name for name in drugs if (normalize(name), "amount") not in covered]
             suffix = " ".join([*outstanding[:3], suffix])
         supplement=query_text(query+" "+suffix)[:240]
-        supplement_arguments = {**arguments, **({"intent":"dose"} if "dose" in missing else {})}
+        supplement_arguments = {**arguments}
+        if facets[0] in lexical.INTENTS:
+            # Make the missing aspect primary so the appended hint word is
+            # treated as a hint (and stripped from the AND terms) instead of
+            # narrowing the candidate set.
+            supplement_arguments["intent"] = facets[0]
         with telemetry.operation("retrieval"):
-            extra,details=retriever.search(supplement,question=retrieval_question,question_profile=profile,**supplement_arguments)
-        details["supplement_for"]=missing
+            extra,details=retriever.search(supplement,question=retrieval_question,question_profile=profile,
+                supplement=True,**supplement_arguments)
+        details["supplement_for"]=facets
         searches.append(details);queries.append(supplement)
         passages=list({p.id:p for p in [*passages,*extra]}.values())
         drugs = regimen_drugs(searches)

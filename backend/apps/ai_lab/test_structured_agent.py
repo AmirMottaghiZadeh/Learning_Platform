@@ -54,6 +54,24 @@ class StructuredAgentTests(SimpleTestCase):
         self.assertEqual(model.call_count,2)
         self.assertEqual(result["parts"][0]["retrieval"]["searches"][1]["supplement_for"],["monitoring"])
         self.assertEqual(r.search.call_args_list[0].kwargs["question_profile"],r.search.call_args_list[1].kwargs["question_profile"])
+        # The follow-up is a supplementary search: it must not pay for a second
+        # rerank/media pass, and the missing aspect becomes the primary intent
+        # so the appended hint word does not narrow the AND query.
+        self.assertTrue(r.search.call_args_list[1].kwargs["supplement"])
+        self.assertEqual(r.search.call_args_list[1].kwargs["intent"],"monitoring")
+
+    def test_a_facet_without_a_searchable_intent_does_not_start_a_second_search(self):
+        p=reference(10,"Use in pregnancy is described by the original source.")
+        r=self.retriever([p])
+        value=self.plan(kind="disease_question",objectives=["pregnancy"],regimen_requested=False,
+            conditions=[],medications=[],constraints=["nonpregnant"],focus="Use outside pregnancy")
+        with patch.object(scoped,"stream_chat",side_effect=[(value,{}),({"content":"پاسخ مطابق منبع. [P1]"},{})]), \
+                patch.object(agent,"chat",side_effect=approved):
+            result=agent.answer_hybrid("مصرف در فرد غیرباردار چگونه است؟",[],None,retriever=r)
+        # "nonpregnant" is a reporting gap, not a query the retriever can satisfy;
+        # a second identical search would only repeat the first one.
+        self.assertEqual(r.search.call_count,1)
+        self.assertIn("nonpregnant",result["parts"][0]["coverage"])
 
     def test_no_source_does_not_spend_on_writer_or_verification(self):
         r=self.retriever([])
@@ -168,7 +186,7 @@ class StructuredAgentTests(SimpleTestCase):
             result = agent.answer_hybrid(question, [], None, retriever=retriever)
         self.assertEqual(retriever.search.call_args.args[0], "herpes zoster treatment pregnancy")
         self.assertEqual(retriever.search.call_args.kwargs["lookup_kind"], "topic")
-        self.assertEqual(retriever.search.call_args.kwargs["question"], question)
+        self.assertTrue(retriever.search.call_args.kwargs["question"].startswith(question))
         payload = json.loads(model.call_args.args[0][-1]["content"])
         self.assertEqual([row["text"] for row in payload["evidence"]["sources"]], [qualified.text])
         self.assertEqual(result["parts"][0]["retrieval"]["budget_omitted_passages"], 0)

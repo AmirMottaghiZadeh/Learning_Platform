@@ -480,7 +480,7 @@ class HybridRetriever:
         self._label_cache.clear()
         return True
 
-    def search(self, query, *, lookup_kind="topic", audience="general", intent="general", keywords=(), question=None, question_profile=None, _rebinding=False):
+    def search(self, query, *, lookup_kind="topic", audience="general", intent="general", keywords=(), question=None, question_profile=None, supplement=False, _rebinding=False):
         from . import media
 
         self.validate()
@@ -597,7 +597,7 @@ class HybridRetriever:
         with telemetry.operation("candidate_rank"):
             candidates.sort(key=rank)
         rerank_audit = {"reranked": False}
-        if (settings.AI_LAB_RERANK_ENABLED and not media.requested(question or query)
+        if (not supplement and settings.AI_LAB_RERANK_ENABLED and not media.requested(question or query)
                 and len(candidates) > settings.AI_LAB_HYBRID_TOP_K):
             from . import rerank
             candidates, rerank_audit = rerank.rerank(
@@ -682,7 +682,7 @@ class HybridRetriever:
         media_count=0
         explicit_media = media.requested(question or query)
         text_articles = {p.article_id for p in passages if not p.media}
-        if explicit_media or text_articles:
+        if not supplement and (explicit_media or text_articles):
             media_articles = self.scope.ids if explicit_media and settings.AI_LAB_TAG_SCOPED_SEARCH else text_articles
             with telemetry.operation("media_search"):
                 selected=media.search(self.generation,query,article_ids=media_articles, audience=audience,
@@ -719,7 +719,7 @@ class HybridRetriever:
             for passage in ([p for p in passages if not p.media] if explicit_media else allowed):
                 combined.setdefault(passage.id,passage)
             passages=list(combined.values())
-        if not _rebinding and not explicit_media:
+        if not supplement and not _rebinding and not explicit_media:
             reason = self._should_rebind(query, passages)
             if reason and self._rebind_scope(query, audience, intent, lookup_kind, question_profile, reason=reason):
                 return self.search(query, lookup_kind=lookup_kind, audience=audience, intent=intent,
@@ -727,7 +727,7 @@ class HybridRetriever:
         media_count=sum(bool(p.media) for p in passages)
         self.consume_passages(passages)
         self.validate()
-        return passages, {"engine":"hybrid" if semantic else "lexical", "lexical_candidates":len(lexical_ids),
+        return passages, {"engine":"hybrid" if semantic else "lexical", "supplement":supplement, "lexical_candidates":len(lexical_ids),
             "semantic_candidates":len(semantic), "tagging_candidates":len(curated), "selected_chunks":len(chosen),
             "selected_passages":len(passages), "context_tokens":sum(token_count(p.text) for p in passages),
             "chunk_context_tokens":total_tokens,"evidence_focus":focus,
