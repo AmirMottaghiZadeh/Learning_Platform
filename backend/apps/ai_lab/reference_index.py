@@ -1,4 +1,6 @@
 """Versioned prepared sources. Runtime reads never populate or alter the index."""
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from hashlib import sha256
 import json
@@ -72,9 +74,38 @@ class SourceStamp:
     backend: str
 
 
+_request_snapshot = ContextVar("reference_index_request_snapshot", default=None)
+
+
+@contextmanager
+def request_snapshot():
+    """Reuse one source stamp and active generation for the whole search.
+
+    A search called validate() 6-8 times; each call read the source revision
+    from MySQL and the active generation from Postgres. The memo is scoped to
+    the request and always bypassed with ``fresh=True`` for the final check.
+    """
+    token = _request_snapshot.set({})
+    try:
+        yield
+    finally:
+        _request_snapshot.reset(token)
+
+
 @sensitive_variables()
-def source_stamp():
+def source_stamp(*, fresh=False):
     """Read source revision independently of the normal search's process cache."""
+    memo = _request_snapshot.get()
+    if memo is not None and not fresh and "stamp" in memo:
+        return memo["stamp"]
+    value = _read_source_stamp()
+    if memo is not None and not fresh:
+        memo["stamp"] = value
+    return value
+
+
+@sensitive_variables()
+def _read_source_stamp():
     if utd._using_mysql():
         parsed = dj_database_url.parse(settings.UPTODATE_MYSQL_URL)
         identity = _hash(["mysql", parsed["HOST"], parsed["PORT"] or 3306, parsed["NAME"]])
@@ -194,7 +225,17 @@ def finish_generation(generation, stamp, *, activate=True):
         source.save(update_fields=["active_generation"])
 
 
-def active_generation(stamp):
+def active_generation(stamp, *, fresh=False):
+    memo = _request_snapshot.get()
+    if memo is not None and not fresh and memo.get("generation_stamp") == stamp:
+        return memo["generation"]
+    value = _read_active_generation(stamp)
+    if memo is not None and not fresh:
+        memo["generation_stamp"], memo["generation"] = stamp, value
+    return value
+
+
+def _read_active_generation(stamp):
     row = ReferenceSource.objects.filter(pk=stamp.identity).values(
         "active_generation_id", "active_generation__status", "active_generation__source_revision",
         "active_generation__format_version", "active_generation__extraction_version", "active_generation__scope").first()

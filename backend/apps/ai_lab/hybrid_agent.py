@@ -497,7 +497,7 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
         kept=[claim for claim in claims if claim.get("verification")!="unsupported"]
         verification["dropped"]=len(claims)-len(kept)
         check_cancelled()
-        retriever.validate()
+        retriever.validate(fresh=True)
         used=list(dict.fromkeys(identifier for claim in kept for identifier in claim["source_ids"]))
         citations=[_citation(evidence[identifier]) for identifier in used]
         try:

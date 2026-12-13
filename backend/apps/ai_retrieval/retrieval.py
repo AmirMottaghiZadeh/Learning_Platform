@@ -103,9 +103,9 @@ class HybridRetriever:
             raise ProviderError("HYBRID_INDEX_NOT_READY")
         self.generation = generation
 
-    def validate(self):
-        if (reference_index.source_stamp() != self.stamp
-                or reference_index.active_generation(self.stamp) != self.generation.source_generation):
+    def validate(self, *, fresh=False):
+        if (reference_index.source_stamp(fresh=fresh) != self.stamp
+                or reference_index.active_generation(self.stamp, fresh=fresh) != self.generation.source_generation):
             raise ProviderError("REFERENCE_INDEX_STALE")
 
     def permitted(self, identifier):

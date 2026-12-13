@@ -10,6 +10,7 @@ from . import telemetry
 from . import lexical, monographs
 from . import selection
 from . import response_cache
+from .reference_index import request_snapshot
 
 PLAN_PROMPT = """Prepare a reference search for ONE question. Return JSON only:
 {"queries":["English UpToDate search phrase", "optional alternate phrase"],
@@ -179,7 +180,7 @@ def answer(question, model, selected_sources, history, request, progress=lambda 
     from . import resource_lookup
     from apps.ai_retrieval import media
 
-    with trace.activate(), request_budget(limit=settings.AI_LAB_OUTLINE_MAX_PROVIDER_REQUESTS):
+    with trace.activate(), request_snapshot(), request_budget(limit=settings.AI_LAB_OUTLINE_MAX_PROVIDER_REQUESTS):
         token = deadline.set(deadline.get())
         try:
             check_cancelled()

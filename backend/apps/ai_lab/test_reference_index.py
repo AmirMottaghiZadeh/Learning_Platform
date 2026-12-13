@@ -10,7 +10,7 @@ import zlib
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import connection, ProgrammingError
-from django.test import TestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 
 from apps.core.exceptions import PlatformAPIError
@@ -410,3 +410,43 @@ class ReferenceIndexTests(TestCase):
             self.build(force=True)
         self.assertEqual(ReferenceSource.objects.get().active_generation_id, original.pk)
         self.assertEqual(ReferenceGeneration.objects.count(), 1)
+
+
+class RequestSnapshotTests(SimpleTestCase):
+    """A search validated freshness 6-8 times, each costing a MySQL read and a
+    Postgres read. One request must reuse a single stamp and generation and
+    still be able to force a fresh check before the answer leaves."""
+
+    def setUp(self):
+        self.stamp = reference_index.SourceStamp("identity", "revision", "version", "mysql")
+
+    def test_one_request_reads_the_stamp_and_generation_once(self):
+        with patch.object(reference_index, "_read_source_stamp", return_value=self.stamp) as read_stamp, \
+                patch.object(reference_index, "_read_active_generation", return_value="generation") as read_generation:
+            with reference_index.request_snapshot():
+                first = reference_index.source_stamp()
+                second = reference_index.source_stamp()
+                self.assertIs(first, second)
+                self.assertEqual(reference_index.active_generation(first), "generation")
+                self.assertEqual(reference_index.active_generation(second), "generation")
+                self.assertEqual(read_stamp.call_count, 1)
+                self.assertEqual(read_generation.call_count, 1)
+                reference_index.source_stamp(fresh=True)
+                reference_index.active_generation(first, fresh=True)
+                self.assertEqual(read_stamp.call_count, 2)
+                self.assertEqual(read_generation.call_count, 2)
+
+    def test_outside_a_request_every_call_reads_the_source(self):
+        with patch.object(reference_index, "_read_source_stamp", return_value=self.stamp) as read_stamp:
+            reference_index.source_stamp()
+            reference_index.source_stamp()
+        self.assertEqual(read_stamp.call_count, 2)
+
+    def test_the_memo_does_not_reuse_a_generation_for_a_different_stamp(self):
+        other = reference_index.SourceStamp("identity", "other", "version", "mysql")
+        with patch.object(reference_index, "_read_source_stamp", return_value=self.stamp), \
+                patch.object(reference_index, "_read_active_generation", side_effect=["first", "second"]) as read:
+            with reference_index.request_snapshot():
+                self.assertEqual(reference_index.active_generation(self.stamp), "first")
+                self.assertEqual(reference_index.active_generation(other), "second")
+        self.assertEqual(read.call_count, 2)

@@ -313,7 +313,7 @@ def answer_scoped(question, history, request, *, progress, publish, observe, on_
         verification={"enabled":bool(settings.AI_LAB_VERIFY_ENABLED),"checked":0,"unsupported":0}
     kept=[claim for claim in claims if claim.get("verification")!="unsupported"]
     verification["dropped"]=len(claims)-len(kept)
-    retriever.validate();check_cancelled()
+    retriever.validate(fresh=True);check_cancelled()
     used=list(dict.fromkeys(identifier for claim in kept for identifier in claim["source_ids"]))
     citations=[agent._citation(evidence_map[identifier]) for identifier in used]
     final_missing = missing_facets(passages, profile, query, drugs=drugs, audience=audience,
