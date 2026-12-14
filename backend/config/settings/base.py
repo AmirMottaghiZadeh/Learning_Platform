@@ -809,7 +809,7 @@ AI_LAB_HYBRID_CONTEXT_TOKENS = config("AI_LAB_HYBRID_CONTEXT_TOKENS", default=80
 AI_LAB_HYBRID_MAX_SEARCH_ROUNDS = config("AI_LAB_HYBRID_MAX_SEARCH_ROUNDS", default=3, cast=int)
 # Semantic recall is not a first-query luxury: a follow-up can be the only
 # place the right article is reachable when tag/alias matching is weak.
-AI_LAB_HYBRID_SEMANTIC_FOLLOWUP = config("AI_LAB_HYBRID_SEMANTIC_FOLLOWUP", default=True, cast=bool)
+AI_LAB_HYBRID_SEMANTIC_FOLLOWUP = config("AI_LAB_HYBRID_SEMANTIC_FOLLOWUP", default=False, cast=bool)
 # One compact LLM rerank over the bounded candidate set; never a second search.
 AI_LAB_RERANK_ENABLED = config("AI_LAB_RERANK_ENABLED", default=True, cast=bool)
 AI_LAB_RERANK_CANDIDATES = config("AI_LAB_RERANK_CANDIDATES", default=24, cast=int)

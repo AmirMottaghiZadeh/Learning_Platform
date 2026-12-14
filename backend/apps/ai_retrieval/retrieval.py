@@ -873,13 +873,19 @@ class HybridRetriever:
             passages = self.passages(chosen, consume=False)
         from . import source_context
         original_evidence = set()
-        with telemetry.operation("source_context"):
-            if settings.AI_LAB_SOURCE_CONTEXT_ENABLED:
-                passages, _ = evidence.focus_passages(passages, question or query, query,
-                    lookup_kind=lookup_kind, audience=audience, intent=intent, keywords=keywords, question_profile=question_profile)
-                original_evidence = {p.id for p in passages}
-            passages, source_audit = source_context.expand(self, passages, question or query, query,
-                audience=audience, intent=intent, concepts=concept_terms(query, intent), question_profile=question_profile)
+        if supplement:
+            # A follow-up only adds lexical chunks inside the established scope;
+            # expanding the whole source graph a second time doubled retrieval
+            # time without adding new articles.
+            source_audit = {"enabled": False, "supplement": True}
+        else:
+            with telemetry.operation("source_context"):
+                if settings.AI_LAB_SOURCE_CONTEXT_ENABLED:
+                    passages, _ = evidence.focus_passages(passages, question or query, query,
+                        lookup_kind=lookup_kind, audience=audience, intent=intent, keywords=keywords, question_profile=question_profile)
+                    original_evidence = {p.id for p in passages}
+                passages, source_audit = source_context.expand(self, passages, question or query, query,
+                    audience=audience, intent=intent, concepts=concept_terms(query, intent), question_profile=question_profile)
         expanded = passages
         drugs = source_audit.get("regimen_drugs", [])
         with telemetry.operation("evidence_focus"):
