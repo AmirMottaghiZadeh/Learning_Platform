@@ -223,8 +223,9 @@ def answer_scoped(question, history, request, *, progress, publish, observe, on_
     # the retriever uses. It selects ids; no extra provider request is made.
     candidates=[]
     try:
-        rows=retriever.article_candidates(analysis.get("query",""),
-            limit=settings.AI_LAB_PLAN_CANDIDATE_ARTICLES)
+        with telemetry.operation("plan_candidates"):
+            rows=retriever.article_candidates(analysis.get("query",""),
+                limit=settings.AI_LAB_PLAN_CANDIDATE_ARTICLES)
         candidates=[row for row in rows if isinstance(row,dict)
                     and isinstance(row.get("id"),str) and isinstance(row.get("title"),str)]
     except Exception:

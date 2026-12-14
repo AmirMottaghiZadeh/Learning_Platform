@@ -86,6 +86,28 @@ def drug_name_catalog(source_generation):
     return names
 
 
+# A title catalog is small, immutable per generation and far cheaper than
+# ranking the whole chunk corpus with an OR query. The suffix list is a rough
+# stemmer so "hemorrhagic" matches "hemorrhage" and "diseases" matches "disease".
+_STEM_SUFFIXES = ("ically", "ical", "ics", "ic", "ally", "al", "ous", "ive", "ed", "ing", "es", "e", "s")
+
+
+def _title_stem(token):
+    for suffix in _STEM_SUFFIXES:
+        if len(token) > len(suffix) + 3 and token.endswith(suffix):
+            return token[:-len(suffix)]
+    return token
+
+
+@lru_cache(maxsize=2)
+def article_title_catalog(source_generation):
+    """Normalized title tokens per article, loaded once per generation."""
+    return tuple((source_id, title, frozenset(_title_stem(token) for token in lexical.tokens(title)))
+                 for source_id, title in ReferenceArticle.objects.filter(
+                     generation_id=source_generation, is_directory=False
+                 ).values_list("source_id", "title"))
+
+
 class HybridRetriever:
     def __init__(self, request, *, generation=None, check_cancelled=lambda:None):
         self.request, self.consumed = request, set()
@@ -215,27 +237,23 @@ class HybridRetriever:
             # the shortlist must not fail first with a backend error.
             return list(dict.fromkeys(identifiers))
         result = list(dict.fromkeys(identifiers))
-        base = SearchChunk.objects.filter(generation=self.generation)
-        if audience in {"adult", "pediatric"}:
-            base = base.exclude(audience="pediatric" if audience == "adult" else "adult")
         limit = max(20, settings.AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES * 4)
-
-        def ranked(expression):
-            return list(base.filter(search_document=expression).annotate(score=SearchRank(
-                F("search_document"), expression)).order_by("-score", "pk")
-                .values_list("source_id", flat=True)[:limit])
-
-        hits = ranked(SearchQuery(query, config="english", search_type="websearch"))
-        terms = concept_terms(query, intent)
-        shortlist = settings.AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES
-        if len(hits) < shortlist and terms:
-            hits.extend(ranked(reduce(operator.and_, [SearchQuery(word, config="english") for word in terms])))
-        if len(hits) < shortlist and len(terms) > 1:
-            # An article covering one entity of a multi-entity question must
-            # still enter the shortlist. A strict AND over every word excludes
-            # exactly the synonym-titled chapter this shortlist exists for.
-            hits.extend(ranked(reduce(operator.or_, [SearchQuery(word, config="english") for word in terms])))
-        result.extend(hits)
+        # Title-catalog matching replaces the old strict/AND/OR FTS trio. On the
+        # deployed reference database the OR ranking over ~1.35M chunks took
+        # tens of seconds and ran twice per search (candidate fetch + scope
+        # bind). Titles are a small immutable catalog; matching them in memory
+        # is milliseconds and keeps every article visible to the shortlist.
+        terms = {token for token in lexical.tokens(query) if token not in lexical.STOP_WORDS}
+        terms.update(concept_terms(query, intent))
+        stems = {_title_stem(token) for token in terms if token.isascii()}
+        if stems:
+            matches = []
+            for source_id, title, title_stems in article_title_catalog(self.generation.source_generation):
+                overlap = len(stems & title_stems)
+                if overlap:
+                    matches.append((-overlap, len(title), source_id))
+            matches.sort()
+            result.extend(source_id for _, _, source_id in matches[:limit])
         conditions = [row["name"] for row in (profile or {}).get("conditions", ())
                       if row.get("status") != "excluded"]
         if conditions:
