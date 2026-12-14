@@ -18,7 +18,7 @@ from django.core.cache import caches
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connections, transaction
 
-from apps.ai_lab import hybrid_agent, provider, reference_index, telemetry
+from apps.ai_lab import hybrid_agent, persian, provider, reference_index, telemetry
 from apps.ai_retrieval import embeddings, indexing, vectors
 from apps.ai_retrieval.chunking import BRAND_DB_PATTERN, brand_section, token_count
 from apps.ai_retrieval.models import RetrievalGeneration, RetrievalHead, SearchChunk
@@ -88,17 +88,18 @@ class Command(BaseCommand):
 
         with provider.evaluation_budget(options["max_requests"], options["max_seconds"]) as budget:
             query, profile, arguments, retrieval_question = self._query(report, question, options)
+            semantic_query = persian.clinical_query(query, persian.analyze(question), profile)
             value = self._embedding(report, question)
             self._vector(report, generation, value, options["audience"],
                          exact_scan=not options["skip_exact_scan"],
                          exclude_brand=not options["include_brand"])
             for number in range(1, options["repeat"] + 1):
                 self._search(report, request, generation, question, number,
-                             query, profile, arguments, retrieval_question)
+                             query, semantic_query, profile, arguments, retrieval_question)
             if options["full"]:
                 self._answer(report, request, generation, question)
             report["budget"] = {"max_requests": budget["max_requests"], "used": budget["used"],
-                                "max_seconds": budget["max_seconds"], "exhausted": budget["exhausted"]}
+                                "max_seconds": options["max_seconds"], "exhausted": budget["exhausted"]}
         self._expect(report, options["expect"])
         self._summary(report)
         self._finish(report, options)
@@ -443,7 +444,7 @@ class Command(BaseCommand):
 
     # -- one real search ---------------------------------------------------
     def _search(self, report, request, generation, question, number,
-                query, profile, arguments, retrieval_question):
+                query, semantic_query, profile, arguments, retrieval_question):
         self._section(f"SEARCH RUN {number}")
         retriever = HybridRetriever(request, generation=generation)
         captured = {}
@@ -466,7 +467,8 @@ class Command(BaseCommand):
         try:
             with trace.activate():
                 passages, audit = retriever.search(
-                    query, question=retrieval_question, question_profile=profile, **arguments)
+                    query, question=retrieval_question, question_profile=profile,
+                    semantic_query=semantic_query, **arguments)
             wall = _ms(started)
         except Exception as exc:
             code = getattr(exc, "code", None) or type(exc).__name__
@@ -558,6 +560,11 @@ class Command(BaseCommand):
                     "status": part.get("status"), "coverage": part.get("coverage"),
                     "clarification_fa": part.get("clarification_fa"), "items": len(part.get("items") or []),
                     "overview_chars": len(part.get("overview_fa") or ""),
+                    "answer_fa": part.get("overview_fa") or "",
+                    "items_detail": [{"title": item.get("title"), "section": item.get("section"),
+                                      "summary_fa": item.get("summary_fa"),
+                                      "quote": (item.get("quote") or "")[:400]}
+                                     for item in (part.get("items") or [])],
                     "queries": part.get("queries"),
                     "searches": [{key: audit.get(key) for key in
                                   ("engine", "lexical_candidates", "semantic_candidates", "tagging_candidates",

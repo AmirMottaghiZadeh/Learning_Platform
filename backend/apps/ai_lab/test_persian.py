@@ -50,6 +50,12 @@ class PersianQueryTests(SimpleTestCase):
         low = {"available": True, "subjects": [{"fa": "دیابت", "en": "diabetes", "score": 0.5}]}
         self.assertEqual(persian.augment("hypertension treatment", low), "hypertension treatment")
 
+    def test_planner_filler_is_removed_from_the_embedding_query(self):
+        analysis = {"subjects": [{"fa": "آرتریت روماتوئید", "en": "rheumatoid arthritis"}]}
+        query = ("rheumatoid arthritis pharmacologic treatment medications "
+                 "population unspecified general population")
+        self.assertEqual(persian.clinical_query(query, analysis), "rheumatoid arthritis treatment")
+
 
 class NegationTests(SimpleTestCase):
     def test_persian_negation_after_and_before_an_entity(self):

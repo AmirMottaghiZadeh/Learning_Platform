@@ -31,6 +31,11 @@ AUGMENT_MIN_SCORE = 0.8
 # Persian negation follows the noun ("دیابت ندارد") or precedes it ("بدون دیابت").
 _NEGATION_AFTER = re.compile(r"^(?:را\s+)?(?:ندارد|ندارند|نداشت|نداشتند|نیست|نیستند|نبود|نمی\s*باشد|منفی|رد)\b")
 _NEGATION_BEFORE = re.compile(r"(?:بدون|عدم|فقدان|فاقد)\s*$")
+# Planner filler that says nothing about the clinical concept. It dilutes the
+# query embedding (a rheumatoid arthritis question once retrieved darunavir
+# interactions) and must never be the semantic search text.
+GENERIC_QUERY_TERMS = frozenset(
+    "population populations unspecified general pharmacologic pharmacological medications medication management".split())
 # An intent that changes what part of an article is evidence.  The hint is the
 # same vocabulary the lexical scorer already understands.
 _INTENT_HINTS = {
@@ -403,13 +408,44 @@ def retrieval_question(question, analysis):
     """The question text the lexical scorer should see.
 
     Scores and intent regexes are bilingual, but their token vocabulary is the
-    English source.  Appending the canonical terms keeps the original Persian
+    English source. Appending the canonical terms keeps the original Persian
     facts (negation, population) while giving the scorer the source vocabulary.
     """
     terms = (analysis or {}).get("english_terms") or ()
     if not terms:
         return question
     return f"{question}\n{' '.join(terms)}"[:1200]
+
+
+def clinical_query(query, analysis, profile=None):
+    """The concept-only query used for the vector embedding.
+
+    The planner is asked to include the population and objective, but it also
+    writes filler ("population unspecified general population", "pharmacologic
+    treatment medications"). Embedded as-is, that filler dominates the vector
+    and pulls unrelated articles. This keeps the recognized entities, the
+    profile's condition/medication names and the meaningful query words.
+    """
+    terms = [row["en"] for row in (analysis or {}).get("subjects", ()) if row.get("en")]
+    for row in (profile or {}).get("conditions", ()):
+        name = row.get("name") if isinstance(row, dict) else row
+        if isinstance(name, str) and name.strip():
+            terms.append(name.strip())
+    for name in (profile or {}).get("medications", ()):
+        if isinstance(name, str) and name.strip():
+            terms.append(name.strip())
+    for token in (query or "").split():
+        clean = token.strip(".,;:()[]").lower()
+        if clean and clean not in GENERIC_QUERY_TERMS:
+            terms.append(token.strip(".,;:()[]"))
+    seen, words = set(), []
+    for term in terms:
+        for token in term.split():
+            key = token.lower()
+            if key and key not in seen:
+                seen.add(key)
+                words.append(token)
+    return " ".join(words)[:240]
 
 
 def entity_terms(question, profile=None, analysis=None):

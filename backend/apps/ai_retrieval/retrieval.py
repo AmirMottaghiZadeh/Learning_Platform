@@ -608,7 +608,7 @@ class HybridRetriever:
             return ""
         return "no_passages"
 
-    def _rebind_scope(self, query, audience, intent, lookup_kind, question_profile, *, reason):
+    def _rebind_scope(self, query, audience, intent, lookup_kind, question_profile, *, reason, semantic_query=None):
         """Reopen a wrong scope once, using the whole corpus instead of its roots."""
         if self.scope.rebound:
             return False
@@ -617,7 +617,7 @@ class HybridRetriever:
         self.scope = SourceScope()
         semantic, lexical = [], []
         try:
-            semantic, _ = self.semantic_ids(query, audience)
+            semantic, _ = self.semantic_ids(semantic_query or query, audience)
         except ProviderError:
             pass
         try:
@@ -650,7 +650,7 @@ class HybridRetriever:
         self._label_cache.clear()
         return True
 
-    def search(self, query, *, lookup_kind="topic", audience="general", intent="general", keywords=(), question=None, question_profile=None, supplement=False, on_candidates=None, article_ids=(), _rebinding=False):
+    def search(self, query, *, lookup_kind="topic", audience="general", intent="general", keywords=(), question=None, question_profile=None, supplement=False, on_candidates=None, article_ids=(), semantic_query=None, _rebinding=False):
         from . import media
 
         self.validate()
@@ -670,7 +670,7 @@ class HybridRetriever:
         self.search_count += 1
         if settings.AI_LAB_TAG_SCOPED_SEARCH and not self.scope.ids:
             if not _rebinding and self._rebind_scope(query, audience, intent, lookup_kind, question_profile,
-                                                      reason="empty_scope"):
+                                                      reason="empty_scope", semantic_query=semantic_query):
                 return self.search(query, lookup_kind=lookup_kind, audience=audience, intent=intent,
                     keywords=keywords, question=question, question_profile=question_profile, _rebinding=True)
             return [], {"engine":"scoped", "scope":self.scope.audit(), "selected_passages":0,
@@ -678,9 +678,10 @@ class HybridRetriever:
         cache = caches["ai_lab"]
         context = query_context(query, question=question, lookup_kind=lookup_kind,
             audience=audience, intent=intent, keywords=keywords, question_profile=question_profile)
-        cache_key = "hybrid-ranking:v8:" + salted_hmac("hybrid-ranking", json.dumps([
+        cache_key = "hybrid-ranking:v9:" + salted_hmac("hybrid-ranking", json.dumps([
             str(getattr(getattr(self.request, "user", None), "pk", "diagnostic")), str(self.generation.pk),
-            self.generation.embedding_profile, self.generation.embedding_ready, query, lookup_kind, audience, intent,
+            self.generation.embedding_profile, self.generation.embedding_ready, query, semantic_query or "",
+            lookup_kind, audience, intent,
             list(keywords), question_profile, settings.AI_LAB_HYBRID_CANDIDATES,
             self.scope.audit() if settings.AI_LAB_TAG_SCOPED_SEARCH else None, followup,
             context.first_line_regimen, context.initial_only, question or ""], sort_keys=True)).hexdigest()
@@ -704,7 +705,7 @@ class HybridRetriever:
             embedding_metadata = {"requests": 0, "retrieval_cache_hit": True}
         elif self.generation.embedding_ready and (not followup or settings.AI_LAB_HYBRID_SEMANTIC_FOLLOWUP):
             with ThreadPoolExecutor(max_workers=1, thread_name_prefix="reference-vector") as pool:
-                future = pool.submit(copy_context().run, self.semantic_ids, query, audience)
+                future = pool.submit(copy_context().run, self.semantic_ids, semantic_query or query, audience)
                 with telemetry.operation("lexical_retrieval"):
                     lexical_ids, curated = self.lexical_ids(query, audience, intent, lookup_kind, question_profile, question=question)
                 try:
@@ -915,7 +916,8 @@ class HybridRetriever:
             passages=list(combined.values())
         if not supplement and not _rebinding and not explicit_media:
             reason = self._should_rebind(query, passages)
-            if reason and self._rebind_scope(query, audience, intent, lookup_kind, question_profile, reason=reason):
+            if reason and self._rebind_scope(query, audience, intent, lookup_kind, question_profile, reason=reason,
+                                             semantic_query=semantic_query):
                 return self.search(query, lookup_kind=lookup_kind, audience=audience, intent=intent,
                     keywords=keywords, question=question, question_profile=question_profile, _rebinding=True)
         media_count=sum(bool(p.media) for p in passages)

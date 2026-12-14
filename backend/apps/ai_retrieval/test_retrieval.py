@@ -461,3 +461,14 @@ class HybridRetrievalTests(TestCase):
                                                   question="پایش ConditionY")
         self.assertTrue(passages)
         self.assertEqual({p.article_id for p in passages}, {"3852"})
+
+    def test_the_vector_query_can_be_cleaned_without_changing_the_lexical_query(self):
+        retriever = self.retriever()
+        retriever.scope.bind(["3851"])
+        retriever.generation.embedding_ready = True
+        with patch.object(retriever, "semantic_ids", return_value=([], {"requests": 0})) as semantic, \
+                patch.object(retriever, "lexical_ids", return_value=([], [])) as lexical:
+            retriever.search("rheumatoid arthritis treatment medications",
+                             semantic_query="rheumatoid arthritis", intent="treatment")
+        semantic.assert_called_once_with("rheumatoid arthritis", "general")
+        self.assertEqual(lexical.call_args.args[0], "rheumatoid arthritis treatment medications")

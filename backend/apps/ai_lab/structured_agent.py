@@ -289,6 +289,10 @@ def answer_scoped(question, history, request, *, progress, publish, observe, on_
     # The planner may write a Persian condition or drug name; regimens, the
     # monograph dose sweep and title filters only match English source text.
     profile = persian.normalize_profile(profile)
+    # The planner's population/objective filler must not be embedded: it once
+    # turned a rheumatoid arthritis question into a darunavir-interaction
+    # vector. FTS still gets the full query; the vector gets the concept only.
+    semantic_query = persian.clinical_query(query, analysis, profile)
     # Preserve a qualifier that the planner extracted but left out of its short query.
     # Append complete phrases only, including their original negation.
     for qualifier in profile["constraints"]:
@@ -317,7 +321,7 @@ def answer_scoped(question, history, request, *, progress, publish, observe, on_
         observe({"type":"titles","part_index":0,"question_fa":original,"query":query,"articles":articles})
     with telemetry.operation("retrieval"):
         passages,audit=retriever.search(query,question=retrieval_question,question_profile=profile,
-            on_candidates=early_titles,article_ids=preferred,**arguments)
+            on_candidates=early_titles,article_ids=preferred,semantic_query=semantic_query,**arguments)
     searches=[audit];queries=[query]
     explicit_media = media.requested(original)
     found = media.media_answer(original, passages) if explicit_media else {}
@@ -358,7 +362,8 @@ def answer_scoped(question, history, request, *, progress, publish, observe, on_
             supplement_arguments["intent"] = facets[0]
         with telemetry.operation("retrieval"):
             extra,details=retriever.search(supplement,question=retrieval_question,question_profile=profile,
-                supplement=True,**supplement_arguments)
+                supplement=True,semantic_query=persian.clinical_query(supplement,analysis,profile),
+                **supplement_arguments)
         details["supplement_for"]=facets
         searches.append(details);queries.append(supplement)
         passages=list({p.id:p for p in [*passages,*extra]}.values())
