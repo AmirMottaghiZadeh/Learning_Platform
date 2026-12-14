@@ -50,6 +50,18 @@ def check_deadline(*, minimum=0):
     return remaining
 
 
+def normalize_effort(value):
+    """Accept the common environment spellings of "no reasoning".
+
+    An env editor can leave a trailing dot/space or turn ``none`` into ``null``
+    or ``off``. None of those should fail a search before any provider call.
+    """
+    effort = (value or "").strip().lower().strip(".,;")
+    if effort in {"null", "off", "false"}:
+        return ""
+    return effort
+
+
 def reserve_request():
     """Shared accounting for buffered and streamed paid requests; never replay."""
     timeout = settings.AI_LAB_TIMEOUT_SECONDS
@@ -235,7 +247,7 @@ def _chat_once(alias, system, payload, max_tokens):
     effort = settings.AI_LAB_REASONING_EFFORT
     if effort is None:
         effort = settings.AI_LAB_LUNA_REASONING_EFFORT
-    effort = effort.strip().lower()
+    effort = normalize_effort(effort)
     if effort not in {"", "none", "low", "medium", "high", "xhigh", "max"}:
         raise ProviderError("INVALID_REASONING_EFFORT")
     request = {"messages": [

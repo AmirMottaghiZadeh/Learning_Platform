@@ -24,7 +24,10 @@ def commands(environ):
         ("search-worker", ["celery", "-A", "config", "worker", "-Q", "ai_search",
                            "-c", concurrency, "--prefetch-multiplier", "1",
                            "--hostname", "search@%h", "--loglevel", "INFO"],
-         {"AI_LAB_WORKER_WARMUP": "1"}),
+         # With the thread executor searches run in the web process; this worker
+         # only builds indexes, so loading a ~111MB lexicon in it (and copying
+         # it into eight children) is pure memory cost.
+         {"AI_LAB_WORKER_WARMUP": "0" if environ.get("AI_LAB_EXECUTOR") == "thread" else "1"}),
         # Keep password-reset email and support deliveries off the long search
         # queue when switching the platform from eager to real Celery execution.
         ("platform-worker", ["celery", "-A", "config", "worker", "-Q", "default,events,maintenance",

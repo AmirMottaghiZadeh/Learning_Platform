@@ -15,16 +15,20 @@ def warm_lexicon():
     if not settings.AI_LAB_ENABLED:
         return False
     started = time.monotonic()
+    cache_dir, pickles = "", []
     try:
         from . import persian
         if persian.lexicon() is None:
             logger.warning("ai_lexicon_warmup_unavailable")
             return False
+        cache_dir = persian._cache_directory()
+        pickles = sorted(path.name for path in cache_dir.glob("persian-lexicon-*.pickle"))
     except Exception:
         # A missing catalog must not fail worker startup.
         logger.warning("ai_lexicon_warmup_failed")
         return False
-    logger.info("ai_lexicon_warmup_complete elapsed_ms=%s", round((time.monotonic() - started) * 1000))
+    logger.info("ai_lexicon_warmup_complete elapsed_ms=%s cache_dir=%s pickles=%s",
+                round((time.monotonic() - started) * 1000), cache_dir, pickles)
     return True
 
 

@@ -77,7 +77,7 @@ def stream_chat(messages, *, tools=(), tool_choice="auto", max_tokens=2400,
     effort = settings.AI_LAB_REASONING_EFFORT
     if effort is None:
         effort = settings.AI_LAB_LUNA_REASONING_EFFORT
-    effort = effort.strip().lower()
+    effort = provider.normalize_effort(effort)
     if effort not in {"", "none", "low", "medium", "high", "xhigh", "max"}:
         raise ProviderError("INVALID_REASONING_EFFORT")
     payload = {"model":model,"messages":messages,"stream":True,
