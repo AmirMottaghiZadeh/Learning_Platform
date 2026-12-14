@@ -113,7 +113,39 @@ def embed(texts, *, check_cancelled=lambda:None, purpose="document"):
 def embed_query(text, *, check_cancelled=lambda:None):
     if settings.AI_LAB_EMBEDDING_BACKEND == "onnx":
         return embed([text],purpose="query",check_cancelled=check_cancelled)
-    return embed([text],check_cancelled=check_cancelled)
+    from apps.ai_lab import loadtest
+    if loadtest.active():
+        # A deterministic fake vector must never enter the shared cache and
+        # be served to a real question with the same text.
+        return embed([text],check_cancelled=check_cancelled)
+    # A search embeds the same question once per retrieval round (two), and a
+    # user who retries asks it again. Each remote call costs seconds, so the
+    # vector is remembered; the key is an HMAC of the text, never the text.
+    key = _query_vector_key(text)
+    if key:
+        from django.core.cache import caches
+        try:
+            cached = caches["ai_lab"].get(key)
+        except Exception:
+            cached = None
+        if isinstance(cached, list) and cached:
+            return cached, {"cached": True}
+    values, metadata = embed([text],check_cancelled=check_cancelled)
+    if key:
+        try:
+            caches["ai_lab"].set(key, values, settings.AI_LAB_EMBEDDING_CACHE_TTL_SECONDS)
+        except Exception:
+            pass
+    return values, metadata
+
+
+def _query_vector_key(text):
+    seconds = settings.AI_LAB_EMBEDDING_CACHE_TTL_SECONDS
+    if not isinstance(text, str) or not text.strip() or seconds <= 0:
+        return None
+    from django.utils.crypto import salted_hmac
+    digest = salted_hmac("query-embedding", text, algorithm="sha256").hexdigest()
+    return "embedding:query:" + digest
 
 
 @sensitive_variables()

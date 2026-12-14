@@ -788,6 +788,9 @@ AI_LAB_MEDIA_VECTORS_ENABLED = config("AI_LAB_MEDIA_VECTORS_ENABLED", default=Tr
 AI_LAB_EMBEDDING_USE_CHAT_KEY = config("AI_LAB_EMBEDDING_USE_CHAT_KEY", default=False, cast=bool)
 AI_LAB_EMBEDDING_DIMENSIONS = config("AI_LAB_EMBEDDING_DIMENSIONS", default=768, cast=int)
 AI_LAB_EMBEDDING_REVISION = config("AI_LAB_EMBEDDING_REVISION", default="1")
+# A search embeds its question twice (one per retrieval round) and a retry
+# embeds it again; each remote call costs seconds. Zero disables the cache.
+AI_LAB_EMBEDDING_CACHE_TTL_SECONDS = config("AI_LAB_EMBEDDING_CACHE_TTL_SECONDS", default=3600, cast=int)
 AI_LAB_EMBEDDING_TIMEOUT_SECONDS = config("AI_LAB_EMBEDDING_TIMEOUT_SECONDS", default=30, cast=int)
 AI_LAB_EMBEDDING_PRICE_PER_MILLION = config("AI_LAB_EMBEDDING_PRICE_PER_MILLION", default="")
 AI_LAB_HYBRID_TOP_K = config("AI_LAB_HYBRID_TOP_K", default=12, cast=int)
