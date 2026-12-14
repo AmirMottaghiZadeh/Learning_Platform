@@ -75,3 +75,25 @@ class RerankPayloadTests(SimpleTestCase):
             second, audit = rerank.rerank("question", rows, limit=2)
         self.assertEqual(second[0].pk, rows[1].pk)
         self.assertTrue(audit.get("cache_hit"))
+
+    def test_the_reranker_receives_the_profile_and_the_whole_snippet(self):
+        rows = [_row("A", "x" * 900), _row("B", "y" * 900)]
+        captured = {}
+
+        def fake_chat(alias, prompt, payload, max_tokens, **kwargs):
+            captured.update(payload)
+            return {"order": ["c1", "c2"]}, {}
+
+        with patch.object(rerank, "chat", side_effect=fake_chat):
+            rerank.rerank("question", rows, limit=2, profile={"objectives": ["treatment"]})
+        self.assertEqual(captured["question_profile"], {"objectives": ["treatment"]})
+        self.assertEqual(len(captured["candidates"][0]["text"]), 900)
+
+    def test_a_cached_order_is_not_reused_for_another_profile(self):
+        rows = [_row("A"), _row("B")]
+        with patch.object(rerank, "chat", return_value=({"order": ["c2", "c1"]}, {})):
+            rerank.rerank("question", rows, limit=2, profile={"objectives": ["treatment"]})
+        with patch.object(rerank, "chat", return_value=({"order": ["c1", "c2"]}, {})) as chat:
+            ordered, _ = rerank.rerank("question", rows, limit=2, profile={"objectives": ["diagnosis"]})
+        chat.assert_called_once()
+        self.assertEqual(ordered[0].pk, rows[0].pk)

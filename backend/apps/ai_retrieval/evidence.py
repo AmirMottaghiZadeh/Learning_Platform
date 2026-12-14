@@ -127,18 +127,25 @@ def focus_passages(passages, question, query, *, lookup_kind="topic", audience="
                 roles.add("treatment_goal")
         # Only exclude clearly unrelated headings for a specific request.
         # Semantic/tag-only matches with an unfamiliar heading remain eligible.
-        unwanted_background = (specific and not ({"diagnosis", "differential", "mechanism"} & specific)
-                                and BACKGROUND.search(path) and not wanted_heading
-                                and not (roles & {"recommendation", "restriction"}))
-        unwanted_alternative = ("drug_therapy" in specific and "comparison" not in specific
-                                and NON_DRUG.search(path) and not (roles & {"regimen", "restriction"}))
+        # A combined heading ("Diagnosis and management") is not background:
+        # rank it down instead of deleting the paragraph, because the source
+        # often puts the recommendation under exactly that heading.
+        penalty = 0
+        if (specific and not ({"diagnosis", "differential", "mechanism"} & specific)
+                and BACKGROUND.search(path) and not wanted_heading
+                and not (roles & {"recommendation", "restriction"})):
+            penalty += 6
+        if ("drug_therapy" in specific and "comparison" not in specific
+                and NON_DRUG.search(path) and not (roles & {"regimen", "restriction"})):
+            penalty += 4
         unwanted_later_line = context.initial_only and lexical.after_initial_therapy(passage.heading_path or (passage.section,))
-        if unwanted_background or unwanted_alternative or unwanted_later_line:
+        if unwanted_later_line:
             off_scope += 1
             continue
         score = (lexical.heading_score(passage.section, passage.heading_path, context)
                  + 2 * lexical.text_score(passage.text, context) + 4 * len(roles)
-                 + 4 * lexical.text_score(" ".join(label["quote"] for label in passage.context[-2:]), context))
+                 + 4 * lexical.text_score(" ".join(label["quote"] for label in passage.context[-2:]), context)
+                 - penalty)
         labels = " ".join(label["quote"] for label in passage.context[-2:])
         scope = lexical.matching_constraints(" ".join((path, labels, passage.text)), context)
         score += 12 * len(scope) + 6 * lexical.therapy_title_fit(passage.title, context)
@@ -147,7 +154,9 @@ def focus_passages(passages, question, query, *, lookup_kind="topic", audience="
     selected = set()
     if rows:
         threshold = rows[0][1] * .35
-        eligible = [row for row in rows if row[1] >= threshold]
+        # A short dose line scores low on its own but carries a requested role;
+        # a linear threshold used to delete exactly the regimen paragraph.
+        eligible = [row for row in rows if row[1] >= threshold or row[2]]
         # Cover the requested treatment roles before filling the remaining
         # budget with several paragraphs repeating the same point.
         selected.add(eligible[0][0].id)

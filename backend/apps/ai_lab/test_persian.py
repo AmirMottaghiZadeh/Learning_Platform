@@ -40,6 +40,32 @@ class PersianQueryTests(SimpleTestCase):
         self.assertTrue(question.startswith("وارفارین در بارداری؟"))
         self.assertIn("warfarin kidney dosing", question)
 
+    def test_an_uncertain_or_negated_entity_is_not_appended(self):
+        uncertain = {"available": True, "subjects": [{"fa": "وارفارین", "en": "warfarin", "confirm": True}]}
+        self.assertEqual(persian.augment("vitamin k antagonist dose", uncertain),
+                         "vitamin k antagonist dose")
+        negated = {"available": True, "subjects": [{"fa": "دیابت", "en": "diabetes"}]}
+        self.assertEqual(persian.augment("hypertension treatment", negated, "بیمار دیابت ندارد"),
+                         "hypertension treatment")
+        low = {"available": True, "subjects": [{"fa": "دیابت", "en": "diabetes", "score": 0.5}]}
+        self.assertEqual(persian.augment("hypertension treatment", low), "hypertension treatment")
+
+
+class NegationTests(SimpleTestCase):
+    def test_persian_negation_after_and_before_an_entity(self):
+        self.assertTrue(persian.negated("بیمار دیابت ندارد", "دیابت"))
+        self.assertTrue(persian.negated("بیمار بدون دیابت است", "دیابت"))
+        self.assertFalse(persian.negated("بیمار دیابت دارد", "دیابت"))
+        self.assertFalse(persian.negated("بیمار فشارخون دارد", "دیابت"))
+
+
+class ProfileNormalizationTests(SimpleTestCase):
+    def test_ascii_names_pass_through_unchanged(self):
+        self.assertEqual(persian.english_terms("myocardial infarction"), ["myocardial infarction"])
+        profile = {"conditions": [{"name": "myocardial infarction", "status": "reported"}],
+                   "medications": ["nitroglycerin"], "constraints": ["sublingual route"]}
+        self.assertEqual(persian.normalize_profile(profile), profile)
+
 
 class CatalogLexiconTests(SimpleTestCase):
     """The CSV lexicon must resolve through the live catalog without files on disk."""

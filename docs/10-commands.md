@@ -79,6 +79,7 @@
 | `migrate_uptodate_to_mysql` | `--tables --checkpoint-file --reset` | کپی UpToDate به MySQL | [07](07-data.md) |
 | `ensure_uptodate_search_index` | — | ایندکس جست‌وجوی عنوان MySQL | [07](07-data.md) |
 | `evaluate_reference_search` | `--mode validate/run/summarize --output --case --limit --cache-state --max-requests --max-seconds` | فاز صفر سرچ هوشمند: اعتبارسنجی ۱۰۰ سؤال، اجرای محدود و گزارش زمان/توکن/ارجاع؛ حالت run مصرف API دارد | [26](26-smart-search-phase0.fa.md) |
+| `evaluate_retrieval_recall` | `--dataset --k --limit --generation --json` | سنجش کمی بازیابی بدون مدل: Article Recall@3/5/10 و MRR برای shortlist/scope/evidence روی `benchmark/cases.json` یا CSV؛ برای قبل/بعد هر تغییر بازیابی | — |
 | `build_reference_index` | `--workers --batch-size --resume --status --limit --article --no-activate --force` | ساخت نسخهٔ آمادهٔ بخش‌ها و بندها؛ فعال‌سازی اتمی نسخهٔ کامل؛ بدون فراخوانی مدل | [27](27-smart-search-preprocessing.fa.md) |
 | `verify_reference_index` | `--output --repeat --article --dataset` | تطبیق دادهٔ آماده و خروجی خواننده با منبع اصلی و اندازه‌گیری هر دو مسیر؛ بدون فراخوانی مدل | [27](27-smart-search-preprocessing.fa.md) |
 | `evaluate_lexical_retrieval` | `--output --repeat --dataset --plans` | سنجش واژگانی و انتخاب محلی با برنامه و مقالهٔ معلوم، تطبیق ارجاع و حضور بخش مرجع در اولین دسته؛ بدون فراخوانی مدل | [28](28-smart-search-lexical.fa.md)، [29](29-smart-search-local-selection.fa.md) |

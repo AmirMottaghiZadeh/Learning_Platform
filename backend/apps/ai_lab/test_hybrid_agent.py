@@ -63,12 +63,15 @@ class HybridAgentTests(SimpleTestCase):
         self.assertEqual(result["parts"][0]["intent"],"drug_therapy")
         self.assertEqual(len(result["parts"][0]["items"]),2)
 
-    def test_unknown_citation_fails_before_spending_on_verification(self):
+    def test_an_invented_citation_is_dropped_without_failing_the_search(self):
         r=self.retriever([[reference(1)]])
         with patch.object(agent,"stream_chat",side_effect=[(tool(),{}),({"content":"پاسخ جعلی. [P999]"},{})]),patch.object(agent,"chat") as verify:
-            with self.assertRaisesMessage(ProviderError,"UNKNOWN_SOURCE_ID"):
-                agent.answer_hybrid("سؤال مرجع؟",[],None,retriever=r)
-            verify.assert_not_called()
+            result=agent.answer_hybrid("سؤال مرجع؟",[],None,retriever=r)
+        # An invented id must not crash the paid search; the unsupported claim
+        # is simply not shown and no source is cited.
+        self.assertEqual(result["parts"][0]["status"],"not_found")
+        self.assertEqual(result["parts"][0]["items"],[])
+        verify.assert_not_called()
 
     def test_missing_regimen_is_partial_and_never_a_complete_cached_answer(self):
         r=self.retriever([[reference(1)]])
@@ -146,13 +149,14 @@ class HybridAgentTests(SimpleTestCase):
         self.assertEqual(r.search.call_count,1)
         verify.assert_not_called()
 
-    def test_retired_source_cannot_be_cited_in_the_final_answer(self):
+    def test_retired_source_citation_is_never_shown(self):
         r=self.retriever([[reference(1)],[reference(2)]])
         messages=[tool(),tool("replacement",retain_source_ids=[]),{"content":"پاسخ با ارجاع حذف‌شده. [P1]"}]
         with patch.object(agent,"stream_chat",side_effect=[(v,{}) for v in messages]),patch.object(agent,"chat") as verify:
-            with self.assertRaisesMessage(ProviderError,"UNKNOWN_SOURCE_ID"):
-                agent.answer_hybrid("سؤال؟",[],None,retriever=r)
+            result=agent.answer_hybrid("سؤال؟",[],None,retriever=r)
         verify.assert_not_called()
+        self.assertEqual(result["parts"][0]["status"],"not_found")
+        self.assertEqual(result["parts"][0]["items"],[])
 
     def test_token_ceiling_cannot_admit_a_dose_without_its_attached_restriction(self):
         dose=replace(reference(10,"Original oral 10 mg daily."),ordinal=1)
@@ -184,3 +188,11 @@ class HybridAgentTests(SimpleTestCase):
         # An uncited sentence is not shown as an answer at all.
         self.assertEqual(agent.answer_blocks(blocks), [
             {"text_fa": "متن مدل.", "source_ids": ["P1"]}])
+
+    def test_a_leading_citation_and_a_markdown_heading_keep_their_sentences(self):
+        blocks, uncited = agent._claims(
+            "- [P1] داروی خط اول مطابق منبع.\n\n### عنوان\n\nمتن دوم. [P2]",
+            [reference(1), reference(2)])
+        self.assertEqual([(block["text"], block["source_ids"]) for block in blocks],
+                         [("داروی خط اول مطابق منبع.", ["P1"]), ("متن دوم.", ["P2"])])
+        self.assertFalse(uncited)

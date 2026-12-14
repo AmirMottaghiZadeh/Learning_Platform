@@ -130,11 +130,14 @@ class StructuredAgentTests(SimpleTestCase):
                 agent.answer_hybrid("عوارض دارو چیست؟",[],None,retriever=r)
         self.assertEqual(r.search.call_count,1)
 
-    def test_unknown_citations_never_reach_the_verifier(self):
+    def test_an_invented_citation_is_dropped_without_failing_the_search(self):
         r=self.retriever([reference(10,"Original adverse reactions with the source qualifications.")])
         with patch.object(scoped,"stream_chat",side_effect=[(self.plan(),{}),({"content":"پاسخ غیرمستند. [P999]"},{})]),patch.object(agent,"chat") as verify:
-            with self.assertRaisesMessage(ProviderError,"UNKNOWN_SOURCE_ID"):
-                agent.answer_hybrid("عوارض دارو چیست؟",[],None,retriever=r)
+            part=agent.answer_hybrid("عوارض دارو چیست؟",[],None,retriever=r)["parts"][0]
+        # One invented id must not crash the paid search; the claim is not
+        # shown and no source is cited.
+        self.assertEqual(part["status"],"not_found")
+        self.assertEqual(part["items"],[])
         verify.assert_not_called()
 
     def test_stated_case_facts_and_unknowns_reach_the_writer(self):
@@ -206,7 +209,9 @@ class StructuredAgentTests(SimpleTestCase):
         self.assertTrue(retriever.search.call_args.kwargs["question"].startswith(question))
         payload = json.loads(model.call_args.args[0][-1]["content"])
         self.assertEqual([row["text"] for row in payload["evidence"]["sources"]], [qualified.text])
-        self.assertEqual(result["parts"][0]["retrieval"]["budget_omitted_passages"], 0)
+        # The distractor is still ordered for the writer, so the fixed budget
+        # omits it instead of the population-specific evidence.
+        self.assertEqual(result["parts"][0]["retrieval"]["budget_omitted_passages"], 1)
         self.assertEqual(payload["question"], question)
 
     def test_general_regimen_does_not_close_a_population_specific_gap(self):
@@ -307,7 +312,7 @@ class StructuredAgentTests(SimpleTestCase):
         is told the automatic check did not complete."""
         p = reference(10, "Original adverse reactions with the source-defined qualifications.")
         r = self.retriever([p])
-        def verdicts(claims, passages):
+        def verdicts(claims, passages, *_):
             return ([{**claim, "verification": "unsupported"} for claim in claims],
                     {"enabled": True, "checked": len(claims), "unsupported": len(claims)})
         with patch.object(scoped, "stream_chat", side_effect=[
@@ -330,7 +335,7 @@ class StructuredAgentTests(SimpleTestCase):
             target={"screen": "uptodateArticle", "params": {"id": "20", "sectionId": "H2",
                     "searchAnchor": "utd-" + "c" * 32, "searchContentHash": "d" * 64}})
         r = self.retriever([first, second])
-        def verdicts(claims, passages):
+        def verdicts(claims, passages, *_):
             return ([{**claim, "verification": "supported" if claim["source_ids"] == ["P1"] else "unsupported"}
                      for claim in claims], {"enabled": True, "checked": len(claims), "unsupported": 1})
         with patch.object(scoped, "stream_chat", side_effect=[
@@ -340,3 +345,74 @@ class StructuredAgentTests(SimpleTestCase):
         self.assertEqual(part["retrieval"]["verification"]["dropped"], 1)
         self.assertEqual([item["quote"] for item in part["items"]], [first.text])
         self.assertIn(second.text, [item["quote"] for item in part["related_items"]])
+
+    def test_a_malformed_plan_is_retried_once_before_the_search_fails(self):
+        r = self.retriever([reference(10, "Original adverse reactions with the source-defined qualifications.")])
+        with patch.object(scoped, "stream_chat", side_effect=[
+                (tool(question_profile={"kind": "invented"}), {}), (self.plan(), {}),
+                ({"content": "عارضهٔ مستند. [P1]"}, {})]) as model, \
+                patch.object(agent, "chat", side_effect=approved):
+            part = agent.answer_hybrid("عوارض دارو چیست؟", [], None, retriever=r)["parts"][0]
+        self.assertEqual(model.call_count, 3)
+        self.assertEqual(part["status"], "answered")
+
+    def test_a_dose_paragraph_is_not_deleted_because_it_omits_the_constraint(self):
+        recommendation = replace(reference(1, "For pregnant patients we recommend Fixturemed."),
+                                 section="Pregnancy", heading_path=("Treatment", "Pregnancy"))
+        dose = replace(reference(2, "Oral: 200 mg twice daily."), title="Fixturemed: Drug information",
+                       section="Dosing", heading_path=("Dosing",))
+        value = profile(kind="disease_question", objectives=["drug_therapy"], regimen_requested=True,
+                        conditions=[{"name": "conditiony", "status": "reported"}],
+                        medications=[], findings=[], constraints=["pregnancy"])
+        ordered = scoped.ordered_evidence(
+            [dose, recommendation], "conditiony treatment pregnancy",
+            agent._requirements("درمان conditiony در بارداری", "drug_therapy", value),
+            "درمان conditiony در بارداری", question_profile=value, intent="drug_therapy",
+            lookup_kind="topic", audience="general")
+        self.assertIn(dose, ordered)
+
+    def test_a_dose_line_without_the_word_dose_counts_as_dose_evidence(self):
+        value = profile(kind="disease_question", objectives=["dose"], regimen_requested=True,
+                        conditions=[{"name": "conditiony", "status": "reported"}],
+                        medications=["Fixturemed"], findings=[], constraints=[])
+        line = replace(reference(10, "For ConditionY, oral 10 mg twice daily for 7 days."),
+                       title="Fixturemed: Drug information", heading_path=("Dosing", "ConditionY"))
+        self.assertNotIn("dose", scoped.missing_facets([line], value))
+        concentration = replace(reference(11, "For ConditionY, the solution contains 10 mg/mL."),
+                                title="Fixturemed: Drug information", heading_path=("Dosing", "ConditionY"))
+        self.assertIn("dose", scoped.missing_facets([concentration], value))
+
+    def test_the_planner_sees_candidate_titles_and_its_choice_reaches_retrieval(self):
+        r = self.retriever([reference(10, "Original adverse reactions with the source-defined qualifications.")])
+        r.article_candidates.return_value = [{"id": "20", "title": "Candidate article title"}]
+        plan = self.plan()
+        plan["tool_calls"][0]["function"]["arguments"] = json.dumps({
+            "query": "Fixturemed adverse effects", "lookup_kind": "drug",
+            "question_profile": profile(kind="drug_question", objectives=["adverse_effects"],
+                regimen_requested=False, conditions=[], findings=[], medications=["Fixturemed"],
+                focus="Adverse effects of Fixturemed"), "article_ids": ["20"]})
+        with patch.object(scoped, "stream_chat", side_effect=[
+                (plan, {}), ({"content": "عارضهٔ مستند. [P1]"}, {})]) as model, \
+                patch.object(agent, "chat", side_effect=approved):
+            agent.answer_hybrid("عوارض دارو چیست؟", [], None, retriever=r)
+        first = json.loads(model.call_args_list[0].args[0][-1]["content"])
+        self.assertEqual(first["candidate_articles"], [{"id": "20", "title": "Candidate article title"}])
+        self.assertEqual(r.search.call_args.kwargs["article_ids"], ["20"])
+
+    @override_settings(AI_LAB_HYBRID_MODEL_ROUND=True, AI_LAB_HYBRID_MODEL_ROUND_ARTICLES=2)
+    def test_one_model_round_reads_a_candidate_when_a_requested_aspect_is_missing(self):
+        p = reference(10, "Original adverse reactions with the source-defined qualifications.")
+        extra = reference(20, "Original monitoring schedule for this medication.")
+        r = self.retriever([p])
+        r.article_candidates.return_value = [{"id": "20", "title": "Monitoring article"}]
+        r.read_articles.return_value = [extra]
+        retrieve = {"role": "assistant", "content": None, "tool_calls": [{"id": "call_2", "type": "function",
+            "function": {"name": "retrieve_articles", "arguments": json.dumps({"article_ids": ["20"]})}}]}
+        with patch.object(scoped, "stream_chat", side_effect=[
+                (self.plan(objectives=["adverse_effects", "monitoring"]), {}), (retrieve, {}),
+                ({"content": "عارضه و پایش مطابق منبع. [P1] [P2]"}, {})]) as model, \
+                patch.object(agent, "chat", side_effect=approved):
+            part = agent.answer_hybrid("عارضه و پایش دارو چیست؟", [], None, retriever=r)["parts"][0]
+        self.assertEqual(model.call_count, 3)
+        r.read_articles.assert_called_once()
+        self.assertIn(extra.text, [item["quote"] for item in part["items"]])

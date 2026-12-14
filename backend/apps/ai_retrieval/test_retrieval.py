@@ -83,7 +83,7 @@ class HybridRetrievalTests(TestCase):
 
     @override_settings(AI_LAB_HYBRID_TOP_K=1, AI_LAB_RERANK_ENABLED=True)
     def test_a_supplement_search_skips_rerank_and_media(self):
-        def fake_rerank(question, rows, *, limit):
+        def fake_rerank(question, rows, *, limit, **_):
             return rows[:limit], {"reranked": False}
 
         with patch("apps.ai_retrieval.rerank.rerank", side_effect=fake_rerank) as reranked, \
@@ -128,7 +128,9 @@ class HybridRetrievalTests(TestCase):
             _,audit=self.retriever().search("scoped synonym",audience="pediatric",intent="dose")
         ranked=[q["sql"] for q in queries if "ts_rank" in q["sql"]]
         self.assertTrue(ranked)
-        self.assertTrue(all("source_id" in sql and "3851" in sql for sql in ranked))
+        # The scope is a ranking prior, not a lexical filter: the initial topic
+        # search ranks the whole corpus, while the alias still binds its root.
+        self.assertTrue(any("3851" not in sql for sql in ranked))
         self.assertEqual(audit["scope"]["roots"],["3851"])
         self.assertFalse(audit["scope"]["initial_fallback"])
 
@@ -423,8 +425,39 @@ class HybridRetrievalTests(TestCase):
             passages, audit = retriever.search(query, question="دارودرمانی زونا در بارداری",
                                                intent="drug_therapy", question_profile=profile)
         semantic.assert_called_once_with(query, "general")
-        self.assertEqual(audit["scope"]["roots"], ["3852"])
+        # The tag missed the right article; the global shortlist recovered it
+        # alongside the tagged article instead of replacing one with the other.
+        self.assertIn("3852", audit["scope"]["roots"])
         self.assertTrue(any("population-specific" in p.text for p in passages))
         roots = retriever._choose_roots(["3852", "3851"], "herpes zoster nerve blocks", "general",
                                          "topic", "drug_therapy", profile)
         self.assertEqual(roots, ["3851"])
+
+    def test_a_synonym_titled_article_outside_the_tag_is_still_retrieved(self):
+        self.write_article("3851", fixtures.html("Overview", "Hypertension overview source paragraph."),
+                           title="Hypertension")
+        self.write_article("3852", fixtures.html("Treatment",
+                           "Hemorrhagic stroke treatment and blood pressure management source paragraph."),
+                           title="Intracerebral hemorrhage")
+        self.build_reference(force=True)
+        call_command("build_hybrid_index", stdout=StringIO())
+        self.generation = RetrievalGeneration.objects.latest("created_at")
+        tag = SearchConcept.objects.create(generation=self.generation, source_id="htn", topic_lists=["3851", "", "", ""])
+        SearchAlias.objects.create(generation=self.generation, concept=tag, alias="hypertension", weight=100)
+        passages, audit = self.retriever().search("hypertension hemorrhagic stroke treatment", intent="treatment")
+        # The alias only lists the hypertension chapter, and the correct
+        # article's title says "hemorrhage", not "stroke". The global shortlist
+        # must still reach it instead of searching three hypertension roots.
+        self.assertIn("3852", audit["scope"]["roots"])
+        self.assertIn("3852", {p.article_id for p in passages})
+
+    def test_read_articles_returns_paragraphs_from_the_chosen_candidate_only(self):
+        self.write_article("3852", fixtures.html("Monitoring",
+                           "ConditionY monitoring interval is original source content."), title="Monitoring reference")
+        self.build_reference(force=True)
+        call_command("build_hybrid_index", stdout=StringIO())
+        self.generation = RetrievalGeneration.objects.latest("created_at")
+        passages = self.retriever().read_articles(["3852"], "ConditionY monitoring",
+                                                  question="پایش ConditionY")
+        self.assertTrue(passages)
+        self.assertEqual({p.article_id for p in passages}, {"3852"})

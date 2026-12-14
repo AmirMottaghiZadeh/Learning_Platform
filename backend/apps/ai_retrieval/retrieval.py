@@ -49,6 +49,12 @@ def reciprocal_rank_fusion(rankings):
     return scores
 
 
+# Fused scores are normalized to the best candidate; a prior may add at most
+# this fraction of that score. The old raw +0.02 scope bonus was larger than a
+# whole channel's top hit, so a wrong scope outvoted the global vector rank.
+PRIORITY_SCALE = 0.6
+
+
 def concept_terms(query, intent):
     hints = set(lexical.tokens(lexical.HINTS.get(intent, "")))
     generic = {"major", "important", "significant", "common", "first", "second", "third", "line",
@@ -120,7 +126,7 @@ class HybridRetriever:
             return True
         return self.scope.follow(parent, target, limit=max(1, settings.AI_LAB_SOURCE_CONTEXT_LINKED_ARTICLES), kind=kind)
 
-    def _choose_roots(self, identifiers, query, audience, lookup_kind, intent, profile, *, groups=()):
+    def _choose_roots(self, identifiers, query, audience, lookup_kind, intent, profile, *, groups=(), limit=None, preferred=()):
         rows = list(ReferenceArticle.objects.filter(generation_id=self.generation.source_generation,
             source_id__in=list(dict.fromkeys(identifiers))[:200], is_directory=False).only(
                 "source_id", "title", "content_hash", "related_topics", "is_directory", "generation_id"))
@@ -131,6 +137,8 @@ class HybridRetriever:
         entities = [words for words in entities if words]
         context = query_context(query, lookup_kind=lookup_kind, audience=audience,
                                 intent=intent, question_profile=profile)
+        preferred = set(preferred)
+
         def rank(article):
             words = set(lexical.tokens(article.title))
             drug = "drug information" in article.title.lower()
@@ -139,8 +147,11 @@ class HybridRetriever:
             # A word such as "sequence", "monitoring" or "prevention" must
             # not outweigh the actual condition/drug in a tagged title.
             overlap = [len(words & entity)/len(entity) for entity in entities]
+            # Population/drug gates stay hard; the planner's own choice breaks
+            # the tie only among articles that pass them.
             return (lookup_kind == "drug" and not drug, lookup_kind == "drug" and not exact_drug,
                 audience == "pediatric" and not pediatric, audience in {"adult", "general"} and pediatric,
+                article.source_id not in preferred,
                 -max(overlap, default=0), -sum(overlap),
                 -lexical.therapy_title_fit(article.title, context),
                 -len(lexical.matching_constraints(article.title, context)),
@@ -159,7 +170,7 @@ class HybridRetriever:
                 existing = {row.source_id for row in rows}
                 rows.extend(row for row in extra if row.source_id not in existing)
         rows.sort(key=rank)
-        limit = max(1, settings.AI_LAB_SOURCE_CONTEXT_START_ARTICLES)
+        limit = max(1, limit or settings.AI_LAB_SOURCE_CONTEXT_START_ARTICLES)
         chosen = []
         def take(article):
             if len(chosen) >= limit or article.source_id in chosen or not self.permitted(article.source_id):
@@ -188,7 +199,108 @@ class HybridRetriever:
             take(article)
         return chosen
 
-    def _bind_scope(self, query, audience, intent, lookup_kind, profile):
+    def article_shortlist(self, identifiers, query, audience, intent, lookup_kind, profile):
+        """Union of alias tags, global lexical hits and condition titles.
+
+        A tag catalog cannot see a synonym-titled article ("Intracerebral
+        hemorrhage" for "hemorrhagic stroke"), and a title-word rank alone
+        buries it. The shortlist is the union; ``_choose_roots`` ranks it. Scope
+        is then a prior and an expansion start point, never a three-article
+        filter that makes every other article unreachable.
+        """
+        if lookup_kind == "drug" or not settings.AI_LAB_TAG_SCOPED_SEARCH:
+            return list(dict.fromkeys(identifiers))
+        if connections[indexing.alias()].vendor != "postgresql":
+            # lexical_ids raises HYBRID_REQUIRES_POSTGRESQL with a clear code;
+            # the shortlist must not fail first with a backend error.
+            return list(dict.fromkeys(identifiers))
+        result = list(dict.fromkeys(identifiers))
+        base = SearchChunk.objects.filter(generation=self.generation)
+        if audience in {"adult", "pediatric"}:
+            base = base.exclude(audience="pediatric" if audience == "adult" else "adult")
+        limit = max(20, settings.AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES * 4)
+
+        def ranked(expression):
+            return list(base.filter(search_document=expression).annotate(score=SearchRank(
+                F("search_document"), expression)).order_by("-score", "pk")
+                .values_list("source_id", flat=True)[:limit])
+
+        hits = ranked(SearchQuery(query, config="english", search_type="websearch"))
+        terms = concept_terms(query, intent)
+        shortlist = settings.AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES
+        if len(hits) < shortlist and terms:
+            hits.extend(ranked(reduce(operator.and_, [SearchQuery(word, config="english") for word in terms])))
+        if len(hits) < shortlist and len(terms) > 1:
+            # An article covering one entity of a multi-entity question must
+            # still enter the shortlist. A strict AND over every word excludes
+            # exactly the synonym-titled chapter this shortlist exists for.
+            hits.extend(ranked(reduce(operator.or_, [SearchQuery(word, config="english") for word in terms])))
+        result.extend(hits)
+        conditions = [row["name"] for row in (profile or {}).get("conditions", ())
+                      if row.get("status") != "excluded"]
+        if conditions:
+            title_filter = reduce(operator.or_, (Q(title__icontains=name) for name in conditions))
+            result.extend(ReferenceArticle.objects.filter(title_filter,
+                generation_id=self.generation.source_generation, is_directory=False
+            ).order_by(Length("title"), "source_id").values_list("source_id", flat=True)[:40])
+        return list(dict.fromkeys(result))
+
+    def article_candidates(self, query, *, audience="general", intent="general", lookup_kind="topic",
+                           profile=None, limit=None):
+        """Titles the planner may choose from, before any scope is bound.
+
+        It uses the same union as the scope shortlist but never binds the scope,
+        so the planning call and the retrieval call share one deterministic
+        catalog view. No embedding and no model call happen here.
+        """
+        if not isinstance(query, str) or not query.strip():
+            return []
+        query = query.strip()
+        limit = max(1, min(60, limit or settings.AI_LAB_PLAN_CANDIDATE_ARTICLES))
+        catalog = self.catalog_ids(query, audience, intent, lookup_kind, profile)
+        identifiers = self.article_shortlist(catalog, query, audience, intent, lookup_kind, profile)
+        roots = self._choose_roots(identifiers, query, audience, lookup_kind, intent, profile,
+                                   groups=getattr(self, "_catalog_groups", ()), limit=limit)
+        rows = {row.source_id: row for row in ReferenceArticle.objects.filter(
+            generation_id=self.generation.source_generation, source_id__in=roots, is_directory=False)}
+        return [{"id": identifier, "title": rows[identifier].title} for identifier in roots if identifier in rows]
+
+    def read_articles(self, identifiers, query, *, audience="general", intent="general",
+                      question="", question_profile=None, limit=None):
+        """Read the best chunks of specific articles without a new scope or embedding.
+
+        Used by the one optional model-chosen round: the article was already in
+        the candidate list, so only its paragraphs are read. Entitlement and
+        source freshness checks still apply.
+        """
+        self.validate()
+        ids = [identifier for identifier in dict.fromkeys(identifiers) if self.permitted(identifier)][:6]
+        if not ids:
+            return []
+        base = SearchChunk.objects.filter(generation=self.generation, source_id__in=ids)
+        if audience in {"adult", "pediatric"}:
+            base = base.exclude(audience="pediatric" if audience == "adult" else "adult")
+        count = max(1, limit or settings.AI_LAB_HYBRID_TOP_K)
+        expression = SearchQuery(query, config="english", search_type="websearch")
+        rows = list(base.filter(search_document=expression).annotate(score=SearchRank(
+            F("search_document"), expression)).order_by("-score", "pk")[:count])
+        if not rows:
+            rows = list(base.order_by("source_id", "ordinal")[:count])
+        chosen, per_article = [], {}
+        for row in rows:
+            if per_article.get(row.source_id, 0) >= 3:
+                continue
+            per_article[row.source_id] = per_article.get(row.source_id, 0) + 1
+            chosen.append(row)
+            if len(chosen) >= count:
+                break
+        passages = self.passages(chosen)
+        focused, _ = evidence.focus_passages(passages, question or query, query, lookup_kind="topic",
+            audience=audience, intent=intent, question_profile=question_profile)
+        self.validate()
+        return focused
+
+    def _bind_scope(self, query, audience, intent, lookup_kind, profile, *, preferred=()):
         if self.scope.established:
             return
         if lookup_kind == "drug":
@@ -196,11 +308,16 @@ class HybridRetriever:
                 if self.permitted(identifier):
                     self.scope.bind([identifier])
                     return
-        identifiers = self.catalog_ids(query, audience, intent, lookup_kind, profile)
+        catalog = self.catalog_ids(query, audience, intent, lookup_kind, profile)
+        # No exact alias is still a fallback scope, even when the global
+        # shortlist finds the article: the rebind rule keys off this flag.
+        fallback = not catalog and settings.AI_LAB_INITIAL_SEARCH_FALLBACK
+        identifiers = self.article_shortlist([*preferred, *catalog], query, audience, intent, lookup_kind, profile)
         roots = self._choose_roots(identifiers, query, audience, lookup_kind, intent, profile,
-                                   groups=getattr(self, "_catalog_groups", ()))
-        fallback = not roots and settings.AI_LAB_INITIAL_SEARCH_FALLBACK
-        if fallback:
+                                   groups=getattr(self, "_catalog_groups", ()),
+                                   limit=settings.AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES,
+                                   preferred=preferred)
+        if fallback and not roots:
             # Cheap title metadata first. Never OR/rank the complete paragraph corpus.
             terms = concept_terms(query, intent)
             terms = sorted(set(terms), key=lambda word: -len(word))[:4]
@@ -208,7 +325,9 @@ class HybridRetriever:
             identifiers = list(ReferenceArticle.objects.filter(title_filter,
                 generation_id=self.generation.source_generation, is_directory=False)
                 .values_list("source_id", flat=True)[:120])
-            roots = self._choose_roots(identifiers, query, audience, lookup_kind, intent, profile)
+            roots = self._choose_roots(identifiers, query, audience, lookup_kind, intent, profile,
+                                       limit=settings.AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES,
+                                       preferred=preferred)
             if not roots:
                 expression = SearchQuery(query, config="english", search_type="websearch")
                 base = SearchChunk.objects.filter(generation=self.generation, search_document=expression)
@@ -221,7 +340,9 @@ class HybridRetriever:
                         ids, _ = pool.submit(copy_context().run, self.semantic_ids, query, audience).result()
                     rows = dict(SearchChunk.objects.filter(pk__in=ids).values_list("pk", "source_id"))
                     identifiers = [rows[i] for i in ids if i in rows]
-                roots = self._choose_roots(identifiers, query, audience, lookup_kind, intent, profile)
+                roots = self._choose_roots(identifiers, query, audience, lookup_kind, intent, profile,
+                                           limit=settings.AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES,
+                                           preferred=preferred)
         self.scope.bind(roots, fallback=fallback)
 
     def fuzzy_aliases(self, phrase, *, limit=2, candidates=2000):
@@ -337,7 +458,12 @@ class HybridRetriever:
                 .annotate(brand_path=Cast("heading_path", TextField()))
                 .exclude(Q(heading__iregex=BRAND_DB_PATTERN) | Q(brand_path__iregex=BRAND_DB_PATTERN)))
         scoped = settings.AI_LAB_TAG_SCOPED_SEARCH and self.scope.established
-        if scoped:
+        # A follow-up refines the evidence already established, and a specific
+        # drug lookup reads its own monograph. The first topic search is global:
+        # the scope is a ranking prior, not a filter that hides every article
+        # outside three roots from lexical retrieval.
+        refine = scoped and (self.search_count > 1 or lookup_kind == "drug")
+        if refine:
             base = base.filter(source_id__in=self.scope.ids)
         excluded = "adult" if audience == "pediatric" else "pediatric" if audience == "adult" else None
         if excluded:
@@ -488,7 +614,8 @@ class HybridRetriever:
                 identifiers = list(ReferenceArticle.objects.filter(
                     title_filter, generation_id=self.generation.source_generation, is_directory=False
                 ).values_list("source_id", flat=True)[:120])
-        roots = self._choose_roots(identifiers, query, audience, lookup_kind, intent, question_profile) if identifiers else []
+        roots = self._choose_roots(identifiers, query, audience, lookup_kind, intent, question_profile,
+                                   limit=settings.AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES) if identifiers else []
         if not roots:
             # Keep the empty scope established so the caller returns a clean miss.
             self.scope = SourceScope()
@@ -505,7 +632,7 @@ class HybridRetriever:
         self._label_cache.clear()
         return True
 
-    def search(self, query, *, lookup_kind="topic", audience="general", intent="general", keywords=(), question=None, question_profile=None, supplement=False, on_candidates=None, _rebinding=False):
+    def search(self, query, *, lookup_kind="topic", audience="general", intent="general", keywords=(), question=None, question_profile=None, supplement=False, on_candidates=None, article_ids=(), _rebinding=False):
         from . import media
 
         self.validate()
@@ -519,7 +646,8 @@ class HybridRetriever:
             query = query_text(query)
             with telemetry.operation("scope_bind"):
                 self._bind_scope(media.catalog_query(query) if media.requested(question or query) else query,
-                                 audience, intent, lookup_kind, question_profile)
+                                 audience, intent, lookup_kind, question_profile,
+                                 preferred=tuple(article_ids) if not self.scope.established else ())
         followup = self.search_count > 0 and not _rebinding
         self.search_count += 1
         if settings.AI_LAB_TAG_SCOPED_SEARCH and not self.scope.ids:
@@ -576,6 +704,11 @@ class HybridRetriever:
             except Exception:
                 pass
         scores = reciprocal_rank_fusion([lexical_ids, semantic, curated])
+        top_score = max(scores.values(), default=0.0)
+        if top_score:
+            # Normalize the fusion so the prior is a tie-breaker on the same
+            # scale as a channel rank instead of a hidden second ranking.
+            scores = {identifier: value / top_score for identifier, value in scores.items()}
         with telemetry.operation("candidate_fetch"):
             candidates = list(SearchChunk.objects.filter(pk__in=list(scores), generation=self.generation))
         if lookup_kind == "drug" and intent in {"dose", "renal_dose"}:
@@ -618,7 +751,7 @@ class HybridRetriever:
             if intent in {"dose", "renal_dose"}:
                 priority += min(7,lexical.regimen_score(row.text,row.heading))*.001
             line = lexical.initial_match(row.heading_path or (row.heading,), row.text) if context.initial_only else 0
-            return -line, -(scores[row.pk] + priority), str(row.pk)
+            return -line, -(scores[row.pk] + priority * PRIORITY_SCALE), str(row.pk)
         with telemetry.operation("candidate_rank"):
             candidates.sort(key=rank)
         rerank_audit = {"reranked": False}
@@ -626,7 +759,7 @@ class HybridRetriever:
                 and len(candidates) > settings.AI_LAB_HYBRID_TOP_K):
             from . import rerank
             candidates, rerank_audit = rerank.rerank(
-                question or query, candidates,
+                question or query, candidates, profile=question_profile,
                 limit=max(settings.AI_LAB_HYBRID_TOP_K * 2, settings.AI_LAB_RERANK_CANDIDATES))
         diverse, overflow, section_counts = [], [], {}
         for row in candidates:
@@ -703,14 +836,25 @@ class HybridRetriever:
             passages, focus = evidence.focus_passages(expanded, question or query, query, regimen_roles=regimen_roles,
                 lookup_kind=lookup_kind, audience=audience, intent=intent, keywords=keywords, question_profile=question_profile)
         if original_evidence:
-            passages = evidence.retain_with_context(expanded, original_evidence | {p.id for p in passages})
+            # The first focus pass is a ranking hint, not a second opinion that
+            # may delete the seeds. Keep the seeds that survived, plus any seed
+            # carrying a recommendation or a dose: those are what the answer is
+            # built from, and the second pass cannot see the roles the first one
+            # scored. An unrelated seed is no longer forced back in.
+            survivors = {p.id for p in passages}
+            strong = {p.id for p in expanded if p.id in original_evidence and (
+                evidence.RECOMMENDATION.search(p.text) or evidence.DOSE_NUMBER.search(p.text))}
+            passages = evidence.retain_with_context(expanded, survivors | strong)
             focus.update(selected_passages=len(passages), selected_text_tokens=sum(token_count(p.text) for p in passages))
             if intent in {"treatment", "drug_therapy", "dose", "renal_dose"}:
-                core = [p for p in passages if p.id in original_evidence]
-                additional = [p for p in passages if p.id not in original_evidence]
-                additional.sort(key=lambda p:(not bool(evidence.DOSE_NUMBER.search(p.text)),
-                    -lexical.regimen_score(p.text,p.section)))
-                passages = core + additional
+                # The writer's budget fills in this order, so the paragraph that
+                # states the recommendation and the one that carries the dose
+                # precede generic background from the same article.
+                passages = sorted(passages, key=lambda p: (
+                    not bool(evidence.RECOMMENDATION.search(p.text)),
+                    not bool(evidence.DOSE_NUMBER.search(p.text)),
+                    p.id not in original_evidence,
+                    -lexical.regimen_score(p.text, p.section)))
         media_count=0
         explicit_media = media.requested(question or query)
         text_articles = {p.article_id for p in passages if not p.media}

@@ -273,7 +273,7 @@ class Command(BaseCommand):
             raise provider.ProviderError("INVALID_SEARCH_TOOL_ARGUMENTS")
         profile = question_profile.for_question(profile, question)
         arguments.pop("retain_source_ids", None)
-        query = persian.augment(query_text(arguments.pop("query")), analysis)
+        query = persian.augment(query_text(arguments.pop("query")), analysis, question)
         name = monographs.bare_name(question)
         if name and not history:
             query, profile = name, monographs.general_profile(name)
@@ -281,6 +281,7 @@ class Command(BaseCommand):
         elif name and profile["kind"] == "drug_question":
             query, profile = name, {**profile, "medications": [name]}
             arguments["lookup_kind"] = "drug"
+        profile = persian.normalize_profile(profile)
         for qualifier in profile["constraints"]:
             phrase = query_text(qualifier)
             if (phrase and not lexical.scope_words(phrase) <= lexical.scope_words(query)

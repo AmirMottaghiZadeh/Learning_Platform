@@ -28,7 +28,10 @@ class EvidenceFocusTests(SimpleTestCase):
         selected,audit=self.focus(rows)
         self.assertEqual({p.id for p in selected},{"P1","P2","P3"})
         self.assertEqual(audit["duplicate_passages"],1)
-        self.assertEqual(audit["off_scope_passages"],1)
+        # A background heading is ranked down, not filtered out; the definition
+        # is still pruned by its low score.
+        self.assertEqual(audit["off_scope_passages"],0)
+        self.assertNotIn("P4", {p.id for p in selected})
         self.assertLess(audit["selected_text_tokens"],audit["input_text_tokens"])
         self.assertEqual(selected[1].text,regimen.text)
         self.assertEqual(selected[1].target,regimen.target)
@@ -110,6 +113,13 @@ class EvidenceFocusTests(SimpleTestCase):
         dose=paragraph(2,"Fixturemed: oral 10 mg daily.",heading="Dosing")
         selected,_=focus_passages([adverse,dose],"عارضهٔ دارودرمانی با Fixturemed چیست؟","Fixturemed adverse effects",intent="adverse_effects")
         self.assertEqual(selected,[adverse])
+
+    def test_a_combined_diagnosis_and_management_heading_is_not_deleted(self):
+        row = paragraph(1, "We recommend the source-defined treatment for this condition.",
+                        heading="Diagnosis and management")
+        selected, audit = focus_passages([row], "درمان این بیماری چیست؟", "Condition treatment", intent="treatment")
+        self.assertEqual(selected, [row])
+        self.assertEqual(audit["off_scope_passages"], 0)
 
     @override_settings(AI_LAB_HYBRID_EVIDENCE_MAX_PASSAGES=2)
     def test_unrelated_numeric_doses_do_not_take_all_slots_from_the_requested_population(self):

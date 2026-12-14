@@ -33,7 +33,7 @@ INTENTS = {
     "indications": (r"موارد مصرف|اندیکاسیون|indications?", r"use:|uses|indications?|approved"),
     "monitoring": (r"پایش|پیگیری|monitor|follow.up", r"monitor|follow.up|assess.*response"),
     "dose": (r"دوز|مقدار مصرف|dosing|dosage|\bdose\b", r"dosing|dosage|administration|\bdose\b"),
-    "comparison": (r"تفاوت|مقایسه|comparison|compare|versus", r"comparison|comparative|versus|selection|choosing"),
+    "comparison": (r"تفاوت|مقایسه|comparison|compare|versus", r"comparison|comparative|compared (?:with|to)|versus|\bvs\b|better than|superior to|more effective|less effective|preferred over|selection|choosing"),
     "prevention": (r"پیشگیری|prevent", r"prevent|prophylaxis"),
     "drug_therapy": (r"دارودرمانی|دارو درمانی|درمان دارویی|drug therapy|pharmacotherap", r"pharmacologic|pharmacotherap|drug therapy|medication|drug treatment"),
     "treatment": (r"درمان|treat|management|therapy", r"treatment|management|therapy|therapies|recommendations|suggested approach"),

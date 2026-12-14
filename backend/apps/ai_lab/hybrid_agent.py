@@ -6,7 +6,7 @@ from django.core.cache import caches
 from django.utils.crypto import salted_hmac
 
 from django.conf import settings
-from . import lexical, monographs, question_profile, telemetry, verify
+from . import lexical, monographs, persian, question_profile, telemetry, verify
 from .provider import ProviderError
 from .transport_pool import pooled
 from .streaming import stream_chat
@@ -125,7 +125,7 @@ def _arguments(call):
         value = json.loads(call["function"]["arguments"])
     except (ValueError,KeyError,TypeError):
         raise ProviderError("INVALID_SEARCH_TOOL_ARGUMENTS") from None
-    if not isinstance(value,dict) or set(value)-{"query","lookup_kind","audience","intent","keywords","retain_source_ids","question_profile"}:
+    if not isinstance(value,dict) or set(value)-{"query","lookup_kind","audience","intent","keywords","retain_source_ids","question_profile","article_ids"}:
         raise ProviderError("INVALID_SEARCH_TOOL_ARGUMENTS")
     query = value.get("query")
     if not isinstance(query,str) or not 2<=len(query.strip())<=240 or re.search(r"sk-[A-Za-z0-9_-]{16,}",query):
@@ -144,19 +144,25 @@ def _arguments(call):
             or len(set(s for s in retained if isinstance(s,str)))!=len(retained)
             or any(not isinstance(s,str) or not re.fullmatch(r"P[1-9][0-9]*",s) for s in retained)):
         raise ProviderError("INVALID_SEARCH_TOOL_ARGUMENTS")
+    articles = value.get("article_ids")
+    if "article_ids" in value and (not isinstance(articles,list) or len(articles)>8
+            or len(set(articles))!=len(articles)
+            or any(not isinstance(s,str) or not re.fullmatch(r"[0-9]{1,32}",s) for s in articles)):
+        raise ProviderError("INVALID_SEARCH_TOOL_ARGUMENTS")
     value["query"] = query.strip()
     if "question_profile" in value:
         value["question_profile"] = question_profile.validate(value["question_profile"])
     return value
 
 
-def _plan_key(question, history, request, generation, lexicon=""):
+def _plan_key(question, history, request, generation, lexicon="", candidates=()):
     user = getattr(request, "user", None)
     if not user or settings.AI_LAB_PLAN_CACHE_TTL_SECONDS <= 0:
         return None
     from .response_cache import code_signature
     return "hybrid-plan:" + salted_hmac("hybrid-private-plan", json.dumps([
         str(user.pk), question_key(question), [question_key(q) for q in history], question_key(lexicon),
+        [str(row.get("id", "")) for row in candidates],
         str(generation.pk), settings.AI_LAB_MODEL, settings.AI_LAB_BASE_URL,
         settings.AI_LAB_REASONING_EFFORT, settings.AI_LAB_LUNA_REASONING_EFFORT, code_signature()], ensure_ascii=False)).hexdigest()
 
@@ -202,24 +208,39 @@ def _claims(text, passages):
     citation = re.compile(r"(?:\[(?:P\d+[\s,،;؛]*)+\]\s*)+([.!?؟])?")
     result, uncited = [], False
     for paragraph in re.split(r"\n\s*\n|\n(?=\s*(?:[-*•]|[0-9۰-۹]+[.)])\s)",text.strip()):
-        offset = 0
+        offset, leading = 0, []
         for match in citation.finditer(paragraph):
             segment = paragraph[offset:match.start()].strip()
+            # A markdown bullet or heading marker before the citation is not a
+            # sentence; it belongs to the text that follows the citation.
+            if segment and re.fullmatch(r"[#>*•\-\d۰-۹\s.)]*", segment):
+                segment = ""
             offset = match.end()
             identifiers = list(dict.fromkeys(re.findall(r"\bP\d+\b", match[0])))
-            for identifier in identifiers:
-                if identifier not in known:
-                    raise ProviderError("UNKNOWN_SOURCE_ID")
+            # An invented id must not fail the whole answer. Keep the real
+            # citations; a claim with none left is not shown at all.
+            identifiers = [identifier for identifier in identifiers if identifier in known]
+            if not identifiers:
+                uncited = True
+                leading = []
+                continue
             if not segment:
+                # A citation that precedes its sentence ("- [P1] ...") still
+                # belongs to the following text.
+                leading = list(dict.fromkeys([*leading, *identifiers]))
                 continue
             if match[1] and segment[-1] not in ".!?؟":
                 segment += match[1]
-            result.append({"text": segment, "source_ids": identifiers})
+            result.append({"text": segment, "source_ids": list(dict.fromkeys([*leading, *identifiers]))})
+            leading = []
         tail = paragraph[offset:].strip()
-        if tail and passages:
-            # A sentence with no source is not an answer.  It is dropped rather
-            # than shown to the reader or attributed to a neighbouring passage.
-            uncited = True
+        if tail and not re.fullmatch(r"#{1,6}\s.*", tail):
+            if leading:
+                result.append({"text": tail, "source_ids": leading})
+            elif passages:
+                # A sentence with no source is not an answer.  It is dropped
+                # rather than shown to the reader or attributed to a neighbouring passage.
+                uncited = True
     return result, uncited
 
 
@@ -421,6 +442,9 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                     profile = {**profile, "medications": [name]}
                     arguments.update(query=name, lookup_kind="drug")
                 if profile is not None:
+                    # The planner may write a Persian condition or drug name;
+                    # every downstream matcher reads English source text.
+                    profile = persian.normalize_profile(profile)
                     arguments["intent"] = profile["objectives"][0]
                     if set(profile["objectives"]) & {"emergency_care","diagnosis","differential"}:
                         arguments["lookup_kind"] = "topic"
@@ -510,7 +534,7 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
         claims,uncited=_claims(raw_answer,list(evidence.values()))
         if claims and not re.search(r"[\u0600-\u06ff]", raw_answer):
             raise ProviderError("INVALID_MODEL_OUTPUT")
-        claims,verification=verify.verify_claims(claims,evidence)
+        claims,verification=verify.verify_claims(claims,evidence,original)
         kept=[claim for claim in claims if claim.get("verification")!="unsupported"]
         verification["dropped"]=len(claims)-len(kept)
         check_cancelled()

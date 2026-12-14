@@ -72,8 +72,8 @@ def plan(question, history, model, stages):
                 or audience not in ("general", "adult", "pediatric", "patient")
                 or (number is not None and (type(number) is not int or not 0 < number < 10000))):
             raise ProviderError("INVALID_MODEL_OUTPUT")
-        spec = dict(kind=kind, query=persian.augment(query.strip(), analysis)[:240],
-                    catalog=persian.augment(catalog.strip(), analysis)[:140],
+        spec = dict(kind=kind, query=persian.augment(query.strip(), analysis, question)[:240],
+                    catalog=persian.augment(catalog.strip(), analysis, question)[:140],
                     audience=audience, number=number)
         if spec not in specs:
             specs.append(spec)

@@ -393,7 +393,10 @@ export function AiLabScreen() {
         const citations = turn.result?.parts.flatMap((part) => [
           ...part.items,
           ...(part.related_items ?? []).filter((item) => item.media?.length),
-          ...(part.status === "not_found" ? (part.related_items ?? []).filter((item) => !item.media?.length).slice(0, 3) : []),
+          // Checked original paragraphs the writer did not cite stay visible as
+          // sources: an article that was read must not disappear because one
+          // sentence failed the automatic check.
+          ...(part.related_items ?? []).filter((item) => !item.media?.length).slice(0, 12),
         ])
           ?? (turn.status === "running" ? (turn.findings ?? []).map((finding) => finding.citation) : []);
         const resourcesOnly = !!turn.result?.parts.length && turn.result.parts.every((p) => p.result_type === "resources");

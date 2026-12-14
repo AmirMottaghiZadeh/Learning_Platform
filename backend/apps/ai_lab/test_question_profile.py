@@ -83,6 +83,15 @@ class ProfileValidationTests(SimpleTestCase):
         for goals in (["dose"], ["renal_dose"], ["drug_therapy"]):
             self.assertIn("drug_regimen", profiles.requirements(profile(objectives=goals,regimen_requested=False)))
 
+    def test_an_explicit_non_regimen_treatment_question_is_not_forced_into_dosing(self):
+        # A nonpharmacologic or surgical treatment question is a treatment
+        # question, but the planner's explicit "no regimen" is authoritative.
+        value = profile(kind="disease_question", objectives=["treatment"], regimen_requested=False,
+                        conditions=[{"name": "conditiony", "status": "reported"}],
+                        medications=[], findings=[], constraints=[])
+        self.assertFalse(value["regimen_requested"])
+        self.assertNotIn("drug_regimen", profiles.requirements(value))
+
     def test_relationship_question_requires_relationship_support_not_independent_monographs(self):
         for kind in ("drug_disease", "drug_interaction"):
             value = profile(kind=kind, objectives=["contraindications", "interaction"])

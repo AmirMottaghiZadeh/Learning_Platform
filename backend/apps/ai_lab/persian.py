@@ -25,6 +25,12 @@ _RESOLVED = {}
 LEXICON_CACHE_VERSION = 1
 _ASCII = re.compile(r"[A-Za-z]")
 _POPULATIONS = {"pediatric", "neonate", "adult", "geriatric", "pregnancy", "lactation", "patient", "prehospital"}
+# A lexicon reading below this confidence is a guess; it may guide the planner
+# but it must never be injected into the English query as a fact.
+AUGMENT_MIN_SCORE = 0.8
+# Persian negation follows the noun ("دیابت ندارد") or precedes it ("بدون دیابت").
+_NEGATION_AFTER = re.compile(r"^(?:را\s+)?(?:ندارد|ندارند|نداشت|نداشتند|نیست|نیستند|نبود|نمی\s*باشد|منفی|رد)\b")
+_NEGATION_BEFORE = re.compile(r"(?:بدون|عدم|فقدان|فاقد)\s*$")
 # An intent that changes what part of an article is evidence.  The hint is the
 # same vocabulary the lexical scorer already understands.
 _INTENT_HINTS = {
@@ -221,6 +227,93 @@ def _label(lex, key):
     return ""
 
 
+def negated(question, phrase):
+    """True when the Persian surface form is negated in the question.
+
+    Retrieval hints are appended to an English query, so a negated entity must
+    not become a positive search term ("دیابت ندارد" is not a diabetes lookup).
+    This is a surface heuristic on the original wording, never a clinical fact.
+    """
+    if not isinstance(question, str) or not isinstance(phrase, str):
+        return False
+    text, surface = search_concepts.normalize(question), search_concepts.normalize(phrase)
+    if not surface:
+        return False
+    start = text.find(surface)
+    if start < 0:
+        return False
+    after = text[start + len(surface):].strip()
+    before = text[:start].rstrip()
+    return bool(_NEGATION_AFTER.match(after) or _NEGATION_BEFORE.search(before))
+
+
+def english_terms(name):
+    """Canonical English labels for one entity name; ASCII names pass through.
+
+    A planner may write a Persian condition or medication into the profile.
+    Every downstream stage (regimen attribution, the monograph dose sweep,
+    title filters and lexical constraints) matches English source text, so a
+    Persian name there silently disables them. An unresolved name is returned
+    unchanged rather than dropped.
+    """
+    if not isinstance(name, str) or not name.strip():
+        return []
+    value = name.strip()
+    if _ASCII.search(value):
+        return [value]
+    nested = analyze(value)
+    return list(dict.fromkeys(row["en"] for row in nested.get("subjects", ()) if row.get("en")))
+
+
+def english_phrase(text):
+    """English source vocabulary for a Persian constraint; ASCII passes through."""
+    if not isinstance(text, str) or not text.strip():
+        return ""
+    value = text.strip()
+    if _ASCII.search(value):
+        return value
+    nested = analyze(value)
+    labels = [row["en"] for row in nested.get("subjects", ())]
+    labels += list(nested.get("contexts", ()))
+    labels += [name for name in nested.get("population", ()) if name in _POPULATIONS]
+    return " ".join(dict.fromkeys(label for label in labels if label))
+
+
+def normalize_profile(profile):
+    """Replace Persian entity names in a profile with the source's English labels.
+
+    The planner is allowed to write Persian names; the rest of the pipeline is
+    not, because regimens, the monograph dose sweep and title filters all match
+    English source text. Status, state and every other fact stay untouched, and
+    a name the lexicon cannot resolve is kept as written.
+    """
+    if not isinstance(profile, dict):
+        return profile
+    result = {**profile}
+    conditions = {}
+    for row in profile.get("conditions", ()):
+        if isinstance(row, dict):
+            labels = english_terms(row.get("name", ""))
+            row = {**row, "name": labels[0]} if labels else row
+            conditions.setdefault(row.get("name"), row)
+        elif isinstance(row, str):
+            labels = english_terms(row)
+            value = labels[0] if labels else row
+            conditions.setdefault(value, value)
+    result["conditions"] = list(conditions.values())
+    medications = []
+    for row in profile.get("medications", ()):
+        labels = english_terms(row) if isinstance(row, str) else []
+        medications.append(labels[0] if labels else row)
+    result["medications"] = list(dict.fromkeys(medications))
+    constraints = []
+    for row in profile.get("constraints", ()):
+        phrase = english_phrase(row) if isinstance(row, str) else ""
+        constraints.append(phrase or row)
+    result["constraints"] = list(dict.fromkeys(constraints))
+    return result
+
+
 def analyze(question):
     """Resolve the Persian question to canonical English concepts.
 
@@ -276,12 +369,14 @@ def analyze(question):
     return result
 
 
-def augment(query, analysis):
-    """Keep every lexicon subject in the planner's English query.
+def augment(query, analysis, question=""):
+    """Keep every confidently recognized lexicon subject in the planner's query.
 
     A recognized entity is not a suggestion.  If the planner paraphrases or
     switches to Persian, the canonical English label is appended rather than
-    letting the retrieval fail on vocabulary the source does not contain.
+    letting the retrieval fail on vocabulary the source does not contain.  An
+    uncertain reading or a negated entity is deliberately not appended: it
+    would turn a guess or an excluded diagnosis into a positive search term.
     """
     if not analysis or not analysis.get("available"):
         return query
@@ -291,7 +386,10 @@ def augment(query, analysis):
         # vocabulary the English source can match.  Check this BEFORE appending
         # a label, otherwise the appended label hides the Persian query.
         return analysis.get("query") or query
-    labels = [row["en"] for row in analysis.get("subjects", ()) if row.get("en")]
+    labels = [row["en"] for row in analysis.get("subjects", ())
+              if row.get("en") and not row.get("confirm")
+              and (row.get("score") is None or row.get("score") >= AUGMENT_MIN_SCORE)
+              and not negated(question, row.get("fa", ""))]
     if labels:
         words = set(search_concepts.normalize(query).split())
         missing = [label for label in labels

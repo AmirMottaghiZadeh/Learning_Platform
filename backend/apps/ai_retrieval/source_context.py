@@ -584,7 +584,9 @@ class SourceContext:
     def expand(self, seeds):
         self.result = {p.id:p for p in seeds}
         self.original = set(self.result)
-        leading = list(dict.fromkeys(p.article_id for p in seeds if not p.media))[:settings.AI_LAB_SOURCE_CONTEXT_START_ARTICLES]
+        leading = list(dict.fromkeys(p.article_id for p in seeds if not p.media))[
+            :max(1, settings.AI_LAB_SOURCE_CONTEXT_START_ARTICLES,
+                 settings.AI_LAB_SOURCE_CONTEXT_LEAD_ARTICLES)]
         with telemetry.operation("source_context_seeds"):
             self.therapy_subsections([seed for seed in seeds if seed.article_id in leading and not seed.media])
             # A drug monograph reached directly (not among the leading articles)

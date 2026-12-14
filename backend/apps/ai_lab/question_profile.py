@@ -75,12 +75,18 @@ def validate(value):
         raise ProviderError("INVALID_SEARCH_TOOL_ARGUMENTS")
     result = {"kind": value["kind"], "objectives": list(goals),
               "focus": _text(value.get("focus"), 2, 200)}
-    regimen = value.get("regimen_requested", goals[0] in {"treatment", "drug_therapy"})
+    regimen = value.get("regimen_requested")
+    if regimen is None:
+        # Only infer when the planner left the field out. An explicit false is
+        # its clinical judgement: a safety decision that mentions changing
+        # therapy, or a nonpharmacologic first-line answer, is not a request
+        # for a dosing regimen.
+        regimen = goals[0] in {"treatment", "drug_therapy"}
     if type(regimen) is not bool:
         raise ProviderError("INVALID_SEARCH_TOOL_ARGUMENTS")
-    # General pharmacotherapy/dosing must still include a regimen. A secondary
-    # mention of changing therapy in a safety decision must not impose one.
-    result["regimen_requested"] = regimen or goals[0] in {"treatment", "drug_therapy"} or bool(
+    # Dosing objectives and a primary drug-therapy goal always need a regimen;
+    # a secondary mention of drug therapy inside a safety decision does not.
+    result["regimen_requested"] = regimen or goals[0] == "drug_therapy" or bool(
         {"dose", "renal_dose"} & set(goals))
     for field, limit, maximum in [("medications", 4, 100), ("constraints", 6, 120)]:
         rows = value.get(field, [])

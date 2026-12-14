@@ -35,9 +35,40 @@ class LlmVerificationTests(SimpleTestCase):
         with patch.object(verify, "chat", return_value=(verdicts, {})):
             checked, audit = verify.verify_claims(claims, passages)
         self.assertEqual(checked[0]["verification"], "supported")
-        self.assertEqual(checked[1]["verification"], "unsupported")
+        # A negative verdict without a number is a signal, not a deletion.
+        self.assertEqual(checked[1]["verification"], "unverified")
         self.assertEqual(audit["checked"], 2)
+        self.assertEqual(audit["unsupported"], 0)
+        self.assertEqual(audit["unverified"], 1)
+
+    def test_a_number_the_source_does_not_contain_is_still_rejected(self):
+        passages = {"P1": SimpleNamespace(text="The original dose is 10 mg daily.")}
+        claims = [{"text": "دوز پیشنهادی 500 mg در روز است.", "source_ids": ["P1"]}]
+        verdicts = {"verdicts": [{"id": 1, "verdict": "unsupported", "reason": "different number"}]}
+        with patch.object(verify, "chat", return_value=(verdicts, {})):
+            checked, audit = verify.verify_claims(claims, passages)
+        self.assertEqual(checked[0]["verification"], "unsupported")
         self.assertEqual(audit["unsupported"], 1)
+        self.assertEqual(audit["numeric_mismatch"], 1)
+
+    def test_the_verifier_sees_the_context_the_writer_was_given(self):
+        captured = {}
+
+        def fake_chat(alias, prompt, payload, max_tokens, **kwargs):
+            captured.update(payload)
+            return {"verdicts": [{"id": 1, "verdict": "supported", "reason": ""}]}, {}
+
+        passage = SimpleNamespace(text="Oral: 400 to 600 mg once.", title="Ibuprofen: Drug information",
+                                  heading_path=("Dosing", "Migraine"),
+                                  context=({"quote": "Adults:"}, {"quote": "Migraine, acute treatment:"}))
+        with patch.object(verify, "chat", side_effect=fake_chat):
+            verify.verify_claims([{"text": "دوز", "source_ids": ["P1"]}], {"P1": passage},
+                                 "دوز ایبوپروفن در میگرن چیست؟")
+        source = captured["claims"][0]["sources"][0]
+        self.assertEqual(source["title"], "Ibuprofen: Drug information")
+        self.assertEqual(source["path"], ["Dosing", "Migraine"])
+        self.assertEqual(source["preceding_labels"], ["Adults:", "Migraine, acute treatment:"])
+        self.assertIn("میگرن", captured["question"])
 
     def test_the_configured_output_budget_is_used(self):
         captured = {}
@@ -59,3 +90,15 @@ class LlmVerificationTests(SimpleTestCase):
         self.assertEqual(checked[0]["verification"], "unchecked")
         self.assertEqual(audit["error"], "PROVIDER_UNAVAILABLE")
         self.assertEqual(audit["checked"], 0)
+
+
+@override_settings(RUNNING_TESTS=False, AI_LAB_VERIFY_ENABLED=True, AI_LAB_VERIFY_MODE="embedding",
+                   AI_LAB_VERIFY_MIN_SIMILARITY=0.9)
+class EmbeddingSignalTests(SimpleTestCase):
+    def test_low_cross_lingual_similarity_is_a_signal_not_a_deletion(self):
+        passages = {"P1": SimpleNamespace(text="Original English source paragraph.")}
+        with patch.object(verify.embeddings, "embed", return_value=([[1.0, 0.0], [0.0, 1.0]], {})):
+            checked, audit = verify.verify_claims([{"text": "ادعای فارسی", "source_ids": ["P1"]}], passages)
+        self.assertEqual(checked[0]["verification"], "unverified")
+        self.assertEqual(audit["unsupported"], 0)
+        self.assertEqual(audit["unverified"], 1)

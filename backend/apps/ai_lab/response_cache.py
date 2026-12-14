@@ -89,8 +89,12 @@ def prepare(question, alias, sources, history, request):
             inputs["regimen_enrichment"] = settings.AI_LAB_HYBRID_REGIMEN_ENRICHMENT
             inputs["evidence_focus"] = settings.AI_LAB_HYBRID_EVIDENCE_FOCUS
             inputs["evidence_max_passages"] = settings.AI_LAB_HYBRID_EVIDENCE_MAX_PASSAGES
+            inputs["plan_candidates"] = settings.AI_LAB_PLAN_CANDIDATE_ARTICLES
+            inputs["model_round"] = [settings.AI_LAB_HYBRID_MODEL_ROUND,
+                                     settings.AI_LAB_HYBRID_MODEL_ROUND_ARTICLES]
             inputs["source_context"] = {key:getattr(settings,key) for key in [
                 "AI_LAB_SOURCE_CONTEXT_ENABLED","AI_LAB_SOURCE_CONTEXT_START_ARTICLES",
+                "AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES","AI_LAB_SOURCE_CONTEXT_LEAD_ARTICLES",
                 "AI_LAB_SOURCE_CONTEXT_NEIGHBORS","AI_LAB_SOURCE_CONTEXT_LINKED_ARTICLES",
                 "AI_LAB_SOURCE_CONTEXT_MAX_PASSAGES"]}
             inputs["tag_scoped_search"]=settings.AI_LAB_TAG_SCOPED_SEARCH

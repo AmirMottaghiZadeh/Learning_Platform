@@ -795,6 +795,13 @@ AI_LAB_EMBEDDING_TIMEOUT_SECONDS = config("AI_LAB_EMBEDDING_TIMEOUT_SECONDS", de
 AI_LAB_EMBEDDING_PRICE_PER_MILLION = config("AI_LAB_EMBEDDING_PRICE_PER_MILLION", default="")
 AI_LAB_HYBRID_TOP_K = config("AI_LAB_HYBRID_TOP_K", default=12, cast=int)
 AI_LAB_HYBRID_CANDIDATES = config("AI_LAB_HYBRID_CANDIDATES", default=60, cast=int)
+# Existing article titles shown to the planner in its single call. The model may
+# select article_ids from this list; no extra provider request is made.
+AI_LAB_PLAN_CANDIDATE_ARTICLES = config("AI_LAB_PLAN_CANDIDATE_ARTICLES", default=32, cast=int)
+# One optional model-chosen supplementary read when the first evidence misses a
+# requested aspect and unread candidate articles remain. Capped at one round.
+AI_LAB_HYBRID_MODEL_ROUND = config("AI_LAB_HYBRID_MODEL_ROUND", default=True, cast=bool)
+AI_LAB_HYBRID_MODEL_ROUND_ARTICLES = config("AI_LAB_HYBRID_MODEL_ROUND_ARTICLES", default=3, cast=int)
 AI_LAB_HYBRID_CONTEXT_TOKENS = config("AI_LAB_HYBRID_CONTEXT_TOKENS", default=8000, cast=int)
 AI_LAB_HYBRID_MAX_SEARCH_ROUNDS = config("AI_LAB_HYBRID_MAX_SEARCH_ROUNDS", default=3, cast=int)
 # Semantic recall is not a first-query luxury: a follow-up can be the only
@@ -812,6 +819,14 @@ AI_LAB_HYBRID_REGIMEN_ENRICHMENT = config("AI_LAB_HYBRID_REGIMEN_ENRICHMENT", de
 # Expand only source-owned relationships after ordinary broad retrieval.
 AI_LAB_SOURCE_CONTEXT_ENABLED = config("AI_LAB_SOURCE_CONTEXT_ENABLED", default=True, cast=bool)
 AI_LAB_SOURCE_CONTEXT_START_ARTICLES = config("AI_LAB_SOURCE_CONTEXT_START_ARTICLES", default=3, cast=int)
+# The question's article shortlist: the union of alias tags, global lexical
+# hits and title matches. Scope is a ranking prior and the expansion start
+# point, never a hard filter on the first search.
+AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES = config("AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES", default=12, cast=int)
+# How many of the best-ranked articles get neighbour and link expansion. It is
+# larger than the old three roots so a correct article ranked fourth still has
+# its own dose paragraph read.
+AI_LAB_SOURCE_CONTEXT_LEAD_ARTICLES = config("AI_LAB_SOURCE_CONTEXT_LEAD_ARTICLES", default=6, cast=int)
 AI_LAB_SOURCE_CONTEXT_NEIGHBORS = config("AI_LAB_SOURCE_CONTEXT_NEIGHBORS", default=6, cast=int)
 AI_LAB_SOURCE_CONTEXT_LINKED_ARTICLES = config("AI_LAB_SOURCE_CONTEXT_LINKED_ARTICLES", default=6, cast=int)
 AI_LAB_SOURCE_CONTEXT_MAX_PASSAGES = config("AI_LAB_SOURCE_CONTEXT_MAX_PASSAGES", default=96, cast=int)
