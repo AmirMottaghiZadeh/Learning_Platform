@@ -90,6 +90,7 @@ def prepare(question, alias, sources, history, request):
             inputs["evidence_focus"] = settings.AI_LAB_HYBRID_EVIDENCE_FOCUS
             inputs["evidence_max_passages"] = settings.AI_LAB_HYBRID_EVIDENCE_MAX_PASSAGES
             inputs["plan_candidates"] = settings.AI_LAB_PLAN_CANDIDATE_ARTICLES
+            inputs["lexical_timeout_ms"] = settings.AI_LAB_LEXICAL_STATEMENT_TIMEOUT_MS
             inputs["model_round"] = [settings.AI_LAB_HYBRID_MODEL_ROUND,
                                      settings.AI_LAB_HYBRID_MODEL_ROUND_ARTICLES]
             inputs["source_context"] = {key:getattr(settings,key) for key in [

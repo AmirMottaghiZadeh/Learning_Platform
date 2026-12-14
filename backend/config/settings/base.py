@@ -795,6 +795,9 @@ AI_LAB_EMBEDDING_TIMEOUT_SECONDS = config("AI_LAB_EMBEDDING_TIMEOUT_SECONDS", de
 AI_LAB_EMBEDDING_PRICE_PER_MILLION = config("AI_LAB_EMBEDDING_PRICE_PER_MILLION", default="")
 AI_LAB_HYBRID_TOP_K = config("AI_LAB_HYBRID_TOP_K", default=12, cast=int)
 AI_LAB_HYBRID_CANDIDATES = config("AI_LAB_HYBRID_CANDIDATES", default=60, cast=int)
+# A single FTS rank must never consume the search deadline. On timeout the
+# lexical channel keeps its exact matches and semantic/curated fill the rest.
+AI_LAB_LEXICAL_STATEMENT_TIMEOUT_MS = config("AI_LAB_LEXICAL_STATEMENT_TIMEOUT_MS", default=8000, cast=int)
 # Existing article titles shown to the planner in its single call. The model may
 # select article_ids from this list; no extra provider request is made.
 AI_LAB_PLAN_CANDIDATE_ARTICLES = config("AI_LAB_PLAN_CANDIDATE_ARTICLES", default=32, cast=int)

@@ -1,5 +1,6 @@
 """Direct evidence lookup: indexed source tagging, lexical rank and vector rank."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from contextvars import copy_context
 from dataclasses import replace
 from functools import reduce
@@ -14,11 +15,12 @@ from types import SimpleNamespace
 from django.conf import settings
 from django.contrib.postgres.search import SearchQuery, SearchRank
 from django.core.cache import caches
-from django.db import connections, close_old_connections
+from django.db import connections, close_old_connections, transaction
 from django.db.models import F
 from django.db.models import TextField
 from django.db.models.functions import Cast, Length
 from django.db.models import Q
+from django.db.utils import OperationalError
 from django.utils.crypto import salted_hmac
 
 from apps.billing.enforcement import require_feature
@@ -47,6 +49,19 @@ def reciprocal_rank_fusion(rankings):
         for position, identifier in enumerate(dict.fromkeys(ranking), 1):
             scores[identifier] = scores.get(identifier, 0) + 1 / (60 + position)
     return scores
+
+
+@contextmanager
+def statement_timeout(milliseconds):
+    """Bound one reference-search statement so FTS cannot consume the deadline."""
+    connection = connections[indexing.alias()]
+    if not milliseconds or connection.vendor != "postgresql":
+        yield
+        return
+    with transaction.atomic(using=indexing.alias()):
+        with connection.cursor() as cursor:
+            cursor.execute("SET LOCAL statement_timeout = %s", [int(milliseconds)])
+        yield
 
 
 # Fused scores are normalized to the best candidate; a prior may add at most
@@ -114,6 +129,7 @@ class HybridRetriever:
         self.scope = SourceScope()
         self.search_count = 0
         self.spell_correction = ""
+        self.lexical_timeout = False
         self._article_cache = {}
         self._section_cache = {}
         self._label_cache = {}
@@ -471,6 +487,7 @@ class HybridRetriever:
     def lexical_ids(self, query, audience, intent="general", lookup_kind="topic", question_profile=None, *, question=""):
         if connections[indexing.alias()].vendor != "postgresql":
             raise ProviderError("HYBRID_REQUIRES_POSTGRESQL")
+        self.lexical_timeout = False
         count = settings.AI_LAB_HYBRID_CANDIDATES
         base = (SearchChunk.objects.filter(generation=self.generation)
                 .annotate(brand_path=Cast("heading_path", TextField()))
@@ -496,18 +513,33 @@ class HybridRetriever:
             return [], []
         broad = reduce(operator.and_, [SearchQuery(word, config="english") for word in terms])
         strict = SearchQuery(corrected or query, config="english", search_type="websearch")
-        def ranked(rows, expression):
-            return list(rows.filter(search_document=expression).annotate(score=SearchRank(
-                F("search_document"), expression, cover_density=True, normalization=32)).order_by("-score", "pk").values_list("pk", flat=True)[:count])
+
+        def ranked(rows, expression, *, cover=True):
+            try:
+                with statement_timeout(settings.AI_LAB_LEXICAL_STATEMENT_TIMEOUT_MS):
+                    return list(rows.filter(search_document=expression).annotate(score=SearchRank(
+                        F("search_document"), expression, cover_density=cover, normalization=32)
+                        ).order_by("-score", "pk").values_list("pk", flat=True)[:count])
+            except OperationalError:
+                # A slow OR/AND rank must not consume the whole search deadline.
+                # Keep the exact matches and let semantic/curated fill the rest.
+                self.lexical_timeout = True
+                return []
+
         exact = ranked(base, strict)
         if exact and corrected:
             self.spell_correction = corrected
-        relaxed = ranked(base, broad) if len(exact) < count else []
+        # A follow-up is already scoped. On the first search the exact websearch
+        # stays global, but the broad/OR fallback is bounded to the shortlist:
+        # ranking an OR over the whole 670k-chunk corpus took ~80 seconds on the
+        # deployed database and killed the search before the writer ran.
+        relaxed_base = base.filter(source_id__in=self.scope.ids) if scoped else base
+        relaxed = ranked(relaxed_base, broad, cover=False) if len(exact) < count else []
         if len(set(exact + relaxed)) < min(settings.AI_LAB_HYBRID_TOP_K, count) and len(terms) > 1:
             # OR is a final sparse-result fallback over clinical concept terms,
             # never over ubiquitous words such as "adverse effects" or "dose".
             fallback_query = reduce(operator.or_, [SearchQuery(word, config="english") for word in terms])
-            relaxed = list(dict.fromkeys([*relaxed, *ranked(base, fallback_query)]))[:count]
+            relaxed = list(dict.fromkeys([*relaxed, *ranked(relaxed_base, fallback_query, cover=False)]))[:count]
         sources = list(self.scope.ids) if scoped else self.catalog_ids(query, audience, intent, lookup_kind, question_profile)
         curated = []
         if sources:
@@ -930,6 +962,7 @@ class HybridRetriever:
             "regimen_supplement_chunks":supplemented,"selected_media":media_count,"source_context":source_audit,
             "generation":str(self.generation.pk), "degraded":degraded, "embedding":embedding_metadata,
             "spell_correction":self.spell_correction, "rerank":rerank_audit,
+            "lexical_timeout":self.lexical_timeout,
             "scope":self.scope.audit() if settings.AI_LAB_TAG_SCOPED_SEARCH else None}
 
     def regimen_supplements(self, chunks, query, audience, intent):
