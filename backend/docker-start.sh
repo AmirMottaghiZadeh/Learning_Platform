@@ -116,6 +116,19 @@ if [ -n "${UPTODATE_MYSQL_URL:-}" ] || [ -n "${UPTODATE_DB_DIR:-}" ]; then
     ( timeout 120 python manage.py warm_uptodate_search >/dev/null 2>&1 || true ) &
 fi
 
+# Build the Persian lexicon once, before any web worker starts. Without this
+# every ASGI worker builds its own ~111MB copy on boot (~100s each, measured in
+# production), and a search that arrives during that build waits on the lexicon
+# lock. The pickle is written to AI_LAB_LEXICON_CACHE_DIR; later workers and
+# restarts load it in seconds. A failure is non-fatal: the worker falls back to
+# building on its first search.
+if [ "${AI_LAB_ENABLED:-False}" = "True" ]; then
+    echo "[docker-start] >>> warm_ai_lab_lexicon cache=${AI_LAB_LEXICON_CACHE_DIR:-default}"
+    timeout "${AI_LAB_LEXICON_WARMUP_TIMEOUT_SECONDS:-240}" \
+        python manage.py shell -c "from apps.ai_lab.warmup import warm_lexicon; print('[docker-start] lexicon warmed:', warm_lexicon())" \
+        || echo "[docker-start] !!! lexicon warmup skipped or failed; workers will build on demand"
+fi
+
 if [ "${SERVICE_ROLE:-web}" = "web-with-ai-worker" ]; then
     exec python "$(dirname "$0")/container_runtime.py"
 fi
