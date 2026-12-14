@@ -143,8 +143,17 @@ def _query_vector_key(text):
     seconds = settings.AI_LAB_EMBEDDING_CACHE_TTL_SECONDS
     if not isinstance(text, str) or not text.strip() or seconds <= 0:
         return None
+    # A vector is only reusable inside the space that produced it: the same
+    # text under another model, dimension or normalization is a different
+    # number, and a stale vector would silently corrupt every ranking. The
+    # key carries the profile id, so a changed profile starts a new key.
+    try:
+        space = profile()["id"]
+    except ProviderError:
+        return None
     from django.utils.crypto import salted_hmac
-    digest = salted_hmac("query-embedding", text, algorithm="sha256").hexdigest()
+    digest = salted_hmac("query-embedding", json.dumps([space, text], ensure_ascii=False),
+                         algorithm="sha256").hexdigest()
     return "embedding:query:" + digest
 
 

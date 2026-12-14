@@ -120,7 +120,7 @@ class HybridRetriever:
             return True
         return self.scope.follow(parent, target, limit=max(1, settings.AI_LAB_SOURCE_CONTEXT_LINKED_ARTICLES), kind=kind)
 
-    def _choose_roots(self, identifiers, query, audience, lookup_kind, intent, profile):
+    def _choose_roots(self, identifiers, query, audience, lookup_kind, intent, profile, *, groups=()):
         rows = list(ReferenceArticle.objects.filter(generation_id=self.generation.source_generation,
             source_id__in=list(dict.fromkeys(identifiers))[:200], is_directory=False).only(
                 "source_id", "title", "content_hash", "related_topics", "is_directory", "generation_id"))
@@ -159,13 +159,33 @@ class HybridRetriever:
                 existing = {row.source_id for row in rows}
                 rows.extend(row for row in extra if row.source_id not in existing)
         rows.sort(key=rank)
+        limit = max(1, settings.AI_LAB_SOURCE_CONTEXT_START_ARTICLES)
         chosen = []
-        for article in rows:
-            if self.permitted(article.source_id):
-                chosen.append(article.source_id)
-                self._article_cache[article.source_id] = article
-            if len(chosen) >= max(1, settings.AI_LAB_SOURCE_CONTEXT_START_ARTICLES):
+        def take(article):
+            if len(chosen) >= limit or article.source_id in chosen or not self.permitted(article.source_id):
+                return False
+            chosen.append(article.source_id)
+            self._article_cache[article.source_id] = article
+            return True
+        # One root per alias-matched concept, but only when the question names
+        # more than one: a single entity's topic list can itself be wrong (the
+        # title repair below exists for that), while two entities must never
+        # let one of them take every root. Ranking by title words alone buries
+        # the synonym-titled article ("Intracerebral hemorrhage" for
+        # "hemorrhagic stroke"), which is how a scope ended up searching only
+        # the ordinary hypertension chapter.
+        by_id = {article.source_id: article for article in rows}
+        for group in (groups if len(groups) > 1 else ()):
+            members = sorted((by_id[identifier] for identifier in group if identifier in by_id), key=rank)
+            for article in members:
+                if take(article):
+                    break
+            if len(chosen) >= limit:
                 break
+        for article in rows:
+            if len(chosen) >= limit:
+                break
+            take(article)
         return chosen
 
     def _bind_scope(self, query, audience, intent, lookup_kind, profile):
@@ -177,7 +197,8 @@ class HybridRetriever:
                     self.scope.bind([identifier])
                     return
         identifiers = self.catalog_ids(query, audience, intent, lookup_kind, profile)
-        roots = self._choose_roots(identifiers, query, audience, lookup_kind, intent, profile)
+        roots = self._choose_roots(identifiers, query, audience, lookup_kind, intent, profile,
+                                   groups=getattr(self, "_catalog_groups", ()))
         fallback = not roots and settings.AI_LAB_INITIAL_SEARCH_FALLBACK
         if fallback:
             # Cheap title metadata first. Never OR/rank the complete paragraph corpus.
@@ -226,6 +247,9 @@ class HybridRetriever:
         return [row for name in best for row in rows if row.alias == name][:limit]
 
     def catalog_ids(self, query, audience, intent="general", lookup_kind="topic", question_profile=None):
+        # The topic list of each alias-matched concept, in match order. Root
+        # selection reads it so every named entity keeps a root of its own.
+        self._catalog_groups = []
         if lookup_kind == "drug" and not settings.AI_LAB_TAG_SCOPED_SEARCH:
             exact = monographs.title_candidates(self.generation.source_generation, query, audience)
             if exact:
@@ -299,6 +323,7 @@ class HybridRetriever:
         selected = list({row.concept.source_id:row for row in chosen}.values())[:4]
         catalogs = [SearchCatalog([], {row.concept.source_id:row.concept.topic_lists}).hits(
             row.concept.source_id,query+suffix) for row in selected]
+        self._catalog_groups = [group for group in catalogs if group]
         # Preserve the original single-tag order. Cases/relationships may need
         # both a condition and drug tag; interleave them without extra API calls.
         return list(dict.fromkeys(identifier for n in range(max(map(len,catalogs),default=0))

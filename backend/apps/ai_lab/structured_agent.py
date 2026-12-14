@@ -318,24 +318,40 @@ def answer_scoped(question, history, request, *, progress, publish, observe, on_
         verification={"enabled":bool(settings.AI_LAB_VERIFY_ENABLED),"checked":0,"unsupported":0}
     kept=[claim for claim in claims if claim.get("verification")!="unsupported"]
     verification["dropped"]=len(claims)-len(kept)
+    if claims and not kept:
+        # The owner's rule (c3f537f): a checker that cannot confirm a single
+        # sentence must not erase the answer. The draft is still shown, marked
+        # partial, and its citations say they are the retrieved original text
+        # rather than a checked claim. 79b6976 removed this fallback from the
+        # scoped path; it stayed invisible only because the LLM verdicts were
+        # being discarded, and 709857f made the deletion real.
+        kept=[{**claim,"unverified":True} for claim in claims]
+        verification["fallback"]="unverified_draft"
     retriever.validate(fresh=True);check_cancelled()
     used=list(dict.fromkeys(identifier for claim in kept for identifier in claim["source_ids"]))
-    citations=[agent._citation(evidence_map[identifier]) for identifier in used]
+    unverified=bool(kept) and all(claim.get("unverified") for claim in kept)
+    citations=[agent._citation(evidence_map[identifier],retrieved=unverified) for identifier in used]
     final_missing = missing_facets(passages, profile, query, drugs=drugs, audience=audience,
                                    regimen_roles=roles) if profile["objectives"] else []
-    sufficient = bool(citations) and not final_missing
+    sufficient = bool(citations) and not final_missing and not unverified
     if profile["regimen_requested"]:
         expected = drugs or [""]
         sufficient = sufficient and all((normalize(name), "amount") in admitted for name in expected)
     if "requested_media" in requirements and not any(c.get("media") for c in citations):sufficient=False
     if citations:telemetry.mark("first_citation_ms")
     supplemental = [passage for passage in ordered if passage.id not in short_ids]
-    related = agent.related_citations([*selected, *supplemental], used, include_unquoted=not kept)
+    # A checked article whose every sentence the verifier could not confirm
+    # must still reach the reader as a source; otherwise one strict verdict
+    # hides an article that was retrieved and read.
+    related = agent.related_citations([*selected, *supplemental], used,
+        include_unquoted=not kept or bool(verification.get("dropped")))
     clarification = agent.clarification(sufficient, kept, selected)
     if kept and final_missing:
         clarification = f"پاسخ بخش‌های زیر را پوشش نداد: {missing_fa(final_missing)}."
     elif not kept and verification.get("unsupported"):
         clarification = "شاهد بازیابی‌شده ادعای پاسخ را پشتیبانی نکرد؛ پاسخ نمایش داده نشد."
+    if unverified:
+        clarification = "پاسخ از متن منابع استخراج شد، اما تأیید خودکار کامل نشد؛ ارجاع‌ها به‌صورت متن اصلی نمایش داده می‌شوند."
     part={"question_fa":original,"queries":queries,"lookup_kind":arguments["lookup_kind"],"audience":arguments["audience"],
         "intent":intent,"requirements":requirements,"coverage":final_missing,
         "overview_fa":"\n\n".join(re.sub(r"\[(?:P\d+[\s,،;؛]*)+\]","",c["text"]).strip() for c in kept),

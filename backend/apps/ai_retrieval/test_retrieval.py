@@ -158,6 +158,33 @@ class HybridRetrievalTests(TestCase):
             "general","topic","emergency_care",profile)
         self.assertEqual(roots,["3851"])
 
+    @override_settings(AI_LAB_SOURCE_CONTEXT_START_ARTICLES=2)
+    def test_each_named_entity_keeps_a_root_even_when_its_title_uses_a_synonym(self):
+        self.write_article("3851",fixtures.html("Overview","Hypertension overview source paragraph."),title="Hypertension")
+        self.write_article("3852",fixtures.html("Management","Hypertension management in adults source paragraph."),
+            title="Hypertension: management in adults")
+        self.write_article("3853",fixtures.html("Treatment","Intracerebral hemorrhage treatment source paragraph."),
+            title="Intracerebral hemorrhage")
+        self.add_title("3853")
+        self.build_reference(force=True)
+        call_command("build_hybrid_index",stdout=StringIO())
+        self.generation=RetrievalGeneration.objects.latest("created_at")
+        from apps.ai_lab.question_profile import validate
+        profile=validate({"kind":"disease_question","focus":"hypertension in hemorrhagic stroke",
+            "objectives":["treatment"],"conditions":[{"name":"hypertension","status":"reported"}]})
+        retriever=self.retriever()
+        # Title words alone spend every root on the hypertension chapters: the
+        # stroke article's title says "hemorrhage", not "stroke".
+        self.assertEqual(set(retriever._choose_roots(["3851","3852","3853"],
+            "hypertension management hemorrhagic stroke","general","topic","treatment",profile)),{"3851","3852"})
+        # The alias catalog's second topic list keeps the synonym-titled
+        # article in the scope instead of letting one entity take both roots.
+        roots=retriever._choose_roots(["3851","3852","3853"],
+            "hypertension management hemorrhagic stroke","general","topic","treatment",profile,
+            groups=[["3853"],["3851","3852"]])
+        self.assertIn("3853",roots)
+        self.assertEqual(len(roots),2)
+
     @override_settings(AI_LAB_INITIAL_SEARCH_FALLBACK=False)
     def test_an_empty_initial_scope_never_falls_back_on_a_later_query(self):
         retriever=self.retriever()

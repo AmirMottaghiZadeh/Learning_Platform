@@ -299,3 +299,44 @@ class StructuredAgentTests(SimpleTestCase):
                 self.assertEqual(kwargs["question_profile"]["medications"], [generic])
                 self.assertEqual(part["items"][0]["title"], p.title)
                 self.assertEqual(model.call_count, 2)
+
+    def test_a_verifier_that_confirms_nothing_still_shows_the_draft(self):
+        """c3f537f's rule, restored in the scoped path: dropping every claim
+        must not erase the answer. The draft stays visible as partial, its
+        citations are labelled as the retrieved original text, and the reader
+        is told the automatic check did not complete."""
+        p = reference(10, "Original adverse reactions with the source-defined qualifications.")
+        r = self.retriever([p])
+        def verdicts(claims, passages):
+            return ([{**claim, "verification": "unsupported"} for claim in claims],
+                    {"enabled": True, "checked": len(claims), "unsupported": len(claims)})
+        with patch.object(scoped, "stream_chat", side_effect=[
+                (self.plan(), {}), ({"content": "عارضهٔ مستند مطابق منبع. [P1]"}, {})]), \
+                patch.object(scoped.verify, "verify_claims", side_effect=verdicts):
+            part = agent.answer_hybrid("عوارض دارو چیست؟", [], None, retriever=r)["parts"][0]
+        self.assertEqual(part["retrieval"]["verification"]["fallback"], "unverified_draft")
+        self.assertEqual(part["status"], "partial")
+        self.assertEqual(len(part["items"]), 1)
+        self.assertEqual(part["items"][0]["verification"], "retrieved")
+        self.assertIn("تأیید خودکار", part["clarification_fa"])
+
+    def test_a_dropped_claim_keeps_its_article_among_the_checked_sources(self):
+        """One strict verdict must not hide an article that was retrieved and
+        read: the surviving claim is cited and the rest stay as related
+        original sources instead of disappearing with the dropped claim."""
+        first = reference(10, "Original adverse reactions with the source qualifications.")
+        second = replace(reference(20, "Original monitoring schedule for the same medication."),
+            article_id="20", section="Monitoring", heading_path=("Monitoring",),
+            target={"screen": "uptodateArticle", "params": {"id": "20", "sectionId": "H2",
+                    "searchAnchor": "utd-" + "c" * 32, "searchContentHash": "d" * 64}})
+        r = self.retriever([first, second])
+        def verdicts(claims, passages):
+            return ([{**claim, "verification": "supported" if claim["source_ids"] == ["P1"] else "unsupported"}
+                     for claim in claims], {"enabled": True, "checked": len(claims), "unsupported": 1})
+        with patch.object(scoped, "stream_chat", side_effect=[
+                (self.plan(), {}), ({"content": "عارضهٔ مستند. [P1]\n\nپایش منظم. [P2]"}, {})]), \
+                patch.object(scoped.verify, "verify_claims", side_effect=verdicts):
+            part = agent.answer_hybrid("عوارض دارو چیست؟", [], None, retriever=r)["parts"][0]
+        self.assertEqual(part["retrieval"]["verification"]["dropped"], 1)
+        self.assertEqual([item["quote"] for item in part["items"]], [first.text])
+        self.assertIn(second.text, [item["quote"] for item in part["related_items"]])
