@@ -78,7 +78,7 @@ def retain_with_context(passages, identifiers):
 
 
 def seed_passages(passages, question, query, *, lookup_kind="topic", audience="general",
-                  intent="general", keywords=(), question_profile=None, limit=24):
+                  intent="general", keywords=(), question_profile=None, limit=16):
     """Pick representative paragraphs for source-context link expansion.
 
     The expansion only needs enough anchors to follow the source's own links;
@@ -101,7 +101,7 @@ def seed_passages(passages, question, query, *, lookup_kind="topic", audience="g
     per_section, chosen = {}, []
     for _, _, passage in rows:
         key = section_key(passage)
-        if per_section.get(key, 0) >= 3:
+        if per_section.get(key, 0) >= 2:
             continue
         per_section[key] = per_section.get(key, 0) + 1
         chosen.append(passage)

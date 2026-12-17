@@ -984,10 +984,13 @@ class HybridRetriever:
             passages, focus = evidence.focus_passages(passages, question or query, query, regimen_roles=regimen_roles,
                 lookup_kind=lookup_kind, audience=audience, intent=intent, keywords=keywords,
                 question_profile=question_profile)
-        with telemetry.operation("section_expansion"):
-            passages, section_audit = self.expand_evidence_sections(
-                passages, question=question or query, query=query, intent=intent,
-                question_profile=question_profile, audience=audience, lookup_kind=lookup_kind)
+        if not supplement:
+            with telemetry.operation("section_expansion"):
+                passages, section_audit = self.expand_evidence_sections(
+                    passages, question=question or query, query=query, intent=intent,
+                    question_profile=question_profile, audience=audience, lookup_kind=lookup_kind)
+        else:
+            section_audit = {"enabled": False, "supplement": True}
         if intent in {"treatment", "drug_therapy", "dose", "renal_dose"}:
             # The writer's budget fills in this order, so the paragraph that
             # states the recommendation and the one that carries the dose
@@ -1151,6 +1154,18 @@ class HybridRetriever:
             query = query.filter(ordinal__lte=end)
         return list(query.select_related("article", "section").order_by("ordinal"))
 
+    def _article_section_rows(self, article_id, section_ids):
+        rows = ReferenceParagraph.objects.filter(
+            article__generation_id=self.generation.source_generation,
+            article__source_id=article_id,
+            section__source_id__in=section_ids,
+        ).filter(Q(retrieval_number__isnull=False) | Q(exclusion_reason="too_short")
+        ).select_related("article", "section").order_by("ordinal")
+        grouped = {}
+        for row in rows:
+            grouped.setdefault(row.section.source_id, []).append(row)
+        return grouped
+
     def _passages_from_rows(self, rows):
         if not rows:
             return []
@@ -1185,58 +1200,63 @@ class HybridRetriever:
         max_tokens = max(1, settings.AI_LAB_SECTION_MAX_TOKENS)
         existing = {passage.id: passage for passage in passages}
         additions, seen_pk = [], set()
-        sections = {}
+        grouped_by_article = {}
         for passage in passages:
             if passage.media or passage.ordinal is None:
                 continue
             section_id = passage.target.get("params", {}).get("sectionId")
             if not section_id:
                 continue
-            sections.setdefault((passage.article_id, section_id), []).append(passage)
+            grouped_by_article.setdefault(passage.article_id, {}).setdefault(section_id, []).append(passage)
         audit = {"enabled": True, "sections": 0, "full_sections": 0, "neighbor_passages": 0}
         used_total = 0
-        for (article_id, section_id), group in sections.items():
+        selected_rows = []
+        for article_id, sections in grouped_by_article.items():
             if used_total >= max_tokens:
                 break
-            sample = group[0]
-            path = " > ".join(sample.heading_path) or sample.section
-            matches_intent = any(
-                name in lexical.INTENTS and name != "general"
-                and re.search(lexical.INTENTS[name][1], path, re.I)
-                for name in context.intents)
-            drug_dosing = ("drug information" in sample.title.lower()
-                           and re.search(lexical.REGIMEN_HEADING, path, re.I))
-            audit["sections"] += 1
-            if drug_dosing:
-                # One dose block per indication lives in a dosing section; the
-                # indication-aware path in source_context keeps the right label
-                # and its adjacent rows. Whole-section expansion would borrow
-                # another indication's dose.
-                continue
-            full = matches_intent and (enumerative or lookup_kind == "drug")
-            if full:
-                rows = self._section_evidence_rows(article_id, section_id)
-            else:
-                anchors = sorted({passage.ordinal for passage in group})
-                rows = self._section_evidence_rows(article_id, section_id,
-                    start=max(0, anchors[0] - window), end=anchors[-1] + window)
-                rows.sort(key=lambda row: (min(abs(row.ordinal - anchor) for anchor in anchors), row.ordinal))
-            selected, used = [], 0
-            for row in rows:
-                if row.pk in seen_pk:
+            rows_by_section = self._article_section_rows(article_id, list(sections))
+            for section_id, group in sections.items():
+                if used_total >= max_tokens:
+                    break
+                sample = group[0]
+                path = " > ".join(sample.heading_path) or sample.section
+                matches_intent = any(
+                    name in lexical.INTENTS and name != "general"
+                    and re.search(lexical.INTENTS[name][1], path, re.I)
+                    for name in context.intents)
+                drug_dosing = ("drug information" in sample.title.lower()
+                               and re.search(lexical.REGIMEN_HEADING, path, re.I))
+                audit["sections"] += 1
+                if drug_dosing:
+                    # One dose block per indication lives in a dosing section;
+                    # the indication-aware path in source_context keeps the
+                    # right label and its adjacent rows.
                     continue
-                if len(selected) >= max_paragraphs:
-                    break
-                cost = token_count(row.text)
-                if used + cost > max_tokens - used_total:
-                    break
-                selected.append(row)
-                used += cost
-                seen_pk.add(row.pk)
-            if full:
-                audit["full_sections"] += 1
-            used_total += used
-            for passage in self._passages_from_rows(selected):
+                rows = rows_by_section.get(section_id, [])
+                full = matches_intent and (enumerative or lookup_kind == "drug")
+                if not full:
+                    anchors = sorted({passage.ordinal for passage in group})
+                    rows = [row for row in rows
+                            if anchors[0] - window <= row.ordinal <= anchors[-1] + window]
+                    rows.sort(key=lambda row: (min(abs(row.ordinal - anchor) for anchor in anchors), row.ordinal))
+                selected, used = [], 0
+                for row in rows:
+                    if row.pk in seen_pk:
+                        continue
+                    if len(selected) >= max_paragraphs:
+                        break
+                    cost = token_count(row.text)
+                    if used + cost > max_tokens - used_total:
+                        break
+                    selected.append(row)
+                    used += cost
+                    seen_pk.add(row.pk)
+                if full:
+                    audit["full_sections"] += 1
+                used_total += used
+                selected_rows.extend(selected)
+        if selected_rows:
+            for passage in self._passages_from_rows(selected_rows):
                 if passage.id in existing:
                     continue
                 existing[passage.id] = passage

@@ -844,8 +844,8 @@ AI_LAB_SOURCE_CONTEXT_DOSE_DRUGS = config("AI_LAB_SOURCE_CONTEXT_DOSE_DRUGS", de
 # section are read from the source store, not left to their retrieval rank.
 AI_LAB_SECTION_EXPANSION_ENABLED = config("AI_LAB_SECTION_EXPANSION_ENABLED", default=True, cast=bool)
 AI_LAB_SECTION_NEIGHBOR_WINDOW = config("AI_LAB_SECTION_NEIGHBOR_WINDOW", default=3, cast=int)
-AI_LAB_SECTION_MAX_PARAGRAPHS = config("AI_LAB_SECTION_MAX_PARAGRAPHS", default=40, cast=int)
-AI_LAB_SECTION_MAX_TOKENS = config("AI_LAB_SECTION_MAX_TOKENS", default=4000, cast=int)
+AI_LAB_SECTION_MAX_PARAGRAPHS = config("AI_LAB_SECTION_MAX_PARAGRAPHS", default=24, cast=int)
+AI_LAB_SECTION_MAX_TOKENS = config("AI_LAB_SECTION_MAX_TOKENS", default=2000, cast=int)
 AI_LAB_SOURCE_LINK_CACHE_TTL_SECONDS = config("AI_LAB_SOURCE_LINK_CACHE_TTL_SECONDS", default=86400, cast=int)
 AI_LAB_EVENT_REDIS_URL = config("AI_LAB_EVENT_REDIS_URL", default=REDIS_URL)
 AI_LAB_EXECUTOR = config("AI_LAB_EXECUTOR", default="thread" if ENVIRONMENT == "local" else "celery")

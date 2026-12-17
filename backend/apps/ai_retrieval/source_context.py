@@ -166,6 +166,9 @@ class SourceContext:
     def neighbors(self, seed):
         if seed.ordinal is None or seed.media:
             return
+        if len(self.result) >= max(1, settings.AI_LAB_SOURCE_CONTEXT_MAX_PASSAGES) + self.reserve:
+            self.stats["limited"] = True
+            return
         section = seed.target.get("params", {}).get("sectionId")
         rows = ReferenceParagraph.objects.filter(article__generation_id=self.r.generation.source_generation,
             article__source_id=seed.article_id, section__source_id=section,
@@ -178,6 +181,40 @@ class SourceContext:
                 base = ReferenceParagraph.objects.filter(article=article, section_id=original.section_id)
                 rows = self.indication_rows(base, [original])
         self.add_group(self.passages(rows), seed, "neighbors")
+
+    def neighbors_many(self, seeds):
+        """Read neighbour windows once per source section instead of once per seed."""
+        plain, drug_info = [], []
+        for seed in seeds:
+            if seed.media or seed.ordinal is None:
+                continue
+            article = self.article(seed.article_id)
+            if article is not None and "drug information" in article.title.lower():
+                drug_info.append(seed)
+            else:
+                plain.append(seed)
+        window = max(1, settings.AI_LAB_SOURCE_CONTEXT_NEIGHBORS)
+        groups = {}
+        for seed in plain:
+            section = seed.target.get("params", {}).get("sectionId")
+            groups.setdefault((seed.article_id, section), []).append(seed)
+        for (article_id, section_id), group in groups.items():
+            if len(self.result) >= max(1, settings.AI_LAB_SOURCE_CONTEXT_MAX_PASSAGES) + self.reserve:
+                self.stats["limited"] = True
+                break
+            condition = reduce(operator.or_, [
+                Q(ordinal__gte=max(0, seed.ordinal - 1), ordinal__lte=seed.ordinal + window)
+                for seed in group])
+            rows = list(ReferenceParagraph.objects.filter(
+                article__generation_id=self.r.generation.source_generation,
+                article__source_id=article_id, section__source_id=section_id,
+            ).filter(condition).select_related("article", "section").order_by("ordinal"))
+            for seed in group:
+                subset = [row for row in rows
+                          if max(0, seed.ordinal - 1) <= row.ordinal <= seed.ordinal + window]
+                self.add_group(self.passages(subset), seed, "neighbors")
+        for seed in drug_info:
+            self.neighbors(seed)
 
     def add_group(self, passages, parent, kind, label=""):
         additions = {p.id for p in passages if p.id not in self.result}
@@ -269,8 +306,13 @@ class SourceContext:
         if not self.regimen:
             return
         budget = max(1, settings.AI_LAB_SOURCE_CONTEXT_MAX_PASSAGES // 2)
+        ceiling = max(1, settings.AI_LAB_SOURCE_CONTEXT_MAX_PASSAGES) + self.reserve
         visited = set()
         for seed in seeds:
+            if self.stats["subsections"] >= budget or len(self.result) >= ceiling:
+                if len(self.result) >= ceiling:
+                    self.stats["limited"] = True
+                return
             article = self.article(seed.article_id)
             # Monographs can repeat a dose family across indications. Their
             # separate indication-aware lookup must retain its tighter scope.
@@ -293,6 +335,9 @@ class SourceContext:
                     self.add(passage, seed, "subsections", root.heading)
 
     def linked_article(self, article, parent, link, *, depth=0, kind="article_links"):
+        if len(self.result) >= max(1, settings.AI_LAB_SOURCE_CONTEXT_MAX_PASSAGES) + self.reserve:
+            self.stats["limited"] = True
+            return
         audience = self.audience
         if audience == "general":
             inherited, _ = source_metadata(parent.title, parent.heading_path or [parent.section])
@@ -349,6 +394,9 @@ class SourceContext:
         self.add_group(self.passages(rows,audience=audience), parent, kind, link["label"])
 
     def follow(self, parent, link, counts):
+        if len(self.result) >= max(1, settings.AI_LAB_SOURCE_CONTEXT_MAX_PASSAGES) + self.reserve:
+            self.stats["limited"] = True
+            return
         kind = link["kind"]
         identifier = link.get("target_id", parent.article_id)
         if kind == "article" and identifier == parent.article_id and link.get("section_id"):
@@ -595,11 +643,12 @@ class SourceContext:
             # linked-article budget so one question cannot pull every monograph.
             neighbor_articles = set(leading)
             extra_articles = max(0, settings.AI_LAB_SOURCE_CONTEXT_LINKED_ARTICLES)
+            neighbor_seeds = []
             for seed in seeds:
                 if seed.media:
                     continue
                 if seed.article_id in neighbor_articles:
-                    self.neighbors(seed)
+                    neighbor_seeds.append(seed)
                     continue
                 if not self.regimen or extra_articles <= 0:
                     continue
@@ -608,7 +657,8 @@ class SourceContext:
                     continue
                 neighbor_articles.add(seed.article_id)
                 extra_articles -= 1
-                self.neighbors(seed)
+                neighbor_seeds.append(seed)
+            self.neighbors_many(neighbor_seeds)
         # Resolve local section references first. Their paragraphs can contain
         # the actual drug links (summary -> selection/dosing -> monograph).
         # Only then follow one outward hop; never crawl linked article bodies.
