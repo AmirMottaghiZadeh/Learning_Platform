@@ -92,7 +92,10 @@ def seed_passages(passages, question, query, *, lookup_kind="topic", audience="g
         if passage.media:
             continue
         score = (lexical.heading_score(passage.section, passage.heading_path, context)
-                 + lexical.text_score(passage.text, context))
+                 + lexical.text_score(passage.text, context)
+                 + 12 * len(lexical.matching_constraints(
+                     " ".join((" > ".join(passage.heading_path) or passage.section, passage.text)), context))
+                 + 6 * lexical.therapy_title_fit(passage.title, context))
         rows.append((score, position, passage))
     rows.sort(key=lambda row: (-row[0], row[1]))
     per_section, chosen = {}, []
@@ -107,17 +110,13 @@ def seed_passages(passages, question, query, *, lookup_kind="topic", audience="g
     return chosen
 
 
-def focus_passages(passages, question, query, *, lookup_kind="topic", audience="general", intent="general", keywords=(), question_profile=None, regimen_roles=None, protected_sections=(), protected_ids=()):
+def focus_passages(passages, question, query, *, lookup_kind="topic", audience="general", intent="general", keywords=(), question_profile=None, regimen_roles=None):
     """Rank relevance, retain required roles and prune whole original paragraphs.
 
     The passage target is soft: required treatment details and attached source
-    qualifications may exceed it. Paragraphs explicitly protected by section
-    expansion (a requested list section or the neighbourhood of a selected
-    answer) are kept ahead of the ordinary target.
+    qualifications may exceed it.
     No sentence, dose, negation, source label or anchor is rewritten.
     """
-    relevant_sections = set(protected_sections or ())
-    relevant_ids = set(protected_ids or ())
     before_tokens = sum(token_count(passage.text) for passage in passages)
     if not settings.AI_LAB_HYBRID_EVIDENCE_FOCUS:
         return passages, {"version": FOCUS_VERSION, "enabled": False, "input_passages": len(passages),
@@ -134,13 +133,7 @@ def focus_passages(passages, question, query, *, lookup_kind="topic", audience="
     specific = set(context.intents) - {"general"}
     enumerative = lexical.enumerative(question, query, question_profile)
     maximum = max(1, min(48, settings.AI_LAB_HYBRID_EVIDENCE_MAX_PASSAGES))
-    if enumerative or relevant_sections or relevant_ids:
-        target = maximum
-    else:
-        target = min(maximum, 12 if therapy or len(specific) > 1 else 8 if not specific else 6)
-
-    def protected(passage):
-        return passage.id in relevant_ids or section_key(passage) in relevant_sections
+    target = maximum if enumerative else min(maximum, 12 if therapy or len(specific) > 1 else 8 if not specific else 6)
 
     rows, seen, duplicates, off_scope = [], set(), 0, 0
     for position, passage in enumerate(passages):
@@ -198,16 +191,22 @@ def focus_passages(passages, question, query, *, lookup_kind="topic", audience="
         threshold = rows[0][1] * .35
         # A short dose line scores low on its own but carries a requested role;
         # a linear threshold used to delete exactly the regimen paragraph.
-        eligible = [row for row in rows if row[1] >= threshold or row[2] or protected(row[0])]
-        # A section that belongs to the answer (a requested list section or the
-        # neighbourhood of a found paragraph) is kept whole before the ordinary
-        # cap. The writer, not a fixed six-row target, decides what to omit.
-        protected_rows = sorted((row for row in rows if protected(row[0])),
-                                key=lambda row: (-row[1], row[3]))
-        for row in protected_rows:
-            if len(selected) >= maximum:
-                break
-            selected.add(row[0].id)
+        eligible = [row for row in rows if row[1] >= threshold or row[2]]
+        # A retrieved article's own best paragraph is evidence even when the
+        # lexical score underrates a synonym-titled source ("Drugs used for
+        # hypertensive emergencies" for a stroke question). Keep one
+        # representative from the leading articles before filling by score.
+        leading_articles = list(dict.fromkeys(
+            passage.article_id for passage in passages if not passage.media))[:6]
+        best_by_article = {}
+        for row in rows:
+            article = row[0].article_id
+            if article in leading_articles and article not in best_by_article:
+                best_by_article[article] = row[0]
+        for article in leading_articles:
+            passage = best_by_article.get(article)
+            if passage is not None and len(selected) < target:
+                selected.add(passage.id)
         # Cover the requested treatment roles before filling the remaining
         # budget with several paragraphs repeating the same point.
         if eligible and len(selected) < target:
@@ -215,7 +214,7 @@ def focus_passages(passages, question, query, *, lookup_kind="topic", audience="
         # Regimen, duration and contraindications are part of the answer, even
         # when they repeat neither the condition name nor the query wording.
         # Never prune them merely to satisfy an arbitrary paragraph count.
-        if therapy and len(selected) < target:
+        if therapy:
             # Reserve the strongest witness for each role. A numeral or a
             # generic caution alone must not reserve unlimited writer slots.
             covered = set()
@@ -225,29 +224,21 @@ def focus_passages(passages, question, query, *, lookup_kind="topic", audience="
                 if roles - covered:
                     selected.add(passage.id)
                     covered.update(roles)
-        if len(selected) < target:
-            represented = {section_key(row[0]) for row in rows if row[0].id in selected}
-            balanced = [row for row in rows if any(relation["kind"] == "subsections" for relation in row[0].relations)]
-            for passage, _, _, _ in [*eligible, *balanced]:
-                key = section_key(passage)
-                if len(selected) < target and key not in represented:
-                    selected.add(passage.id)
-                    represented.add(key)
-            for passage, _, _, _ in eligible:
-                if len(selected) >= target:
-                    break
+        represented = {section_key(row[0]) for row in rows if row[0].id in selected}
+        balanced = [row for row in rows if any(relation["kind"] == "subsections" for relation in row[0].relations)]
+        for passage, _, _, _ in [*eligible, *balanced]:
+            key = section_key(passage)
+            if len(selected) < target and key not in represented:
                 selected.add(passage.id)
+                represented.add(key)
+        for passage, _, _, _ in eligible:
+            if len(selected) >= target:
+                break
+            selected.add(passage.id)
     focused = retain_with_context([row[0] for row in sorted(rows, key=lambda row: row[3])], selected)
-    if relevant_ids or relevant_sections:
-        # retain_with_context can drop a paragraph whose linked parent was not
-        # selected. An explicitly protected section/neighbour must still reach
-        # the writer.
-        kept_ids = {passage.id for passage in focused}
-        focused_ids = kept_ids | {row[0].id for row in rows if protected(row[0]) and len(kept_ids) < maximum}
-        focused = [row[0] for row in sorted(rows, key=lambda row: row[3]) if row[0].id in focused_ids]
     after_tokens = sum(token_count(passage.text) for passage in focused)
     return focused, {"version": FOCUS_VERSION, "enabled": True, "input_passages": len(passages),
                      "selected_passages": len(focused), "target_passages": target,
-                     "enumerative": enumerative, "protected_passages": sum(protected(row[0]) for row in rows),
+                     "enumerative": enumerative,
                      "input_text_tokens": before_tokens, "selected_text_tokens": after_tokens,
                      "duplicate_passages": duplicates, "off_scope_passages": off_scope}

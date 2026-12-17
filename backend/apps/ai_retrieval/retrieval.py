@@ -43,11 +43,12 @@ def _test_owns_connection():
     return settings.RUNNING_TESTS and threading.current_thread() is threading.main_thread()
 
 
-def reciprocal_rank_fusion(rankings):
+def reciprocal_rank_fusion(rankings, weights=None):
     scores = {}
-    for ranking in rankings:
+    weights = weights or (1.0,) * len(rankings)
+    for ranking, weight in zip(rankings, weights):
         for position, identifier in enumerate(dict.fromkeys(ranking), 1):
-            scores[identifier] = scores.get(identifier, 0) + 1 / (60 + position)
+            scores[identifier] = scores.get(identifier, 0) + weight / (60 + position)
     return scores
 
 
@@ -102,15 +103,20 @@ def drug_name_catalog(source_generation):
 
 
 # A title catalog is small, immutable per generation and far cheaper than
-# ranking the whole chunk corpus with an OR query. The suffix list is a rough
-# stemmer so "hemorrhagic" matches "hemorrhage" and "diseases" matches "disease".
-_STEM_SUFFIXES = ("ically", "ical", "ics", "ic", "ally", "al", "ous", "ive", "ed", "ing", "es", "e", "s")
+# ranking the whole chunk corpus with an OR query. The suffix rules normalize
+# inflections so hypertensive↔hypertension, emergencies↔emergency and
+# diseases↔disease share one stem.
+_STEM_RULES = (("ations", ""), ("ation", ""), ("ically", "ic"), ("ical", "ic"), ("ics", "ic"),
+               ("ic", ""), ("ally", "al"), ("ous", ""), ("ives", ""), ("ive", ""),
+               ("ions", ""), ("ion", ""), ("ies", "y"), ("ing", ""), ("ed", ""),
+               ("es", ""), ("s", ""), ("e", ""))
 
 
 def _title_stem(token):
-    for suffix in _STEM_SUFFIXES:
-        if len(token) > len(suffix) + 3 and token.endswith(suffix):
-            return token[:-len(suffix)]
+    token = token.lower()
+    for suffix, replacement in _STEM_RULES:
+        if len(token) > len(suffix) + 2 and token.endswith(suffix):
+            return token[:-len(suffix)] + replacement
     return token
 
 
@@ -176,24 +182,35 @@ class HybridRetriever:
         context = query_context(query, lookup_kind=lookup_kind, audience=audience,
                                 intent=intent, question_profile=profile)
         preferred = set(preferred)
+        query_stems = {_title_stem(token) for token in (
+            set(concepts) | set(context.aspects) | {token for entity in entities for token in entity})}
+        entity_stems = [frozenset(_title_stem(token) for token in entity) for entity in entities]
 
         def rank(article):
             words = set(lexical.tokens(article.title))
+            title_stems = {_title_stem(token) for token in words}
             drug = "drug information" in article.title.lower()
             pediatric = bool(words & {"pediatric", "paediatric", "children"})
             exact_drug = set(lexical.tokens(monographs._monograph_root(article.title.split(":", 1)[0]))) == concepts
             # A word such as "sequence", "monitoring" or "prevention" must
             # not outweigh the actual condition/drug in a tagged title.
             overlap = [len(words & entity)/len(entity) for entity in entities]
+            stem_overlap = [len(title_stems & group)/max(1, len(group)) for group in entity_stems]
             # Population/drug gates stay hard; the planner's own choice breaks
-            # the tie only among articles that pass them.
+            # the tie only among articles that pass them. Explicit constraints
+            # and actual title-term overlap outrank the generic title-fit score:
+            # otherwise a broad "Hypertension in adults" chapter outranks the
+            # acute-stroke article that matches the stated setting and terms.
             return (lookup_kind == "drug" and not drug, lookup_kind == "drug" and not exact_drug,
                 audience == "pediatric" and not pediatric, audience in {"adult", "general"} and pediatric,
                 article.source_id not in preferred,
-                -max(overlap, default=0), -sum(overlap),
-                -lexical.therapy_title_fit(article.title, context),
+                -max(overlap, default=0), -max(stem_overlap, default=0),
+                -sum(overlap) - sum(stem_overlap),
                 -len(lexical.matching_constraints(article.title, context)),
-                -lexical.heading_score(article.title, [article.title], context), order.get(article.source_id, 999))
+                -len(title_stems & query_stems),
+                -lexical.heading_score(article.title, [article.title], context),
+                -lexical.therapy_title_fit(article.title, context),
+                order.get(article.source_id, 999))
         # Repair a weak tag list using title metadata once, before binding the
         # scope. This never queries paragraph bodies or calls the embedding API.
         if (rows and context.therapy_entities and settings.AI_LAB_INITIAL_SEARCH_FALLBACK
@@ -790,7 +807,7 @@ class HybridRetriever:
                     "degraded": degraded}, settings.AI_LAB_RETRIEVAL_CACHE_TTL_SECONDS)
             except Exception:
                 pass
-        scores = reciprocal_rank_fusion([lexical_ids, semantic, curated])
+        scores = reciprocal_rank_fusion([lexical_ids, semantic, curated], weights=(1.0, 1.5, 0.75))
         top_score = max(scores.values(), default=0.0)
         if top_score:
             # Normalize the fusion so the prior is a tie-breaker on the same
@@ -857,25 +874,56 @@ class HybridRetriever:
         chosen, total_tokens = [], 0
         canonical_drug = lookup_kind == "drug" and audience == "general" and any(
             row.source_kind == "drug" and row.audience != "pediatric" for row in candidates)
-        for row in candidates:
-            if len(chosen) >= settings.AI_LAB_HYBRID_TOP_K:
-                break
+        seen_rows, per_article = set(), {}
+
+        def usable(row):
+            if row.pk in seen_rows:
+                return False
             if total_tokens + row.token_count > settings.AI_LAB_HYBRID_CONTEXT_TOKENS:
-                continue
+                return False
             if context.initial_only and lexical.after_initial_therapy(row.heading_path or (row.heading,)):
-                continue
+                return False
             # A default monograph lookup follows the canonical Drug information
             # edition. Do not mix pediatric-only assertions into a general
             # answer when its ordinary monograph is available. Explicit child
             # questions still use their own audience and sources.
             if canonical_drug and row.source_kind == "drug" and row.audience == "pediatric":
-                continue
+                return False
             try:
                 with telemetry.operation("entitlement"):
                     require_feature(self.request, "uptodate", item=row.source_id, consume=False)
             except PlatformAPIError:
+                return False
+            return True
+
+        def take(row):
+            nonlocal total_tokens
+            if len(chosen) >= settings.AI_LAB_HYBRID_TOP_K or not usable(row):
+                return False
+            seen_rows.add(row.pk)
+            per_article[row.source_id] = per_article.get(row.source_id, 0) + 1
+            chosen.append(row)
+            total_tokens += row.token_count
+            return True
+
+        # First pass: spread the writer's slots across articles. A second pass
+        # fills any remaining slots without the per-article cap, so a genuine
+        # single-article question still gets all of its chunks.
+        article_cap = max(1, settings.AI_LAB_HYBRID_MAX_CHUNKS_PER_ARTICLE)
+        if lookup_kind == "drug":
+            article_cap = max(article_cap, settings.AI_LAB_HYBRID_TOP_K)
+        for row in candidates:
+            if len(chosen) >= settings.AI_LAB_HYBRID_TOP_K:
+                break
+            if per_article.get(row.source_id, 0) >= article_cap:
                 continue
-            chosen.append(row); total_tokens += row.token_count
+            take(row)
+        for row in candidates:
+            if len(chosen) >= settings.AI_LAB_HYBRID_TOP_K:
+                break
+            if row.pk in seen_rows:
+                continue
+            take(row)
         supplemented = 0
         if (settings.AI_LAB_HYBRID_REGIMEN_ENRICHMENT and lookup_kind == "topic"
                 and not (settings.AI_LAB_SOURCE_CONTEXT_ENABLED and question_profile
@@ -930,17 +978,16 @@ class HybridRetriever:
             passages = list(merged.values())
         else:
             source_audit = {"enabled": False}
-        with telemetry.operation("section_expansion"):
-            passages, section_audit, protected_sections, protected_ids = self.expand_evidence_sections(
-                passages, question=question or query, query=query, intent=intent,
-                question_profile=question_profile, audience=audience, lookup_kind=lookup_kind)
         drugs = source_audit.get("regimen_drugs", [])
         with telemetry.operation("evidence_focus"):
             regimen_roles = regimens.regimen_roles(passages, drugs, question_profile, query, audience) if drugs else {}
             passages, focus = evidence.focus_passages(passages, question or query, query, regimen_roles=regimen_roles,
                 lookup_kind=lookup_kind, audience=audience, intent=intent, keywords=keywords,
-                question_profile=question_profile, protected_sections=protected_sections,
-                protected_ids=protected_ids)
+                question_profile=question_profile)
+        with telemetry.operation("section_expansion"):
+            passages, section_audit = self.expand_evidence_sections(
+                passages, question=question or query, query=query, intent=intent,
+                question_profile=question_profile, audience=audience, lookup_kind=lookup_kind)
         if intent in {"treatment", "drug_therapy", "dose", "renal_dose"}:
             # The writer's budget fills in this order, so the paragraph that
             # states the recommendation and the one that carries the dose
@@ -1120,16 +1167,16 @@ class HybridRetriever:
 
     def expand_evidence_sections(self, passages, *, question, query, intent="general",
                                  question_profile=None, audience="general", lookup_kind="topic"):
-        """Bring contiguous neighbours and the requested list section into evidence.
+        """Attach contiguous neighbours and the requested list section to the core evidence.
 
-        A matched paragraph is rarely the whole answer: the following paragraphs
-        of the same section continue a list or explanation. The old selector
-        scored paragraphs in isolation and then pruned to a tiny target, so those
-        neighbours never reached the writer. They are read from the source store
-        here, not left to their retrieval rank.
+        Called after the relevance focus has selected the core passages: a
+        matched paragraph is often followed by the rest of the same list or
+        explanation. Reading those neighbours from the source store (bounded by
+        paragraph and token caps) keeps the answer complete without flooding the
+        writer with the neighbourhood of every unused candidate.
         """
         if not settings.AI_LAB_SECTION_EXPANSION_ENABLED or not passages:
-            return passages, {"enabled": False}, set(), set()
+            return passages, {"enabled": False}
         context = query_context(query, question=question, lookup_kind=lookup_kind,
             audience=audience, intent=intent, question_profile=question_profile)
         enumerative = lexical.enumerative(question, query, question_profile)
@@ -1137,8 +1184,7 @@ class HybridRetriever:
         max_paragraphs = max(1, settings.AI_LAB_SECTION_MAX_PARAGRAPHS)
         max_tokens = max(1, settings.AI_LAB_SECTION_MAX_TOKENS)
         existing = {passage.id: passage for passage in passages}
-        additions = []
-        protected_sections, protected_ids = set(), set()
+        additions, seen_pk = [], set()
         sections = {}
         for passage in passages:
             if passage.media or passage.ordinal is None:
@@ -1148,67 +1194,57 @@ class HybridRetriever:
                 continue
             sections.setdefault((passage.article_id, section_id), []).append(passage)
         audit = {"enabled": True, "sections": 0, "full_sections": 0, "neighbor_passages": 0}
+        used_total = 0
         for (article_id, section_id), group in sections.items():
+            if used_total >= max_tokens:
+                break
             sample = group[0]
             path = " > ".join(sample.heading_path) or sample.section
-            matches_intent = any(name in lexical.INTENTS and name != "general"
-                                 and re.search(lexical.INTENTS[name][1], path, re.I)
-                                 for name in context.intents)
+            matches_intent = any(
+                name in lexical.INTENTS and name != "general"
+                and re.search(lexical.INTENTS[name][1], path, re.I)
+                for name in context.intents)
             drug_dosing = ("drug information" in sample.title.lower()
                            and re.search(lexical.REGIMEN_HEADING, path, re.I))
-            full = matches_intent and not drug_dosing
             audit["sections"] += 1
             if drug_dosing:
-                # A dosing section has one dose block per indication. The
-                # indication-aware path in source_context already keeps the
-                # label and its adjacent rows; pulling the whole section here
-                # would borrow another indication's dose.
+                # One dose block per indication lives in a dosing section; the
+                # indication-aware path in source_context keeps the right label
+                # and its adjacent rows. Whole-section expansion would borrow
+                # another indication's dose.
                 continue
+            full = matches_intent and (enumerative or lookup_kind == "drug")
             if full:
-                fetched = self._section_evidence_rows(article_id, section_id)
-                selected, used = [], 0
-                for row in fetched:
-                    if len(selected) >= max_paragraphs:
-                        break
-                    cost = token_count(row.text)
-                    if selected and used + cost > max_tokens:
-                        break
-                    selected.append(row)
-                    used += cost
-                protected_sections.add(evidence.section_key(sample))
-                audit["full_sections"] += 1
+                rows = self._section_evidence_rows(article_id, section_id)
             else:
-                intervals = sorted((max(0, passage.ordinal - window), passage.ordinal + window)
-                                   for passage in group)
-                merged = []
-                for start, end in intervals:
-                    if merged and start <= merged[-1][1] + 1:
-                        merged[-1] = (merged[-1][0], max(merged[-1][1], end))
-                    else:
-                        merged.append((start, end))
-                selected, seen_pk, used = [], set(), 0
-                for start, end in merged:
-                    for row in self._section_evidence_rows(article_id, section_id, start=start, end=end):
-                        if row.pk in seen_pk:
-                            continue
-                        if len(selected) >= max_paragraphs:
-                            break
-                        cost = token_count(row.text)
-                        if selected and used + cost > max_tokens:
-                            break
-                        seen_pk.add(row.pk)
-                        selected.append(row)
-                        used += cost
+                anchors = sorted({passage.ordinal for passage in group})
+                rows = self._section_evidence_rows(article_id, section_id,
+                    start=max(0, anchors[0] - window), end=anchors[-1] + window)
+                rows.sort(key=lambda row: (min(abs(row.ordinal - anchor) for anchor in anchors), row.ordinal))
+            selected, used = [], 0
+            for row in rows:
+                if row.pk in seen_pk:
+                    continue
+                if len(selected) >= max_paragraphs:
+                    break
+                cost = token_count(row.text)
+                if used + cost > max_tokens - used_total:
+                    break
+                selected.append(row)
+                used += cost
+                seen_pk.add(row.pk)
+            if full:
+                audit["full_sections"] += 1
+            used_total += used
             for passage in self._passages_from_rows(selected):
                 if passage.id in existing:
                     continue
                 existing[passage.id] = passage
                 additions.append(passage)
-                protected_ids.add(passage.id)
                 audit["neighbor_passages"] += 1
         if additions:
             audit["added_passages"] = len(additions)
-        return [*passages, *additions], audit, protected_sections, protected_ids
+        return [*passages, *additions], audit
 
     def consume_passages(self, passages):
         needed = {passage.article_id for passage in passages} - self.consumed

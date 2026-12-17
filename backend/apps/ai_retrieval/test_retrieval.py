@@ -515,14 +515,45 @@ class HybridRetrievalTests(TestCase):
         self.build_reference(force=True)
         call_command("build_hybrid_index", stdout=StringIO())
         self.generation = RetrievalGeneration.objects.latest("created_at")
-        rows = list(ReferenceParagraph.objects.filter(article__source_id="3851").order_by("ordinal"))
+        rows = list(ReferenceParagraph.objects.filter(article__source_id="3851",
+            article__generation_id=self.generation.source_generation).order_by("ordinal"))
         retriever = self.retriever()
         seed = retriever._passages_from_rows([rows[1]])[0]
-        passages, audit, protected_sections, protected_ids = retriever.expand_evidence_sections(
+        passages, audit = retriever.expand_evidence_sections(
             [seed], question="این مورد چیست؟", query="matched answer paragraph", intent="general")
         texts = " ".join(passage.text for passage in passages)
         self.assertIn("Opening paragraph", texts)
         self.assertIn("following paragraph", texts)
         self.assertIn("last paragraph", texts)
-        self.assertTrue(protected_ids)
+        self.assertGreaterEqual(audit["neighbor_passages"], 3)
         self.assertTrue(audit["enabled"])
+
+    def test_title_stems_match_inflected_clinical_words(self):
+        from .retrieval import _title_stem
+        self.assertEqual(_title_stem("hypertension"), _title_stem("hypertensive"))
+        self.assertEqual(_title_stem("emergency"), _title_stem("emergencies"))
+        self.assertEqual(_title_stem("hemorrhage"), _title_stem("hemorrhagic"))
+        self.assertEqual(_title_stem("disease"), _title_stem("diseases"))
+
+    def test_a_whole_requested_section_is_added_to_a_selected_paragraph(self):
+        body = ('<div id="topicText">'
+            '<p class="headingAnchor" id="H1"><span class="h1">Use: Labeled Indications</span></p>'
+            '<p>Crohn disease: treatment of moderately to severely active Crohn disease.</p>'
+            '<p>Rheumatoid arthritis: treatment of active rheumatoid arthritis.</p>'
+            '<p>Plaque psoriasis: treatment of chronic plaque psoriasis.</p>'
+            '</div>')
+        self.write_article("3851", body, title="Fixturemed: Drug information")
+        self.build_reference(force=True)
+        call_command("build_hybrid_index", stdout=StringIO())
+        self.generation = RetrievalGeneration.objects.latest("created_at")
+        rows = list(ReferenceParagraph.objects.filter(article__source_id="3851",
+            article__generation_id=self.generation.source_generation).order_by("ordinal"))
+        retriever = self.retriever()
+        seed = retriever._passages_from_rows([rows[0]])[0]
+        passages, audit = retriever.expand_evidence_sections(
+            [seed], question="تمام اندیکاسیون‌های دارو چیست؟", query="Fixturemed indications",
+            intent="indications", lookup_kind="drug")
+        texts = " ".join(passage.text for passage in passages)
+        for expected in ("Crohn disease", "Rheumatoid arthritis", "Plaque psoriasis"):
+            self.assertIn(expected, texts)
+        self.assertEqual(audit["full_sections"], 1, audit)

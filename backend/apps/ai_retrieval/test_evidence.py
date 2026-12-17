@@ -125,12 +125,16 @@ class EvidenceFocusTests(SimpleTestCase):
     def test_an_enumerative_request_keeps_the_whole_list_section(self):
         rows = [paragraph(i, f"Item {i}: original indication detail from the source.", heading="Use: Labeled Indications", ordinal=i)
                 for i in range(1, 9)]
-        protected = {(rows[0].article_id, "Use: Labeled Indications", ("Use: Labeled Indications",))}
         selected, audit = focus_passages(rows, "تمام اندیکاسیون‌های دارو چیست؟", "drug indications",
-            intent="indications", protected_sections=protected)
+            intent="indications")
         self.assertEqual({row.id for row in selected}, {row.id for row in rows})
         self.assertTrue(audit["enumerative"])
-        self.assertEqual(audit["protected_passages"], 8)
+
+    def test_focus_keeps_the_best_passage_of_each_leading_article(self):
+        strong = paragraph(1, "Condition treatment recommendation with original details.", heading="Treatment", article="10")
+        other = paragraph(2, "Second article content from a synonym-titled source.", heading="Overview", article="20")
+        selected, _ = focus_passages([strong, other], "درمان بیماری چیست؟", "Condition treatment", intent="treatment")
+        self.assertIn(other, selected)
 
     @override_settings(AI_LAB_HYBRID_EVIDENCE_MAX_PASSAGES=2)
     def test_unrelated_numeric_doses_do_not_take_all_slots_from_the_requested_population(self):

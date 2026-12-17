@@ -795,6 +795,10 @@ AI_LAB_EMBEDDING_TIMEOUT_SECONDS = config("AI_LAB_EMBEDDING_TIMEOUT_SECONDS", de
 AI_LAB_EMBEDDING_PRICE_PER_MILLION = config("AI_LAB_EMBEDDING_PRICE_PER_MILLION", default="")
 AI_LAB_HYBRID_TOP_K = config("AI_LAB_HYBRID_TOP_K", default=12, cast=int)
 AI_LAB_HYBRID_CANDIDATES = config("AI_LAB_HYBRID_CANDIDATES", default=60, cast=int)
+# How many chunks one article may take before other articles fill the remaining
+# slots. Without this cap the lexical/curated channels let four hypertension
+# chapters occupy every slot and bury a global semantic hit for the asked topic.
+AI_LAB_HYBRID_MAX_CHUNKS_PER_ARTICLE = config("AI_LAB_HYBRID_MAX_CHUNKS_PER_ARTICLE", default=4, cast=int)
 # A single FTS rank must never consume the search deadline. On timeout the
 # lexical channel keeps its exact matches and semantic/curated fill the rest.
 AI_LAB_LEXICAL_STATEMENT_TIMEOUT_MS = config("AI_LAB_LEXICAL_STATEMENT_TIMEOUT_MS", default=8000, cast=int)
@@ -839,7 +843,7 @@ AI_LAB_SOURCE_CONTEXT_DOSE_DRUGS = config("AI_LAB_SOURCE_CONTEXT_DOSE_DRUGS", de
 # Neighbouring paragraphs of a matched answer and the whole requested list
 # section are read from the source store, not left to their retrieval rank.
 AI_LAB_SECTION_EXPANSION_ENABLED = config("AI_LAB_SECTION_EXPANSION_ENABLED", default=True, cast=bool)
-AI_LAB_SECTION_NEIGHBOR_WINDOW = config("AI_LAB_SECTION_NEIGHBOR_WINDOW", default=6, cast=int)
+AI_LAB_SECTION_NEIGHBOR_WINDOW = config("AI_LAB_SECTION_NEIGHBOR_WINDOW", default=3, cast=int)
 AI_LAB_SECTION_MAX_PARAGRAPHS = config("AI_LAB_SECTION_MAX_PARAGRAPHS", default=40, cast=int)
 AI_LAB_SECTION_MAX_TOKENS = config("AI_LAB_SECTION_MAX_TOKENS", default=4000, cast=int)
 AI_LAB_SOURCE_LINK_CACHE_TTL_SECONDS = config("AI_LAB_SOURCE_LINK_CACHE_TTL_SECONDS", default=86400, cast=int)

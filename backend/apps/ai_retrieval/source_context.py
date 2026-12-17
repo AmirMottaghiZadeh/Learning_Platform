@@ -588,7 +588,6 @@ class SourceContext:
             :max(1, settings.AI_LAB_SOURCE_CONTEXT_START_ARTICLES,
                  settings.AI_LAB_SOURCE_CONTEXT_LEAD_ARTICLES)]
         with telemetry.operation("source_context_seeds"):
-            self.therapy_subsections([seed for seed in seeds if seed.article_id in leading and not seed.media])
             # A drug monograph reached directly (not among the leading articles)
             # still needs the dose rows that sit below its indication label. Without
             # them the answer sees the label only and reports "no dose evidence"
@@ -707,6 +706,12 @@ class SourceContext:
                                for p in self.result.values()):
             with telemetry.operation("source_context_sweep"):
                 self.sweep_drug_doses()
+        # Broad treatment subsections come last: an explicit source link
+        # (e.g. a paragraph pointing to another article's blood-pressure
+        # section) and the dose sweep must not be crowded out by a generic
+        # section grab that fills the passage cap first.
+        with telemetry.operation("source_context_seeds"):
+            self.therapy_subsections([seed for seed in seeds if seed.article_id in leading and not seed.media])
         return list(self.result.values()), self.stats
 
 

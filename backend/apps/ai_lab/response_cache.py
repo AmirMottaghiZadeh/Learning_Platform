@@ -98,7 +98,8 @@ def prepare(question, alias, sources, history, request):
                 "AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES","AI_LAB_SOURCE_CONTEXT_LEAD_ARTICLES",
                 "AI_LAB_SOURCE_CONTEXT_NEIGHBORS","AI_LAB_SOURCE_CONTEXT_LINKED_ARTICLES",
                 "AI_LAB_SOURCE_CONTEXT_MAX_PASSAGES","AI_LAB_SECTION_EXPANSION_ENABLED",
-                "AI_LAB_SECTION_NEIGHBOR_WINDOW","AI_LAB_SECTION_MAX_PARAGRAPHS","AI_LAB_SECTION_MAX_TOKENS"]}
+                "AI_LAB_SECTION_NEIGHBOR_WINDOW","AI_LAB_SECTION_MAX_PARAGRAPHS","AI_LAB_SECTION_MAX_TOKENS",
+                "AI_LAB_HYBRID_MAX_CHUNKS_PER_ARTICLE"]}
             inputs["tag_scoped_search"]=settings.AI_LAB_TAG_SCOPED_SEARCH
             inputs["initial_search_fallback"]=settings.AI_LAB_INITIAL_SEARCH_FALLBACK
         digest = salted_hmac("ai-lab-private-answer", json.dumps(inputs, ensure_ascii=False, sort_keys=True), algorithm="sha256").hexdigest()
