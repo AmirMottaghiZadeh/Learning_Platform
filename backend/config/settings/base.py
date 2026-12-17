@@ -822,6 +822,7 @@ AI_LAB_TAG_SCOPED_SEARCH = config("AI_LAB_TAG_SCOPED_SEARCH", default=True, cast
 AI_LAB_INITIAL_SEARCH_FALLBACK = config("AI_LAB_INITIAL_SEARCH_FALLBACK", default=True, cast=bool)
 AI_LAB_HYBRID_EVIDENCE_FOCUS = config("AI_LAB_HYBRID_EVIDENCE_FOCUS", default=True, cast=bool)
 AI_LAB_HYBRID_EVIDENCE_MAX_PASSAGES = config("AI_LAB_HYBRID_EVIDENCE_MAX_PASSAGES", default=32, cast=int)
+AI_LAB_HYBRID_EVIDENCE_LINKED_PASSAGES = config("AI_LAB_HYBRID_EVIDENCE_LINKED_PASSAGES", default=24, cast=int)
 AI_LAB_HYBRID_REGIMEN_ENRICHMENT = config("AI_LAB_HYBRID_REGIMEN_ENRICHMENT", default=True, cast=bool)
 # Expand only source-owned relationships after ordinary broad retrieval.
 AI_LAB_SOURCE_CONTEXT_ENABLED = config("AI_LAB_SOURCE_CONTEXT_ENABLED", default=True, cast=bool)
@@ -837,6 +838,7 @@ AI_LAB_SOURCE_CONTEXT_LEAD_ARTICLES = config("AI_LAB_SOURCE_CONTEXT_LEAD_ARTICLE
 AI_LAB_SOURCE_CONTEXT_NEIGHBORS = config("AI_LAB_SOURCE_CONTEXT_NEIGHBORS", default=6, cast=int)
 AI_LAB_SOURCE_CONTEXT_LINKED_ARTICLES = config("AI_LAB_SOURCE_CONTEXT_LINKED_ARTICLES", default=6, cast=int)
 AI_LAB_SOURCE_CONTEXT_MAX_PASSAGES = config("AI_LAB_SOURCE_CONTEXT_MAX_PASSAGES", default=96, cast=int)
+AI_LAB_SOURCE_CONTEXT_SECTION_PASSAGES = config("AI_LAB_SOURCE_CONTEXT_SECTION_PASSAGES", default=20, cast=int)
 # How many drug monographs a therapy question may open for the drugs its own
 # evidence names. Each one adds indication-scoped dose rows; no model call.
 AI_LAB_SOURCE_CONTEXT_DOSE_DRUGS = config("AI_LAB_SOURCE_CONTEXT_DOSE_DRUGS", default=10, cast=int)
@@ -850,7 +852,7 @@ AI_LAB_SECTION_MAX_TOKENS = config("AI_LAB_SECTION_MAX_TOKENS", default=2000, ca
 # indications, adverse effects, ...) from the same article or its own monograph.
 AI_LAB_DRUG_FACT_COMPLETION_ENABLED = config("AI_LAB_DRUG_FACT_COMPLETION_ENABLED", default=True, cast=bool)
 AI_LAB_DRUG_FACT_MAX_DRUGS = config("AI_LAB_DRUG_FACT_MAX_DRUGS", default=8, cast=int)
-AI_LAB_DRUG_FACT_MAX_ROWS_PER_DRUG = config("AI_LAB_DRUG_FACT_MAX_ROWS_PER_DRUG", default=4, cast=int)
+AI_LAB_DRUG_FACT_MAX_ROWS_PER_DRUG = config("AI_LAB_DRUG_FACT_MAX_ROWS_PER_DRUG", default=6, cast=int)
 AI_LAB_DRUG_FACT_MAX_TOKENS = config("AI_LAB_DRUG_FACT_MAX_TOKENS", default=1800, cast=int)
 AI_LAB_DRUG_FACT_MAX_PARAGRAPHS = config("AI_LAB_DRUG_FACT_MAX_PARAGRAPHS", default=24, cast=int)
 AI_LAB_SOURCE_LINK_CACHE_TTL_SECONDS = config("AI_LAB_SOURCE_LINK_CACHE_TTL_SECONDS", default=86400, cast=int)

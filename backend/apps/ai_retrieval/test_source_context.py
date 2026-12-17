@@ -197,6 +197,47 @@ class SourceContextIntegrationTests(TestCase):
         passages,_=self.expand()
         self.assertTrue(any(p.article_id=="3852" and "400 to 600 mg" in p.text for p in passages))
 
+    def test_monograph_indication_block_is_chosen_by_the_citing_title_not_row_order(self):
+        self.write_article("3851",'''<div id="topicText"><p class="headingAnchor" id="H1"><span class="h1">Treatment</span>
+            We recommend <a class="drug" data-topicid="3852">Fixturemed</a> for ConditionY acute emergencies.</p></div>''',
+            title="ConditionY acute treatment")
+        self.write_article("3852",'''<div id="topicText"><p class="headingAnchor" id="H1"><span class="h1">Dosing: Adult</span></p>
+            <p>DifferentCondition:</p><p>Oral: 999 mg daily.</p>
+            <p>ConditionY, acute treatment:</p>
+            <p>Note: limit use to the source-defined maximum per month.</p>
+            <p>Oral: 400 to 600 mg once (Ref).</p></div>''',title="Fixturemed: Drug information")
+        self.build_reference(force=True)
+        call_command("build_hybrid_index",stdout=StringIO())
+        self.generation=RetrievalGeneration.objects.latest("created_at")
+        self.r=HybridRetriever(self.r.request,generation=self.generation)
+        passages,_=self.expand()
+        doses=[p for p in passages if p.article_id=="3852"]
+        self.assertTrue(any("400 to 600 mg" in p.text for p in doses))
+        self.assertFalse(any("999 mg" in p.text for p in doses))
+
+    def test_a_drug_linked_from_two_paragraphs_keeps_both_citing_parents(self):
+        self.write_article("3851",'''<div id="topicText">
+            <p class="headingAnchor" id="H1"><span class="h1">Initial treatment</span>
+            For initial therapy of ConditionY we recommend <a class="drug" data-topicid="3852">Fixturemed</a>.</p>
+            <p>The alternative recommendation also names <a class="drug" data-topicid="3852">Fixturemed</a> for ConditionY.</p></div>''',
+            title="ConditionY treatment")
+        self.write_article("3852",'''<div id="topicText"><p class="headingAnchor" id="H1"><span class="h1">Dosing: Adult</span></p>
+            <p>ConditionY:</p><p>Oral: 10 mg daily for the source-defined indication.</p></div>''',
+            title="Fixturemed: Drug information")
+        self.build_reference(force=True)
+        call_command("build_hybrid_index",stdout=StringIO())
+        self.generation=RetrievalGeneration.objects.latest("created_at")
+        self.r=HybridRetriever(self.r.request,generation=self.generation)
+        rows=list(ReferenceParagraph.objects.filter(article__generation_id=self.generation.source_generation,
+            article__source_id="3851").order_by("ordinal"))
+        seeds=self.r.passages([SimpleNamespace(source_id="3851",content_hash=row.article.content_hash,block_ids=[row.pk])
+                               for row in rows],consume=False)
+        passages,_=source_context.expand(self.r,seeds,"درمان ConditionY چیست؟","ConditionY treatment",
+            audience="adult",intent="treatment",concepts=["conditiony"])
+        doses=[p for p in passages if p.article_id=="3852" and "10 mg" in p.text]
+        self.assertTrue(doses)
+        self.assertTrue(any(len(p.relations) >= 2 for p in doses))
+
     def test_denied_linked_article_is_not_read_or_exposed(self):
         allowed=self.r.permitted
         with patch.object(self.r,"permitted",side_effect=lambda identifier:identifier!="3852" and allowed(identifier)):

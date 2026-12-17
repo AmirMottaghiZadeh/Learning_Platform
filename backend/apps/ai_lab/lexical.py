@@ -408,3 +408,19 @@ def bounded_passages(sections, selected_ids, audit):
         audit["limited"] = True
     audit.update(selected_sections=len(groups), selected_passages=len(result), selected_passage_characters=characters)
     return result
+
+
+# Suffix rules normalize inflections so hypertensive<->hypertension,
+# emergencies<->emergency and diseases<->disease share one stem.
+_STEM_RULES = (("ations", ""), ("ation", ""), ("ically", "ic"), ("ical", "ic"), ("ics", "ic"),
+               ("ic", ""), ("ally", "al"), ("ous", ""), ("ives", ""), ("ive", ""),
+               ("ions", ""), ("ion", ""), ("ies", "y"), ("ing", ""), ("ed", ""),
+               ("es", ""), ("s", ""), ("e", ""))
+
+
+def title_stem(token):
+    token = (token or "").lower()
+    for suffix, replacement in _STEM_RULES:
+        if len(token) > len(suffix) + 2 and token.endswith(suffix):
+            return token[:-len(suffix)] + replacement
+    return token

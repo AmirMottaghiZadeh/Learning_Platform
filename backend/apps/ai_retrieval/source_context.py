@@ -16,7 +16,7 @@ from apps.ai_lab.models import ReferenceArticle, ReferenceParagraph, ReferenceSe
 from apps.ai_lab.provider import ProviderError
 from apps.ai_lab.section_tree import balanced_paragraphs, expand_sections, therapy_root
 from apps.uptodate.search_catalog import normalize
-from . import evidence, media, regimens, source_links
+from . import evidence, media, monograph_facts, regimens, source_links
 from .chunking import source_metadata
 from .models import ReferenceMedia
 
@@ -67,12 +67,14 @@ class SourceContext:
         self.links = getattr(retriever, "_source_link_maps", {})
         retriever._source_link_maps = self.links
         self.result, self.original = {}, set()
+        self.section_link_passages = 0
         self.stats = {"neighbors": 0, "subsections": 0, "section_links": 0, "article_links": 0, "graphic_links": 0,
                       "dose_sweep": 0, "denied_links": 0, "unavailable_links": 0, "limited": False}
         # Headroom the dose sweep may use past the passage cap, so link-following
         # cannot crowd out the dose rows a therapy answer needs.
         self.reserve = 0
         self.visited = set()
+        self.link_passages = {}
         self.articles = {}
 
     def sections(self, article):
@@ -334,6 +336,54 @@ class SourceContext:
                         return
                     self.add(passage, seed, "subsections", root.heading)
 
+    def monograph_dose_rows(self, monograph, parent, *, audience=None, limit=None, label=""):
+        """Return the original rows of the monograph indication block matching the citing source."""
+        limit = limit or max(1, settings.AI_LAB_DRUG_FACT_MAX_ROWS_PER_DRUG)
+        effective = audience or self.audience
+        if effective == "general" and parent is not None:
+            inherited, _ = source_metadata(parent.title, parent.heading_path or [parent.section])
+            if inherited in {"adult", "pediatric"}:
+                effective = inherited
+        allowed = []
+        for section in self.sections(monograph):
+            path = section.heading_path or [section.heading]
+            if not monograph_facts.DOSE_SECTION.search(" > ".join(path)):
+                continue
+            actual, _ = source_metadata(monograph.title, path)
+            if actual != "general" and effective in {"adult", "pediatric"} and actual != effective:
+                continue
+            allowed.append(section.pk)
+        if not allowed:
+            return []
+        rows = list(ReferenceParagraph.objects.filter(article=monograph, section_id__in=allowed)
+            .filter(Q(retrieval_number__isnull=False) | Q(exclusion_reason="too_short"))
+            .select_related("article", "section").order_by("section__ordinal", "ordinal")[:400])
+        profile = self.profile or {}
+        conditions = profile.get("conditions", ()) or ()
+        context = [self.query or "", " ".join(self.concepts),
+            str(profile.get("focus") or ""), str(profile.get("care_setting") or ""),
+            " ".join(str(value) for value in profile.get("constraints", ()) or ()),
+            " ".join(row.get("name", "") if isinstance(row, dict) else str(row) for row in conditions)]
+        if parent is not None:
+            parent_text = parent.text or ""
+            mention = ""
+            if label:
+                match = re.search(r"\b" + r"[^a-z0-9]+".join(re.escape(word) for word in normalize(label).split()) + r"\b",
+                                  parent_text, re.I)
+                if match:
+                    left = max(parent_text.rfind(mark, 0, match.start()) for mark in ".!?\n")
+                    ends = [pos for pos in (parent_text.find(mark, match.end()) for mark in ".!?\n") if pos >= 0]
+                    right = min(ends) if ends else len(parent_text)
+                    mention = parent_text[left + 1:right + 1]
+            if not mention:
+                mention = parent_text[:300]
+            context.extend([parent.title, parent.section, " > ".join(parent.heading_path), mention])
+        chosen, meta = monograph_facts.select_rows(rows, context=" ".join(context),
+            title=parent.title if parent is not None else monograph.title, limit=limit)
+        if chosen:
+            self.stats["monograph_blocks"] = self.stats.get("monograph_blocks", 0) + 1
+        return chosen
+
     def linked_article(self, article, parent, link, *, depth=0, kind="article_links"):
         if len(self.result) >= max(1, settings.AI_LAB_SOURCE_CONTEXT_MAX_PASSAGES) + self.reserve:
             self.stats["limited"] = True
@@ -363,6 +413,11 @@ class SourceContext:
         if identifier:
             rows = list(self.section_rows(article, identifier))
         else:
+            if drug and self.regimen:
+                rows = self.monograph_dose_rows(article, parent, audience=audience, label=link.get("label", ""))
+                if rows:
+                    self.add_group(self.passages(rows, audience=audience), parent, kind, link["label"])
+                return
             sections = self.sections(article)
             pattern = (lexical.REGIMEN_HEADING if drug and self.regimen
                        else "|".join(lexical.INTENTS[name][1] for name in self.drug_intents) if drug
@@ -403,6 +458,15 @@ class SourceContext:
             kind = "section"
         identity = (kind, identifier, link.get("section_id", ""))
         if identity in self.visited:
+            # The same original target can be linked from several cited
+            # paragraphs (e.g. a drug named in two recommendations). Keep every
+            # citing paragraph as a relation so focus can retain it when any of
+            # those paragraphs is selected.
+            relation = {"source_id": parent.id, "kind": kind, "label": link.get("label", "")[:240]}
+            for passage_id in self.link_passages.get(identity, ()):
+                old = self.result.get(passage_id)
+                if old is not None and relation not in old.relations:
+                    self.result[passage_id] = replace(old, relations=(*old.relations, relation))
             return
         if kind == "article" and identifier != parent.article_id \
                 and counts["article"] >= settings.AI_LAB_SOURCE_CONTEXT_LINKED_ARTICLES:
@@ -415,13 +479,14 @@ class SourceContext:
                 self.stats["limited"] = True
                 return
         if kind == "graphic":
-            if counts[kind] >= 2:
+            if counts[kind] >= 4:
                 self.stats["limited"] = True
                 return
             counts[kind] += 1
             prefix = "graphic-" + identifier + "-"
             rows = ReferenceMedia.objects.filter(generation=self.r.generation, source_id=parent.article_id,
                 content_hash=parent.content_hash, media_key__startswith=prefix).order_by("pk")[:2]
+            added = []
             for row in rows:
                 raw = source_links.services.get_topic(identifier, include_memberships=False)
                 if raw is None or sha256(raw["body_html"].encode()).hexdigest() != row.descriptor.get("graphic_hash"):
@@ -429,22 +494,35 @@ class SourceContext:
                 row_passage = media.passage(row)
                 if row_passage is not None:
                     self.add(row_passage, parent, "graphic_links", link["label"])
+                    if row_passage.id in self.result:
+                        added.append(row_passage.id)
+            self.link_passages[identity] = added
             return
         if kind == "section" or identifier == parent.article_id:
             if counts["section"] >= 4:
                 self.stats["limited"] = True
                 return
             article = self.article(parent.article_id)
-            if article is not None:
+            remaining = max(0, settings.AI_LAB_SOURCE_CONTEXT_SECTION_PASSAGES - self.section_link_passages)
+            if article is not None and remaining:
                 before = len(self.result)
-                self.add_group(self.passages(self.section_rows(article, link.get("section_id", ""))),
-                               parent, "section_links", link["label"])
-                counts["section"] += int(len(self.result) > before)
+                before_ids = set(self.result)
+                candidates = [passage for passage in self.passages(self.section_rows(article, link.get("section_id", "")))
+                              if passage.id not in self.result]
+                self.add_group(candidates[:remaining], parent, "section_links", link["label"])
+                added = len(self.result) - before
+                self.link_passages[identity] = [passage_id for passage_id in self.result if passage_id not in before_ids]
+                self.section_link_passages += added
+                counts["section"] += int(added > 0)
+            else:
+                self.stats["limited"] = True
             return
         article = self.article(identifier)
         before = len(self.result)
+        before_ids = set(self.result)
         if article is not None:
             self.linked_article(article, parent, link)
+            self.link_passages[identity] = [passage_id for passage_id in self.result if passage_id not in before_ids]
             counts["article"] += int(len(self.result) > before)
         else:
             self.stats["unavailable_links"] += 1
@@ -498,45 +576,22 @@ class SourceContext:
             candidates[identifier] = parent
             if len(candidates) >= remaining:
                 break
-        if not candidates or not self.concepts:
+        if not candidates:
             return
 
-        # One bounded read per stage for all missing drugs. Match indication
-        # anchors inside their dosing sections before reading adjacent original rows.
+        # One bounded read per stage for all missing drugs. The monograph's
+        # indication blocks are matched to the citing paragraph, article and
+        # question instead of requiring the exact condition words to appear in
+        # a dosing paragraph.
         self.regimen_attempts.update(candidates)
         self.r.check_cancelled()
-        sections = ReferenceSection.objects.filter(article__generation_id=self.r.generation.source_generation,
-            article__source_id__in=candidates).select_related("article").order_by("ordinal")
-        allowed, indication_headings = [], []
-        for section in sections:
-            path = section.heading_path or [section.heading]
-            if not re.search(lexical.REGIMEN_HEADING, " > ".join(path), re.I):
-                continue
-            parent = candidates[section.article.source_id]
-            age = self.audience
-            if age == "general":
-                age, _ = source_metadata(parent.title, parent.heading_path or [parent.section])
-            actual, _ = source_metadata(section.article.title, path)
-            if actual != "general" and age not in {"general", actual}:
-                continue
-            allowed.append(section.pk)
-            if set(self.concepts) <= set(lexical.tokens(" ".join(path))):
-                indication_headings.append(section.pk)
-        if not allowed:
+        rows = []
+        for identifier, parent in candidates.items():
+            monograph = self.article(identifier)
+            if monograph is not None:
+                rows.extend(self.monograph_dose_rows(monograph, parent, audience=self.audience))
+        if not rows:
             return
-        expression = reduce(operator.and_, [SearchQuery(word, config="english") for word in self.concepts])
-        base = ReferenceParagraph.objects.filter(section_id__in=allowed)
-        matches = list(base.annotate(document=SearchVector("text", config="english"))
-            .filter(Q(document=expression) | Q(section_id__in=indication_headings))
-            .annotate(position=Window(RowNumber(), partition_by=[F("article_id")], order_by=F("ordinal").asc()))
-            .filter(position__lte=8).select_related("article", "section").order_by("ordinal"))
-        if not matches:
-            return
-        neighbors = self.indication_neighbors(base, matches)
-        by_article = {}
-        for row in matches:
-            by_article.setdefault(row.article.source_id, []).append(row)
-        rows = [row for group in by_article.values() for row in self.select_indication_rows(group, neighbors)]
         passages = self.passages(rows)
         roles = regimens.regimen_roles(passages, names, self.profile, self.query, self.audience,
                                       source_parents=candidates)
@@ -664,6 +719,21 @@ class SourceContext:
         # Only then follow one outward hop; never crawl linked article bodies.
         counts = {"section":0, "article":0, "graphic":0}
         scanned, related_scanned, pending = set(), set(), []
+
+        def avoided_mention(text, label):
+            if not label:
+                return False
+            lowered, target = (text or "").lower(), label.lower()
+            index = lowered.find(target)
+            while index >= 0:
+                left = max(lowered.rfind(mark, 0, index) for mark in ".!?\n")
+                ends = [pos for pos in (lowered.find(mark, index + len(target)) for mark in ".!?\n") if pos >= 0]
+                right = min(ends) if ends else len(lowered)
+                if re.search(r"\b(?:avoid(?:ed)?|contraindicat\w*|not recommended|do not use|should not be used)\b",
+                             lowered[left + 1:right + 1]):
+                    return True
+                index = lowered.find(target, index + len(target))
+            return False
         with telemetry.operation("source_context_scan"):
             while True:
                 parents = [p for p in self.result.values() if p.article_id in leading
@@ -691,6 +761,8 @@ class SourceContext:
                         if self.regimen and link.get("drug") and re.search(
                                 r"\b(?:to avoid|contraindicat\w*)\b", " > ".join(parent.heading_path) or parent.section,re.I):
                             continue
+                        if self.regimen and link.get("drug") and avoided_mention(parent.text, link.get("label", "")):
+                            continue
                         score = lexical.heading_score(parent.section, parent.heading_path, self.context)
                         same_article = link.get("target_id",parent.article_id) == parent.article_id
                         if link["kind"] == "section" or (same_article and link.get("section_id")):
@@ -713,6 +785,8 @@ class SourceContext:
                 source_id__in=targets, title__icontains="drug information").values_list("source_id", flat=True))
         if self.regimen:
             def drug_priority(priority, parent, link):
+                if link["kind"] == "graphic":
+                    return 0
                 if link.get("target_id") not in drug_ids:
                     return priority+2
                 label = set(lexical.tokens(link["label"]))

@@ -48,7 +48,8 @@ Cover each requested aspect for which evidence exists. For a requested regimen g
 route, schedule, duration and material restrictions for each recommended drug as applicable. When evidence
 recommends or names a drug, also give its documented dose, route and schedule from the supplied evidence even
 when that paragraph is under another heading or comes from the drug's own monograph; never say a dose is
-missing while a supplied paragraph documents it.
+missing while a supplied paragraph documents it. Linked monograph paragraphs and original tables in the supplied
+evidence are source facts too; use and cite them rather than saying the information is unavailable.
 When the question asks for all, every, list or complete items (تمام، همه، فهرست، لیست), enumerate EVERY item the
 supplied evidence documents, grouped as the source groups them; never shorten with «...», «مانند» or skip items.
 Use every supplied paragraph of a listed section that contributes an item, and cite each item's paragraph.
@@ -200,20 +201,44 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
                 for passage, initial, scoped, roles, score, section, index in rows]
 
     # Reuse text scores. Only marginal coverage changes as the bundle fills.
+    monograph_root, monograph_dose = {}, {}
+    for passage in passages:
+        title = passage.title or ""
+        if "drug information" in title.lower():
+            path = " > ".join(passage.heading_path or (passage.section,))
+            text = (passage.text or "").strip()
+            monograph_root[passage.id] = normalize(title.split(":", 1)[0].split("(", 1)[0])
+            monograph_dose[passage.id] = bool(
+                re.search(lexical.REGIMEN_HEADING, path, re.I)
+                and evidence.DOSE_NUMBER.search(text)
+                and not text.lower().startswith("note"))
+
+    def admission_score(row):
+        passage, _, scoped, roles, score, section, _ = row
+        root = monograph_root.get(passage.id, "")
+        pending_dose = bool(root and monograph_dose.get(passage.id) and root not in drug_amount_covered)
+        linked = bool(passage.relations and (
+            passage.media or root or evidence.DOSE_NUMBER.search(passage.text or "")))
+        return (score + 10 * len(scoped - qualifiers) + 8 * len(roles - covered)
+                + 2 * (section not in sections) + (60 if pending_dose else 0) + (12 if linked else 0))
+
     result, covered, qualifiers, sections = [], set(), set(), set()
     remaining = dict(regimen_roles or {})
-    drug_covered = set()
+    drug_covered, drug_amount_covered = set(), set()
     while rows:
         position = max(range(len(rows)), key=lambda i: (
             rows[i][1],
             bool(remaining and "treatment_selection" in rows[i][3] - covered),
             any(part == "amount" for _, part in remaining.get(rows[i][0].id, set()) - drug_covered),
-            len(remaining.get(rows[i][0].id, set()) - drug_covered), rows[i][4] + 10 * len(rows[i][2] - qualifiers)
-            + 8 * len(rows[i][3] - covered) + 2 * (rows[i][5] not in sections), -rows[i][6]))
+            len(remaining.get(rows[i][0].id, set()) - drug_covered),
+            admission_score(rows[i]), -rows[i][6]))
         passage, _, scoped, roles, _, section, _ = rows.pop(position)
         result.append(passage)
         covered.update(roles)
         drug_covered.update(remaining.pop(passage.id, ()))
+        root = monograph_root.get(passage.id, "")
+        if root and monograph_dose.get(passage.id):
+            drug_amount_covered.add(root)
         qualifiers.update(scoped)
         sections.add(section)
     return result

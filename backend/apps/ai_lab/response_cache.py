@@ -89,6 +89,7 @@ def prepare(question, alias, sources, history, request):
             inputs["regimen_enrichment"] = settings.AI_LAB_HYBRID_REGIMEN_ENRICHMENT
             inputs["evidence_focus"] = settings.AI_LAB_HYBRID_EVIDENCE_FOCUS
             inputs["evidence_max_passages"] = settings.AI_LAB_HYBRID_EVIDENCE_MAX_PASSAGES
+            inputs["evidence_linked_passages"] = settings.AI_LAB_HYBRID_EVIDENCE_LINKED_PASSAGES
             inputs["plan_candidates"] = settings.AI_LAB_PLAN_CANDIDATE_ARTICLES
             inputs["lexical_timeout_ms"] = settings.AI_LAB_LEXICAL_STATEMENT_TIMEOUT_MS
             inputs["model_round"] = [settings.AI_LAB_HYBRID_MODEL_ROUND,
@@ -97,7 +98,7 @@ def prepare(question, alias, sources, history, request):
                 "AI_LAB_SOURCE_CONTEXT_ENABLED","AI_LAB_SOURCE_CONTEXT_START_ARTICLES",
                 "AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES","AI_LAB_SOURCE_CONTEXT_LEAD_ARTICLES",
                 "AI_LAB_SOURCE_CONTEXT_NEIGHBORS","AI_LAB_SOURCE_CONTEXT_LINKED_ARTICLES",
-                "AI_LAB_SOURCE_CONTEXT_MAX_PASSAGES","AI_LAB_SECTION_EXPANSION_ENABLED",
+                "AI_LAB_SOURCE_CONTEXT_MAX_PASSAGES","AI_LAB_SOURCE_CONTEXT_SECTION_PASSAGES","AI_LAB_SECTION_EXPANSION_ENABLED",
                 "AI_LAB_SECTION_NEIGHBOR_WINDOW","AI_LAB_SECTION_MAX_PARAGRAPHS","AI_LAB_SECTION_MAX_TOKENS",
                 "AI_LAB_HYBRID_MAX_CHUNKS_PER_ARTICLE","AI_LAB_DRUG_FACT_COMPLETION_ENABLED",
                 "AI_LAB_DRUG_FACT_MAX_DRUGS","AI_LAB_DRUG_FACT_MAX_ROWS_PER_DRUG",

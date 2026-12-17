@@ -371,6 +371,20 @@ class StructuredAgentTests(SimpleTestCase):
             lookup_kind="topic", audience="general")
         self.assertIn(dose, ordered)
 
+    def test_monograph_dose_rows_are_ordered_before_unrelated_background(self):
+        dose = replace(reference(20, "Oral: 5 to 20 mg IV every 10 minutes."), title="Fixturemed: Drug information",
+                       section="Dosing: Adult", heading_path=("Dosing: Adult",))
+        background = reference(30, "The epidemiology and historical background of the condition.")
+        value = profile(kind="disease_question", objectives=["treatment", "dose"], regimen_requested=True,
+                        conditions=[{"name": "conditiony", "status": "reported"}],
+                        medications=[], findings=[], constraints=[])
+        ordered = scoped.ordered_evidence(
+            [background, dose], "conditiony emergency treatment",
+            agent._requirements("درمان ConditionY اورژانسی چیست", "treatment", value),
+            "درمان ConditionY اورژانسی چیست", question_profile=value, intent="treatment",
+            lookup_kind="topic", audience="general")
+        self.assertLess(ordered.index(dose), ordered.index(background))
+
     def test_a_dose_line_without_the_word_dose_counts_as_dose_evidence(self):
         value = profile(kind="disease_question", objectives=["dose"], regimen_requested=True,
                         conditions=[{"name": "conditiony", "status": "reported"}],

@@ -31,7 +31,7 @@ from apps.ai_lab.provider import ProviderError
 from apps.ai_lab.retrieval import Passage
 from apps.uptodate import services as uptodate
 from apps.uptodate.search_catalog import SearchCatalog, normalize
-from . import embeddings, evidence, indexing, regimens, vectors
+from . import embeddings, evidence, indexing, monograph_facts, regimens, vectors
 from .models import RetrievalHead, SearchAlias, SearchChunk
 from .chunking import BRAND_DB_PATTERN, token_count
 from .query_terms import query_text
@@ -103,21 +103,9 @@ def drug_name_catalog(source_generation):
 
 
 # A title catalog is small, immutable per generation and far cheaper than
-# ranking the whole chunk corpus with an OR query. The suffix rules normalize
-# inflections so hypertensive↔hypertension, emergencies↔emergency and
-# diseases↔disease share one stem.
-_STEM_RULES = (("ations", ""), ("ation", ""), ("ically", "ic"), ("ical", "ic"), ("ics", "ic"),
-               ("ic", ""), ("ally", "al"), ("ous", ""), ("ives", ""), ("ive", ""),
-               ("ions", ""), ("ion", ""), ("ies", "y"), ("ing", ""), ("ed", ""),
-               ("es", ""), ("s", ""), ("e", ""))
-
-
-def _title_stem(token):
-    token = token.lower()
-    for suffix, replacement in _STEM_RULES:
-        if len(token) > len(suffix) + 2 and token.endswith(suffix):
-            return token[:-len(suffix)] + replacement
-    return token
+# ranking the whole chunk corpus with an OR query. The shared stemmer lives in
+# lexical so monograph block matching reads the same stems.
+_title_stem = lexical.title_stem
 
 
 @lru_cache(maxsize=2)
@@ -1288,27 +1276,6 @@ class HybridRetriever:
         names = drug_name_catalog(self.generation.source_generation)
         if not names:
             return passages, {"enabled": False}
-        counts = {}
-        for passage in passages:
-            if passage.media:
-                continue
-            words = normalize(passage.text).split()[:500]
-            seen = set()
-            for position in range(len(words)):
-                for size in range(min(6, len(words) - position), 0, -1):
-                    key = tuple(words[position:position + size])
-                    if (key in names and key not in seen
-                            and (position + size >= len(words) or words[position + size] not in CLASS_FOLLOW)):
-                        seen.add(key)
-                        counts[key] = counts.get(key, 0) + 1
-                        break
-        if not counts:
-            return passages, {"enabled": True, "drugs": []}
-        max_drugs = max(1, settings.AI_LAB_DRUG_FACT_MAX_DRUGS)
-        per_drug = max(1, settings.AI_LAB_DRUG_FACT_MAX_ROWS_PER_DRUG)
-        budget_tokens = max(1, settings.AI_LAB_DRUG_FACT_MAX_TOKENS)
-        budget_paragraphs = max(1, settings.AI_LAB_DRUG_FACT_MAX_PARAGRAPHS)
-
         objectives = [intent]
         for objective in (question_profile or {}).get("objectives", ()) or ():
             if isinstance(objective, str) and objective not in objectives:
@@ -1332,18 +1299,55 @@ class HybridRetriever:
         if not patterns:
             patterns = [lexical.REGIMEN_HEADING]
         aspect = "|".join(f"(?:{pattern})" for pattern in patterns)
+        avoid_mention = re.compile(
+            r"\b(?:avoid(?:ed)?|contraindicat\w*|not recommended|do not use|should not be used)\b", re.I)
+
+        def sentence_with(text, start, end):
+            left = max(text.rfind(mark, 0, start) for mark in ".!?\n")
+            ends = [pos for pos in (text.find(mark, end) for mark in ".!?\n") if pos >= 0]
+            right = min(ends) if ends else len(text)
+            return text[left + 1:right + 1]
+
+        def mention_pattern(key):
+            return re.compile(r"\b" + r"[^a-z0-9]+".join(re.escape(word) for word in key) + r"\b", re.I)
+
+        counts, mentions = {}, {}
+        for passage in passages:
+            if passage.media or "drug information" in (passage.title or "").lower():
+                continue
+            words = normalize(passage.text).split()[:500]
+            seen = set()
+            for position in range(len(words)):
+                for size in range(min(6, len(words) - position), 0, -1):
+                    key = tuple(words[position:position + size])
+                    if (key not in names or key in seen
+                            or (position + size < len(words)
+                                and words[position + size] in CLASS_FOLLOW)):
+                        continue
+                    seen.add(key)
+                    if dosing_requested:
+                        match = mention_pattern(key).search(passage.text or "")
+                        if match and avoid_mention.search(sentence_with(passage.text or "", match.start(), match.end())):
+                            # An avoided drug's dose is not needed for the answer;
+                            # keep it out of the dose completion budget.
+                            break
+                    counts[key] = counts.get(key, 0) + 1
+                    mentions.setdefault(key, []).append(passage)
+                    break
+        if not counts:
+            return passages, {"enabled": True, "drugs": []}
+        max_drugs = max(1, settings.AI_LAB_DRUG_FACT_MAX_DRUGS)
+        per_drug = max(1, settings.AI_LAB_DRUG_FACT_MAX_ROWS_PER_DRUG)
+        budget_tokens = max(1, settings.AI_LAB_DRUG_FACT_MAX_TOKENS)
+        budget_paragraphs = max(1, settings.AI_LAB_DRUG_FACT_MAX_PARAGRAPHS)
 
         def drug_sentences(passage, key):
             # Only the sentence naming the drug counts as its own evidence:
             # a nearby dose in a list of several drugs must not hide a missing
             # dose for this drug. Punctuation is kept here (normalize strips it).
             text = passage.text or ""
-            pattern = re.compile(r"\b" + r"[^a-z0-9]+".join(re.escape(word) for word in key) + r"\b", re.I)
-            for match in pattern.finditer(text):
-                left = max(text.rfind(mark, 0, match.start()) for mark in ".!?\n")
-                ends = [pos for pos in (text.find(mark, match.end()) for mark in ".!?\n") if pos >= 0]
-                right = min(ends) if ends else len(text)
-                yield text[left + 1:right + 1]
+            for match in mention_pattern(key).finditer(text):
+                yield sentence_with(text, match.start(), match.end())
 
         def sentence_has_dose(sentence):
             return bool(evidence.DOSE_NUMBER.search(sentence)) and not re.search(
@@ -1352,10 +1356,22 @@ class HybridRetriever:
         def has_evidence(key):
             # A fact already next to the drug name (a dose, or a paragraph
             # under the asked heading) needs no completion; a mere mention does.
+            phrase = " ".join(key)
             for passage in passages:
                 if passage.media:
                     continue
                 path = " > ".join((*passage.heading_path, passage.section))
+                title = passage.title or ""
+                if "drug information" in title.lower():
+                    root = normalize(title.split(":", 1)[0].split("(", 1)[0])
+                    text = (passage.text or "").strip()
+                    dose_row = (dosing_requested and not text.lower().startswith("note")
+                                and not (text.endswith(":") and len(text) <= 220)
+                                and bool(evidence.DOSE_NUMBER.search(text)))
+                    if root == phrase and (
+                            (dose_row and re.search(lexical.REGIMEN_HEADING, path, re.I))
+                            or (not dosing_requested and re.search(aspect, path, re.I))):
+                        return True
                 for sentence in drug_sentences(passage, key):
                     if dosing_requested and sentence_has_dose(sentence):
                         return True
@@ -1374,12 +1390,24 @@ class HybridRetriever:
                 mentioned.append(key)
         if not mentioned:
             return passages, {"enabled": True, "drugs": [], "covered": covered_drugs}
-        article_ids = list(dict.fromkeys(passage.article_id for passage in passages if not passage.media))
+        article_ids = list(dict.fromkeys(
+            passage.article_id for passage in passages
+            if not passage.media and "drug information" not in (passage.title or "").lower()))
+        base_context = [query or "", question or ""]
+        profile = question_profile or {}
+        if isinstance(profile.get("focus"), str):
+            base_context.append(profile["focus"])
+        if isinstance(profile.get("care_setting"), str):
+            base_context.append(profile["care_setting"])
         terms = set()
-        for row in (question_profile or {}).get("conditions", ()):
+        for row in profile.get("conditions", ()):
             name = row.get("name") if isinstance(row, dict) else row
             if isinstance(name, str):
+                base_context.append(name)
                 terms.update(_title_stem(token) for token in lexical.tokens(name))
+        for constraint in profile.get("constraints", ()) or ():
+            if isinstance(constraint, str):
+                base_context.append(constraint)
         for token in lexical.tokens(query):
             if token not in lexical.STOP_WORDS:
                 terms.add(_title_stem(token))
@@ -1420,21 +1448,35 @@ class HybridRetriever:
             return added
 
         audit = {"enabled": True, "drugs": [], "covered": covered_drugs, "aspects": objectives,
-                 "added_rows": 0}
+                 "added_rows": 0, "blocks": {}}
         for key in mentioned:
             name = " ".join(key)
             entries = names[key]
+            mentioning = mentions.get(key, [])
+            title_counts = {}
+            for passage in mentioning:
+                title_counts[passage.title] = title_counts.get(passage.title, 0) + 1
+            title = max(title_counts, key=title_counts.get) if title_counts else ""
+            mention_text = []
+            for passage in mentioning[:3]:
+                match = mention_pattern(key).search(passage.text or "")
+                mention_text.append(sentence_with(passage.text or "", match.start(), match.end()) if match else "")
+            context = " ".join([
+                *base_context,
+                *[f"{p.title} {' > '.join(p.heading_path) or p.section} {text}"
+                  for p, text in zip(mentioning[:3], mention_text)],
+            ])
 
             def edition_rank(item):
-                _, title = item
-                lowered = title.lower()
+                _, heading = item
+                lowered = heading.lower()
                 if audience == "pediatric":
                     priority = 0 if "pediatric" in lowered else 1
                 elif audience == "patient":
                     priority = 0 if "patient" in lowered else 1
                 else:
                     priority = 1 if ("pediatric" in lowered or "patient" in lowered) else 0
-                return (priority, 0 if lowered.endswith(": drug information") else 1, len(title), item[0])
+                return (priority, 0 if lowered.endswith(": drug information") else 1, len(heading), item[0])
 
             monograph_id = min(entries, key=edition_rank)[0]
             before = len(selected_rows)
@@ -1449,8 +1491,41 @@ class HybridRetriever:
                 matched_rows = [row for row in rows
                                 if relevant(row, " > ".join(row.section.heading_path or [row.section.heading]))]
                 add_rows(matched_rows or rows, per_drug)
-            # 2) Same-article paragraphs that name the drug and carry a dose.
-            if len(selected_rows) - before < per_drug and article_ids:
+            # 2) The drug's own monograph: select the indication block matching
+            #    the citing article/question, not just the first dose rows.
+            if len(selected_rows) - before < per_drug:
+                sections = list(ReferenceSection.objects.filter(
+                    article__generation_id=self.generation.source_generation,
+                    article__source_id=monograph_id).order_by("ordinal"))
+                allowed = []
+                for section in sections:
+                    path = " > ".join(section.heading_path or [section.heading])
+                    lowered = path.lower()
+                    if audience != "pediatric" and re.search(
+                            r"\b(?:pediatric|paediatric|children|infants?|neonat\w*)\b", lowered):
+                        continue
+                    if audience != "patient" and re.search(
+                            r"\bpatient (?:drug )?information\b|\bpatient education\b", lowered):
+                        continue
+                    if dosing_requested:
+                        if monograph_facts.DOSE_SECTION.search(path):
+                            allowed.append(section)
+                    elif re.search(aspect, path, re.I):
+                        allowed.append(section)
+                if allowed:
+                    rows = list(usable(ReferenceParagraph.objects.filter(section__in=allowed))
+                        .select_related("article", "section").order_by("section__ordinal", "ordinal")[:400])
+                    if dosing_requested:
+                        picked, meta = monograph_facts.select_rows(rows, context=context,
+                            title=title or name, limit=per_drug)
+                        add_rows(picked, per_drug)
+                        audit["blocks"][name] = meta.get("label", "")
+                    else:
+                        add_rows(rows[:per_drug], per_drug)
+            # 3) Same-article paragraphs that name the drug and carry a dose
+            #    or sit under the asked heading (fallback only when neither the
+            #    named subsection nor the monograph gave useful rows).
+            if len(selected_rows) == before and article_ids:
                 rows = list(usable(ReferenceParagraph.objects.filter(
                     article__generation_id=self.generation.source_generation,
                     article__source_id__in=article_ids, text__icontains=name))
@@ -1458,53 +1533,6 @@ class HybridRetriever:
                 matched_rows = [row for row in rows
                                 if relevant(row, " > ".join(row.section.heading_path or [row.section.heading]))]
                 add_rows(matched_rows, per_drug)
-            # 3) The drug's own monograph: pick dosing sections matching the
-            #    question's condition/indication, else the general adult ones.
-            if len(selected_rows) - before < per_drug:
-                sections = list(ReferenceSection.objects.filter(
-                    article__generation_id=self.generation.source_generation,
-                    article__source_id=monograph_id).order_by("ordinal"))
-                candidates, regimen_sections = [], []
-                for section in sections:
-                    path = " > ".join(section.heading_path or [section.heading])
-                    lowered = path.lower()
-                    if audience != "pediatric" and re.search(r"\b(?:pediatric|paediatric|children|infants?|neonat\w*)\b", lowered):
-                        continue
-                    if audience != "patient" and re.search(r"\bpatient (?:drug )?information\b|\bpatient education\b", lowered):
-                        continue
-                    is_regimen = bool(re.search(lexical.REGIMEN_HEADING, path, re.I))
-                    if is_regimen:
-                        regimen_sections.append(section)
-                    aspect_hit = bool(re.search(aspect, path, re.I))
-                    if dosing_requested and not aspect_hit:
-                        continue
-                    stemmed = {_title_stem(token) for token in lexical.tokens(path)}
-                    score = len(stemmed & terms) if terms else 0
-                    if not aspect_hit and score == 0:
-                        continue
-                    candidates.append((aspect_hit, score, section))
-                ranked_sections = sorted(candidates, key=lambda item: (not item[0], -item[1]))
-                chosen_sections = [section for _, _, section in ranked_sections[:2]]
-                if not chosen_sections and dosing_requested:
-                    chosen_sections = regimen_sections[:2]
-                if chosen_sections:
-                    rows = list(usable(ReferenceParagraph.objects.filter(section__in=chosen_sections))
-                        .select_related("article", "section").order_by("section__ordinal", "ordinal")[:400])
-                    if not dosing_requested:
-                        add_rows(rows[:per_drug], per_drug)
-                    else:
-                        picked = []
-                        for index, row in enumerate(rows):
-                            path = " > ".join(row.section.heading_path or [row.section.heading])
-                            if dose_like(row, path):
-                                if index and rows[index - 1].section_id == row.section_id \
-                                        and rows[index - 1].ordinal == row.ordinal - 1 \
-                                        and (rows[index - 1].pk not in {r.pk for r in picked}):
-                                    picked.append(rows[index - 1])
-                                picked.append(row)
-                                if len(picked) >= per_drug:
-                                    break
-                        add_rows(picked or rows, per_drug)
             if len(selected_rows) > before:
                 audit["drugs"].append(name)
         audit["added_rows"] = len(selected_rows)

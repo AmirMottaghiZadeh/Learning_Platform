@@ -70,7 +70,8 @@ def retain_with_context(passages, identifiers):
     # recommendation/negation. Iterate to cover dependencies of dependencies.
     while True:
         broken = {p.id for p in passages if p.id in selected
-                  and any(r["source_id"] not in selected for r in p.relations)}
+                  and p.relations
+                  and not any(r["source_id"] in selected for r in p.relations)}
         if not broken:
             break
         selected -= broken
@@ -235,6 +236,26 @@ def focus_passages(passages, question, query, *, lookup_kind="topic", audience="
             if len(selected) >= target:
                 break
             selected.add(passage.id)
+        # A cited paragraph's explicit source link (original table, monograph
+        # indication block) is part of the answer, not optional background: keep
+        # the linked evidence of the selected paragraphs within a bounded cap.
+        linked_cap = max(0, settings.AI_LAB_HYBRID_EVIDENCE_LINKED_PASSAGES)
+        if linked_cap:
+            parents = set(selected)
+            linked = 0
+            for passage, _, _, _ in rows:
+                if linked >= linked_cap:
+                    break
+                if passage.id in selected or not passage.relations:
+                    continue
+                if not any(relation["source_id"] in parents for relation in passage.relations):
+                    continue
+                path = " > ".join(passage.heading_path) or passage.section
+                if (passage.media or "drug information" in (passage.title or "").lower()
+                        or DOSE_NUMBER.search(passage.text)
+                        or re.search(lexical.REGIMEN_HEADING, path, re.I)):
+                    selected.add(passage.id)
+                    linked += 1
     focused = retain_with_context([row[0] for row in sorted(rows, key=lambda row: row[3])], selected)
     after_tokens = sum(token_count(passage.text) for passage in focused)
     return focused, {"version": FOCUS_VERSION, "enabled": True, "input_passages": len(passages),

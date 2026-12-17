@@ -63,6 +63,13 @@ class EvidenceFocusTests(SimpleTestCase):
         unknown=replace(other,id="P3",section="Dosing",heading_path=("Dosing",),ordinal=None)
         self.assertEqual(retain_with_context([dose,other,unknown],[dose.id]),[dose])
 
+    def test_linked_evidence_of_a_selected_paragraph_is_retained(self):
+        parent=paragraph(1,"We recommend Fixturemed for Condition treatment.")
+        table=replace(paragraph(2,"Original table: Fixturemed 10 mg IV every 10 minutes.",heading="Table"),
+            id="M1", relations=({"source_id":"P1","kind":"graphic_links","label":"table 1"},))
+        selected,_=self.focus([parent,table])
+        self.assertEqual({p.id for p in selected},{"P1","M1"})
+
     def test_unknown_semantic_or_tag_only_heading_still_reaches_the_model(self):
         row=paragraph(1,"Original source facts stated without the query's synonym.",heading="Unfamiliar heading")
         selected,_=focus_passages([row],"پرسش مرجع","unusual synonym",intent="general")
