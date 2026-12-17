@@ -52,6 +52,30 @@ def reciprocal_rank_fusion(rankings, weights=None):
     return scores
 
 
+
+def merge_media_duplicates(passages):
+    """One original table/image cited from several articles stays one passage."""
+    merged, index = [], {}
+    for passage in passages:
+        if not passage.media:
+            merged.append(passage)
+            continue
+        record = passage.media[0]
+        key = record.get("key") or (record.get("title"), record.get("graphic_hash"))
+        if key not in index:
+            index[key] = len(merged)
+            merged.append(passage)
+            continue
+        position = index[key]
+        existing = merged[position]
+        relations = list(existing.relations)
+        for relation in passage.relations:
+            if relation not in relations:
+                relations.append(relation)
+        if len(relations) != len(existing.relations):
+            merged[position] = replace(existing, relations=tuple(relations))
+    return merged
+
 @contextmanager
 def statement_timeout(milliseconds):
     """Bound one reference-search statement so FTS cannot consume the deadline."""
@@ -977,13 +1001,21 @@ class HybridRetriever:
                 passages, section_audit = self.expand_evidence_sections(
                     passages, question=question or query, query=query, intent=intent,
                     question_profile=question_profile, audience=audience, lookup_kind=lookup_kind)
+            with telemetry.operation("source_link_enrichment"):
+                passages, selected_link_audit = source_context.enrich_selected(
+                    self, passages, question or query, query, audience=audience, intent=intent,
+                    concepts=concept_terms(query, intent), question_profile=question_profile)
             with telemetry.operation("drug_fact_completion"):
                 passages, drug_audit = self.complete_mentioned_drugs(
                     passages, question=question or query, query=query, intent=intent,
                     question_profile=question_profile, audience=audience)
         else:
             section_audit = {"enabled": False, "supplement": True}
+            selected_link_audit = {"enabled": False, "supplement": True}
             drug_audit = {"enabled": False, "supplement": True}
+        # The same original table can be linked from several articles; it is
+        # one source asset, so keep a single copy and merge its citing parents.
+        passages = merge_media_duplicates(passages)
         if intent in {"treatment", "drug_therapy", "dose", "renal_dose"}:
             # The writer's budget fills in this order, so the paragraph that
             # states the recommendation and the one that carries the dose
@@ -1031,7 +1063,7 @@ class HybridRetriever:
             combined = {p.id: p for p in (allowed if explicit_media else passages)}
             for passage in ([p for p in passages if not p.media] if explicit_media else allowed):
                 combined.setdefault(passage.id,passage)
-            passages=list(combined.values())
+            passages=merge_media_duplicates(list(combined.values()))
         if not supplement and not _rebinding and not explicit_media:
             reason = self._should_rebind(query, passages)
             if reason and self._rebind_scope(query, audience, intent, lookup_kind, question_profile, reason=reason,
@@ -1046,6 +1078,7 @@ class HybridRetriever:
             "selected_passages":len(passages), "context_tokens":sum(token_count(p.text) for p in passages),
             "chunk_context_tokens":total_tokens,"evidence_focus":focus,
             "section_expansion":section_audit,
+            "selected_link_enrichment":selected_link_audit,
             "drug_fact_completion":drug_audit,
             "regimen_supplement_chunks":supplemented,"selected_media":media_count,"source_context":source_audit,
             "generation":str(self.generation.pk), "degraded":degraded, "embedding":embedding_metadata,
@@ -1311,7 +1344,7 @@ class HybridRetriever:
         def mention_pattern(key):
             return re.compile(r"\b" + r"[^a-z0-9]+".join(re.escape(word) for word in key) + r"\b", re.I)
 
-        counts, mentions = {}, {}
+        counts, mentions, first_seen = {}, {}, {}
         for passage in passages:
             if passage.media or "drug information" in (passage.title or "").lower():
                 continue
@@ -1333,6 +1366,7 @@ class HybridRetriever:
                             break
                     counts[key] = counts.get(key, 0) + 1
                     mentions.setdefault(key, []).append(passage)
+                    first_seen.setdefault(key, len(first_seen))
                     break
         if not counts:
             return passages, {"enabled": True, "drugs": []}
@@ -1379,7 +1413,7 @@ class HybridRetriever:
                         return True
             return False
 
-        ranked = sorted(counts, key=lambda key: (-counts[key], key))
+        ranked = sorted(counts, key=lambda key: (-counts[key], first_seen.get(key, 0)))
         mentioned, covered_drugs = [], []
         for key in ranked:
             if len(mentioned) >= max_drugs:

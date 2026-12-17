@@ -10,15 +10,6 @@ import re
 from apps.ai_lab import lexical
 
 
-# Common clinical abbreviations and synonyms expand only for matching; they are
-# never shown to the writer and never stand in for source text.
-EXPANSIONS = {
-    "bp": ("blood", "pressure"),
-    "htn": ("hypertension",),
-    "ich": ("intracerebral", "hemorrhage"),
-    "sah": ("subarachnoid", "hemorrhage"),
-    "ais": ("acute", "ischemic", "stroke"),
-}
 DOSE_SECTION = re.compile(r"\bdos(?:e|es|ing|age)\b(?!\s+forms?)", re.I)
 GENERIC_TITLE = frozenset("acute chronic treatment management prognosis overview disease disorder "
                           "syndrome therapy adult adults pediatric children patient information spontaneous".split())
@@ -30,20 +21,7 @@ ROUTE_LABEL = re.compile(
 
 
 def stem_terms(text):
-    words = lexical.tokens(text or "")
-    result = set()
-    for word in words:
-        if word in lexical.STOP_WORDS:
-            continue
-        stem = lexical.title_stem(word)
-        result.add(stem)
-        for extra in EXPANSIONS.get(word, ()):
-            result.add(lexical.title_stem(extra))
-        if stem == "hypertens":
-            result.update({"hypertens", "blood", "pressur"})
-    if "blood" in words and "pressure" in words:
-        result.add("hypertens")
-    return result
+    return lexical.clinical_terms(text)
 
 
 def entity_terms(title):

@@ -839,6 +839,7 @@ AI_LAB_SOURCE_CONTEXT_NEIGHBORS = config("AI_LAB_SOURCE_CONTEXT_NEIGHBORS", defa
 AI_LAB_SOURCE_CONTEXT_LINKED_ARTICLES = config("AI_LAB_SOURCE_CONTEXT_LINKED_ARTICLES", default=6, cast=int)
 AI_LAB_SOURCE_CONTEXT_MAX_PASSAGES = config("AI_LAB_SOURCE_CONTEXT_MAX_PASSAGES", default=96, cast=int)
 AI_LAB_SOURCE_CONTEXT_SECTION_PASSAGES = config("AI_LAB_SOURCE_CONTEXT_SECTION_PASSAGES", default=20, cast=int)
+AI_LAB_SOURCE_CONTEXT_SELECTED_LINKS = config("AI_LAB_SOURCE_CONTEXT_SELECTED_LINKS", default=16, cast=int)
 # How many drug monographs a therapy question may open for the drugs its own
 # evidence names. Each one adds indication-scoped dose rows; no model call.
 AI_LAB_SOURCE_CONTEXT_DOSE_DRUGS = config("AI_LAB_SOURCE_CONTEXT_DOSE_DRUGS", default=10, cast=int)

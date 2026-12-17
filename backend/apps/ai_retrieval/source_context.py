@@ -839,6 +839,91 @@ class SourceContext:
         return list(self.result.values()), self.stats
 
 
+def enrich_selected(retriever, passages, question, query, *, audience, intent, concepts, question_profile=None):
+    """Follow explicit source links/tables of the finally selected paragraphs.
+
+    The first expansion works around the initial seeds; a later paragraph that
+    reaches the answer through focus or section expansion can still point to an
+    original table, monograph block or related section that was never followed.
+    This bounded pass adds only targets not already present in the evidence.
+    """
+    if not settings.AI_LAB_SOURCE_CONTEXT_ENABLED or not passages:
+        return passages, {"enabled": False}
+    limit = max(0, settings.AI_LAB_SOURCE_CONTEXT_SELECTED_LINKS)
+    audit = {"enabled": True, "added": 0, "links": 0, "limited": False}
+    if not limit:
+        audit["limited"] = True
+        return passages, audit
+    reader = SourceContext(retriever, query, question, audience=audience, intent=intent,
+                           concepts=concepts, question_profile=question_profile)
+    reader.result = {passage.id: passage for passage in passages}
+    original_ids = set(reader.result)
+    reader.reserve = max(0, len(reader.result) + limit - settings.AI_LAB_SOURCE_CONTEXT_MAX_PASSAGES)
+    article_ids = {passage.article_id for passage in passages}
+    section_keys = {(passage.article_id, passage.target.get("params", {}).get("sectionId"))
+                    for passage in passages if not passage.media}
+    media_keys = [passage.media[0].get("key", "") for passage in passages if passage.media and passage.media]
+
+    def avoided(parent, label):
+        if not label:
+            return False
+        lowered, target = (parent.text or "").lower(), label.lower()
+        index = lowered.find(target)
+        while index >= 0:
+            left = max(lowered.rfind(mark, 0, index) for mark in ".!?\n")
+            ends = [pos for pos in (lowered.find(mark, index + len(target)) for mark in ".!?\n") if pos >= 0]
+            right = min(ends) if ends else len(lowered)
+            if re.search(r"\b(?:avoid(?:ed)?|contraindicat\w*|not recommended|do not use|should not be used)\b",
+                         lowered[left + 1:right + 1]):
+                return True
+            index = lowered.find(target, index + len(target))
+        return False
+
+    candidates = []
+    for order, parent in enumerate(passages):
+        if parent.media:
+            continue
+        article = reader.article(parent.article_id)
+        if article is None:
+            continue
+        if parent.article_id not in reader.links:
+            with telemetry.operation("source_links"):
+                reader.links[parent.article_id] = source_links.load(article)
+        anchor = parent.target.get("params", {}).get("searchAnchor")
+        for link in reader.links[parent.article_id].get(anchor, []):
+            kind = link["kind"]
+            if kind == "article" and link.get("target_id") in article_ids:
+                continue
+            if kind == "graphic" and any(key.startswith("graphic-" + link.get("target_id", "") + "-")
+                                         for key in media_keys):
+                continue
+            if kind == "section" and (parent.article_id, link.get("section_id", "")) in section_keys:
+                continue
+            if kind == "article" and link.get("target_id") == parent.article_id and link.get("section_id") \
+                    and (parent.article_id, link["section_id"]) in section_keys:
+                continue
+            if reader.regimen and link.get("drug") and avoided(parent, link.get("label", "")):
+                continue
+            priority = 0 if kind == "graphic" else 1 if kind == "article" else 2
+            score = lexical.heading_score(parent.section, parent.heading_path, reader.context)
+            candidates.append((priority, -score, order, parent, link))
+    candidates.sort(key=lambda item: item[:3])
+    counts = {"section": 0, "article": 0, "graphic": 0}
+    for _, _, _, parent, link in candidates:
+        if audit["added"] >= limit:
+            audit["limited"] = True
+            break
+        before = set(reader.result)
+        reader.follow(parent, link, counts)
+        new_ids = set(reader.result) - before
+        if new_ids:
+            audit["added"] += len(new_ids)
+            audit["links"] += 1
+    audit["limited"] = audit["limited"] or bool(reader.stats.get("limited"))
+    additions = [passage for identifier, passage in reader.result.items() if identifier not in original_ids]
+    return [*passages, *additions], audit
+
+
 def expand(retriever, passages, question, query, *, audience, intent, concepts, question_profile=None):
     if not settings.AI_LAB_SOURCE_CONTEXT_ENABLED or not passages:
         return passages, {"enabled": False}

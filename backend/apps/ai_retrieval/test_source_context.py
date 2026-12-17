@@ -238,6 +238,19 @@ class SourceContextIntegrationTests(TestCase):
         self.assertTrue(doses)
         self.assertTrue(any(len(p.relations) >= 2 for p in doses))
 
+    def test_selected_paragraph_links_are_enriched_after_focus(self):
+        row = ReferenceParagraph.objects.filter(article__generation_id=self.generation.source_generation,
+            article__source_id="3851", text__contains="We prefer").first()
+        selected = self.r.passages([SimpleNamespace(source_id="3851", content_hash=row.article.content_hash,
+                                                     block_ids=[row.pk])], consume=False)
+        paragraphs, audit = source_context.enrich_selected(
+            self.r, selected, "دارودرمانی ConditionY چیست؟", "ConditionY medical treatment",
+            audience="adult", intent="drug_therapy", concepts=["conditiony"])
+        doses = [p for p in paragraphs if p.article_id == "3852"]
+        self.assertTrue(any("10 mg" in p.text for p in doses))
+        self.assertGreater(audit["links"], 0)
+        self.assertGreater(audit["added"], 0)
+
     def test_denied_linked_article_is_not_read_or_exposed(self):
         allowed=self.r.permitted
         with patch.object(self.r,"permitted",side_effect=lambda identifier:identifier!="3852" and allowed(identifier)):

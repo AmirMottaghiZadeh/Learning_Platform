@@ -63,6 +63,12 @@ class LexicalRankingTests(SimpleTestCase):
         self.assertEqual(lexical.rank_topics(articles, self.context(audience="pediatric"))[0]["id"], "c")
         self.assertEqual(lexical.rank_topics(articles, self.context(audience="patient"))[0]["id"], "b")
 
+    def test_clinical_terms_share_common_synonyms_and_abbreviations(self):
+        self.assertIn("hypertens", lexical.clinical_terms("high blood pressure"))
+        self.assertTrue(lexical.clinical_terms("BP") & lexical.clinical_terms("hypertension"))
+        self.assertIn("intracerebral", lexical.clinical_terms("ICH"))
+        self.assertTrue(lexical.clinical_terms("kidney disease") & lexical.clinical_terms("renal impairment"))
+
     def test_broad_treatment_prefers_overview_but_explicit_scope_keeps_specific_article(self):
         articles = [{"id": "specific", "title": "Plaque psoriasis in adults: Treatment with topical therapy"},
                     {"id": "overview", "title": "Plaque psoriasis in adults: Overview of management"}]

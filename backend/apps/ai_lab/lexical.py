@@ -219,6 +219,10 @@ def search_context(question, queries=(), *, lookup_kind="topic", audience="gener
 
 def heading_score(heading, path, context):
     own, ancestors = heading.lower(), " ".join(path[:-1]).lower()
+    own_terms = set(tokens(own)) | clinical_terms(own)
+    ancestor_terms = set(tokens(ancestors)) | clinical_terms(ancestors)
+    context_terms = set(context.terms) | clinical_terms(" ".join(context.terms))
+    aspect_terms = set(context.aspects) | clinical_terms(" ".join(context.aspects))
     score = 0.0
     for intent in context.intents:
         pattern = INTENTS[intent][1]
@@ -226,13 +230,13 @@ def heading_score(heading, path, context):
             score += 12
         elif re.search(pattern, ancestors):
             score += 6
-    score += min(6, len(set(tokens(own)) & set(context.terms)))
-    score += min(3, len(set(tokens(ancestors)) & set(context.terms))) * .5
+    score += min(6, len(own_terms & context_terms))
+    score += min(3, len(ancestor_terms & context_terms)) * .5
     # A specifically requested aspect (e.g. "test of cure") must outrank the
     # incidental word "treatment" in "after treatment". These are query hints,
     # never terms derived from expected sources or a guessed clinical answer.
-    score += min(12, 4 * len(set(tokens(own)) & set(context.aspects)))
-    score += min(6, 2 * len(set(tokens(ancestors)) & set(context.aspects)))
+    score += min(12, 4 * len(own_terms & aspect_terms))
+    score += min(6, 2 * len(ancestor_terms & aspect_terms))
     if "adverse_effects" in context.intents and set(context.aspects) & {"important", "major", "serious", "significant"}:
         # Match the explicitly requested importance qualifier. A long general
         # frequency list must not displace the source's significant-reactions
@@ -259,12 +263,16 @@ def heading_score(heading, path, context):
 
 
 def text_score(text, context):
-    words = set(tokens(text))
+    words = set(tokens(text)) | clinical_terms(text)
+    context_terms = set(context.terms) | clinical_terms(" ".join(context.terms))
+    concept_terms_set = set(context.concepts) | clinical_terms(" ".join(context.concepts))
+    aspect_terms = set(context.aspects) | clinical_terms(" ".join(context.aspects))
     # Saturating term coverage, not length or repeated keyword frequency.
-    score = (len(words & set(context.terms)) + min(3, len(words & set(context.concepts)))
-             + min(8, 2 * len(words & set(context.aspects))))
+    score = (len(words & context_terms) + min(3, len(words & concept_terms_set))
+             + min(8, 2 * len(words & aspect_terms)))
     if (context.broad_treatment or context.first_line_regimen) and re.search(r"\bwe (?:suggest|recommend)\b|\b(?:initial|first.line) (?:treatment|therapy)\b", text, re.I):
-        score += 8
+        # An explicit recommendation outranks repeated background keywords.
+        score += 12
     if context.first_line_regimen:
         score += 12 * initial_match((), text)
         if "dose" in context.intents or "renal_dose" in context.intents:
@@ -424,3 +432,47 @@ def title_stem(token):
         if len(token) > len(suffix) + 2 and token.endswith(suffix):
             return token[:-len(suffix)] + replacement
     return token
+
+
+# Clinical abbreviations and equivalent vocabulary used only for matching
+# source labels/blocks to a question; they never become clinical claims.
+CLINICAL_EXPANSIONS = {
+    "bp": ("blood", "pressure"),
+    "htn": ("hypertension",),
+    "ich": ("intracerebral", "hemorrhage"),
+    "sah": ("subarachnoid", "hemorrhage"),
+    "ais": ("acute", "ischemic", "stroke"),
+    "tia": ("transient", "ischemic", "attack"),
+    "dvt": ("deep", "vein", "thrombosis"),
+    "pe": ("pulmonary", "embolism"),
+    "uti": ("urinary", "tract", "infection"),
+    "ckd": ("chronic", "kidney", "disease"),
+    "acs": ("acute", "coronary", "syndrome"),
+}
+CLINICAL_GROUPS = (
+    frozenset({"hypertens", "blood", "pressur"}),
+    frozenset({"renal", "kidney"}),
+    frozenset({"hepatic", "liver"}),
+    frozenset({"pediatric", "children", "child"}),
+)
+
+
+def clinical_terms(text):
+    """Stemmed comparison terms with common clinical synonyms/abbreviations."""
+    words = tokens(text or "")
+    result = set()
+    for word in words:
+        if word in STOP_WORDS:
+            continue
+        stem = title_stem(word)
+        result.add(stem)
+        for extra in CLINICAL_EXPANSIONS.get(word, ()):
+            result.add(title_stem(extra))
+    # hypertension <-> high blood pressure and other equivalence groups
+    stems = set(result)
+    for group in CLINICAL_GROUPS:
+        if stems & group:
+            result.update(group)
+    if "blood" in words and "pressure" in words:
+        result.update({"hypertens", "blood", "pressur"})
+    return result

@@ -385,6 +385,20 @@ class StructuredAgentTests(SimpleTestCase):
             lookup_kind="topic", audience="general")
         self.assertLess(ordered.index(dose), ordered.index(background))
 
+    def test_monograph_aspect_rows_are_ordered_before_background(self):
+        adverse = replace(reference(20, "Significant adverse reactions include the original source toxicity."),
+                          title="Fixturemed: Drug information", section="Adverse Reactions",
+                          heading_path=("Adverse Reactions",))
+        background = reference(30, "The epidemiology and historical background of the condition.")
+        value = profile(kind="drug_question", objectives=["adverse_effects"], regimen_requested=False,
+                        conditions=[], findings=[], medications=["Fixturemed"], constraints=[])
+        ordered = scoped.ordered_evidence(
+            [background, adverse], "fixturemed adverse effects",
+            agent._requirements("عوارض Fixturemed چیست", "adverse_effects", value),
+            "عوارض Fixturemed چیست", question_profile=value, intent="adverse_effects",
+            lookup_kind="drug", audience="general")
+        self.assertLess(ordered.index(adverse), ordered.index(background))
+
     def test_a_dose_line_without_the_word_dose_counts_as_dose_evidence(self):
         value = profile(kind="disease_question", objectives=["dose"], regimen_requested=True,
                         conditions=[{"name": "conditiony", "status": "reported"}],

@@ -201,7 +201,7 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
                 for passage, initial, scoped, roles, score, section, index in rows]
 
     # Reuse text scores. Only marginal coverage changes as the bundle fills.
-    monograph_root, monograph_dose = {}, {}
+    monograph_root, monograph_dose, monograph_aspects = {}, {}, {}
     for passage in passages:
         title = passage.title or ""
         if "drug information" in title.lower():
@@ -211,20 +211,29 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
             monograph_dose[passage.id] = bool(
                 re.search(lexical.REGIMEN_HEADING, path, re.I)
                 and evidence.DOSE_NUMBER.search(text)
-                and not text.lower().startswith("note"))
+                and not re.match(r"^(?:note\b|conversion|transition|switching|substitution|dosage adjustment)",
+                                 text, re.I))
+            monograph_aspects[passage.id] = tuple(
+                name for name in context.intents
+                if name in lexical.INTENTS and re.search(lexical.INTENTS[name][1], path, re.I))
 
     def admission_score(row):
         passage, _, scoped, roles, score, section, _ = row
         root = monograph_root.get(passage.id, "")
         pending_dose = bool(root and monograph_dose.get(passage.id) and root not in drug_amount_covered)
+        pending_aspect = bool(root and any((root, aspect) not in drug_aspect_covered
+                                           for aspect in monograph_aspects.get(passage.id, ())))
         linked = bool(passage.relations and (
             passage.media or root or evidence.DOSE_NUMBER.search(passage.text or "")))
+        linked_media = bool(passage.media and passage.relations)
         return (score + 10 * len(scoped - qualifiers) + 8 * len(roles - covered)
-                + 2 * (section not in sections) + (60 if pending_dose else 0) + (12 if linked else 0))
+                + 2 * (section not in sections) + (60 if pending_dose else 0)
+                + (40 if pending_aspect else 0) + (12 if linked else 0)
+                + (120 if linked_media else 0))
 
     result, covered, qualifiers, sections = [], set(), set(), set()
     remaining = dict(regimen_roles or {})
-    drug_covered, drug_amount_covered = set(), set()
+    drug_covered, drug_amount_covered, drug_aspect_covered = set(), set(), set()
     while rows:
         position = max(range(len(rows)), key=lambda i: (
             rows[i][1],
@@ -239,6 +248,8 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
         root = monograph_root.get(passage.id, "")
         if root and monograph_dose.get(passage.id):
             drug_amount_covered.add(root)
+        for aspect in monograph_aspects.get(passage.id, ()):
+            drug_aspect_covered.add((root, aspect))
         qualifiers.update(scoped)
         sections.add(section)
     return result
