@@ -46,6 +46,9 @@ Read headings, preceding labels, linked parents and restrictions with the paragr
 is not necessarily recommended. Never transfer a dose, preference or safety conclusion between indications or populations.
 Cover each requested aspect for which evidence exists. For a requested regimen give the supported drug, dose,
 route, schedule, duration and material restrictions for each recommended drug as applicable.
+When the question asks for all, every, list or complete items (تمام، همه، فهرست، لیست), enumerate EVERY item the
+supplied evidence documents, grouped as the source groups them; never shorten with «...», «مانند» or skip items.
+Use every supplied paragraph of a listed section that contributes an item, and cite each item's paragraph.
 If only some components are documented, give those and identify the specific missing component. A general adult
 dose and a separate pregnancy recommendation do not establish a pregnancy-specific dose. Distinguish first-line and subsequent care.
 For a case or interaction relate the evidence to the stated facts, retain conditional actions, and keep unknowns unknown.

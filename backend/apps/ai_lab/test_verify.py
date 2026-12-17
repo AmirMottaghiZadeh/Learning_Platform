@@ -41,6 +41,15 @@ class LlmVerificationTests(SimpleTestCase):
         self.assertEqual(audit["unsupported"], 0)
         self.assertEqual(audit["unverified"], 1)
 
+    def test_persian_digits_match_the_original_latin_number(self):
+        passages = {"P1": SimpleNamespace(text="The original dose is 25 mg once weekly.")}
+        claims = [{"text": "دوز ۲۵ mg هفتگی است.", "source_ids": ["P1"]}]
+        verdicts = {"verdicts": [{"id": 1, "verdict": "unsupported", "reason": "number"}]}
+        with patch.object(verify, "chat", return_value=(verdicts, {})):
+            checked, audit = verify.verify_claims(claims, passages)
+        self.assertEqual(checked[0]["verification"], "unverified")
+        self.assertEqual(audit["unsupported"], 0)
+
     def test_a_number_the_source_does_not_contain_is_still_rejected(self):
         passages = {"P1": SimpleNamespace(text="The original dose is 10 mg daily.")}
         claims = [{"text": "دوز پیشنهادی 500 mg در روز است.", "source_ids": ["P1"]}]

@@ -30,7 +30,7 @@ INTENTS = {
     "pregnancy": (r"بارداری|باردار|شیرده|pregnan|lactation|breastfeed", r"pregnan|lactation|breastfeed|reproductive"),
     "contraindications": (r"منع مصرف|contraindicat", r"contraindicat|warnings|precautions"),
     "mechanism": (r"مکانیسم|سازوکار|mechanism", r"mechanism|pharmacology|pharmacodynamics"),
-    "indications": (r"موارد مصرف|اندیکاسیون|indications?", r"use:|uses|indications?|approved"),
+    "indications": (r"موارد مصرف|اندیکاسیون|indications?", r"\buse:|\buses\b|\bindications?\b|\bapproved\b"),
     "monitoring": (r"پایش|پیگیری|monitor|follow.up", r"monitor|follow.up|assess.*response"),
     "dose": (r"دوز|مقدار مصرف|dosing|dosage|\bdose\b", r"dosing|dosage|administration|\bdose\b"),
     "comparison": (r"تفاوت|مقایسه|comparison|compare|versus", r"comparison|comparative|compared (?:with|to)|versus|\bvs\b|better than|superior to|more effective|less effective|preferred over|selection|choosing"),
@@ -68,6 +68,17 @@ INITIAL_LOOKUP = "initial treatment first-line therapy"
 
 _TOKEN = re.compile(r"[a-z][a-z0-9]{1,39}|[؀-ۿ]{2,40}")
 _PERSIAN_STOP = frozenset("از در به با بر برای که این آن و یا چه چیست چگونه کدام آیا را می شود شده است بود هستند کرد کند".split())
+
+# A question that asks for the complete set rather than one item. The evidence
+# selector must not cap such a section to a handful of highest-scoring rows.
+ENUMERATION = re.compile(
+    r"(?:تمام|تمامی|همه|همگی|فهرست|لیست|کامل)(?=\s|$|[،؟?:.])|"
+    r"\b(?:all|every|each|list|enumerate|complete|full|entire)\b", re.I)
+
+
+def enumerative(question="", query="", profile=None):
+    text = " ".join(filter(None, [question or "", query or "", (profile or {}).get("focus", "")]))
+    return bool(ENUMERATION.search(text))
 
 
 def tokens(text):

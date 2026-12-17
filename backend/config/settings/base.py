@@ -817,7 +817,7 @@ AI_LAB_RERANK_CANDIDATES = config("AI_LAB_RERANK_CANDIDATES", default=24, cast=i
 AI_LAB_TAG_SCOPED_SEARCH = config("AI_LAB_TAG_SCOPED_SEARCH", default=True, cast=bool)
 AI_LAB_INITIAL_SEARCH_FALLBACK = config("AI_LAB_INITIAL_SEARCH_FALLBACK", default=True, cast=bool)
 AI_LAB_HYBRID_EVIDENCE_FOCUS = config("AI_LAB_HYBRID_EVIDENCE_FOCUS", default=True, cast=bool)
-AI_LAB_HYBRID_EVIDENCE_MAX_PASSAGES = config("AI_LAB_HYBRID_EVIDENCE_MAX_PASSAGES", default=16, cast=int)
+AI_LAB_HYBRID_EVIDENCE_MAX_PASSAGES = config("AI_LAB_HYBRID_EVIDENCE_MAX_PASSAGES", default=32, cast=int)
 AI_LAB_HYBRID_REGIMEN_ENRICHMENT = config("AI_LAB_HYBRID_REGIMEN_ENRICHMENT", default=True, cast=bool)
 # Expand only source-owned relationships after ordinary broad retrieval.
 AI_LAB_SOURCE_CONTEXT_ENABLED = config("AI_LAB_SOURCE_CONTEXT_ENABLED", default=True, cast=bool)
@@ -836,14 +836,20 @@ AI_LAB_SOURCE_CONTEXT_MAX_PASSAGES = config("AI_LAB_SOURCE_CONTEXT_MAX_PASSAGES"
 # How many drug monographs a therapy question may open for the drugs its own
 # evidence names. Each one adds indication-scoped dose rows; no model call.
 AI_LAB_SOURCE_CONTEXT_DOSE_DRUGS = config("AI_LAB_SOURCE_CONTEXT_DOSE_DRUGS", default=10, cast=int)
+# Neighbouring paragraphs of a matched answer and the whole requested list
+# section are read from the source store, not left to their retrieval rank.
+AI_LAB_SECTION_EXPANSION_ENABLED = config("AI_LAB_SECTION_EXPANSION_ENABLED", default=True, cast=bool)
+AI_LAB_SECTION_NEIGHBOR_WINDOW = config("AI_LAB_SECTION_NEIGHBOR_WINDOW", default=6, cast=int)
+AI_LAB_SECTION_MAX_PARAGRAPHS = config("AI_LAB_SECTION_MAX_PARAGRAPHS", default=40, cast=int)
+AI_LAB_SECTION_MAX_TOKENS = config("AI_LAB_SECTION_MAX_TOKENS", default=4000, cast=int)
 AI_LAB_SOURCE_LINK_CACHE_TTL_SECONDS = config("AI_LAB_SOURCE_LINK_CACHE_TTL_SECONDS", default=86400, cast=int)
 AI_LAB_EVENT_REDIS_URL = config("AI_LAB_EVENT_REDIS_URL", default=REDIS_URL)
 AI_LAB_EXECUTOR = config("AI_LAB_EXECUTOR", default="thread" if ENVIRONMENT == "local" else "celery")
 # Stream the Persian draft while it is written, then replace it with the
-# verified answer (answer_reset). Off by default: each flushed delta rewrites
-# the whole job record in Redis (~10 writes/s), and the documented production
-# profile already disables it. The UI still shows stage progress.
-AI_LAB_STREAM_ANSWER_DRAFTS = config("AI_LAB_STREAM_ANSWER_DRAFTS", default=False, cast=bool)
+# verified answer (answer_reset). The writes are coalesced by DraftBuffer; the
+# reader for whom a search takes tens of seconds sees the answer grow instead
+# of an empty skeleton.
+AI_LAB_STREAM_ANSWER_DRAFTS = config("AI_LAB_STREAM_ANSWER_DRAFTS", default=True, cast=bool)
 AI_LAB_RETRIEVAL_CACHE_TTL_SECONDS = config("AI_LAB_RETRIEVAL_CACHE_TTL_SECONDS", default=120, cast=int)
 AI_LAB_PLAN_CACHE_TTL_SECONDS = config("AI_LAB_PLAN_CACHE_TTL_SECONDS", default=300, cast=int)
 # Prometheus scrape endpoint for the load-test stack. Both values are required;

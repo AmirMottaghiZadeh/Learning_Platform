@@ -472,3 +472,57 @@ class HybridRetrievalTests(TestCase):
                              semantic_query="rheumatoid arthritis", intent="treatment")
         semantic.assert_called_once_with("rheumatoid arthritis", "general")
         self.assertEqual(lexical.call_args.args[0], "rheumatoid arthritis treatment medications")
+
+    def test_monograph_with_biosimilar_qualifier_is_found_and_the_whole_list_section_reaches_evidence(self):
+        body = ('<div id="topicText">'
+            '<p class="headingAnchor" id="H1"><span class="h1">Use: Labeled Indications</span></p>'
+            '<p>Crohn disease, moderately to severely active: Treatment of moderate to severe Crohn disease.</p>'
+            '<p>Rheumatoid arthritis: Treatment of moderate to severe rheumatoid arthritis.</p>'
+            '<p>Plaque psoriasis: Treatment of chronic plaque psoriasis.</p>'
+            '<p>Ulcerative colitis: Treatment of moderately to severely active ulcerative colitis.</p>'
+            '</div>')
+        self.write_article("3851", body, title="Adalimumab (including biosimilars): Drug information")
+        self.write_article("3852", fixtures.html("Use: Labeled Indications",
+            "Rheumatoid arthritis: treatment of rheumatoid arthritis with methotrexate."),
+            title="Methotrexate: Drug information")
+        self.build_reference(force=True)
+        call_command("build_hybrid_index", stdout=StringIO())
+        self.generation = RetrievalGeneration.objects.latest("created_at")
+        profile = {"kind": "drug_question", "objectives": ["indications"],
+                   "focus": "all indications of adalimumab", "regimen_requested": False,
+                   "conditions": [], "medications": ["adalimumab"], "findings": [], "constraints": [],
+                   "care_setting": "general"}
+        retriever = self.retriever()
+        with patch.object(retriever, "semantic_ids", return_value=([], {"requests": 0})):
+            passages, audit = retriever.search("adalimumab indications",
+                question="تمام اندیکاسیون‌های آدالیموماب چیست", intent="indications",
+                lookup_kind="drug", question_profile=profile)
+        self.assertEqual(audit["scope"]["roots"], ["3851"])
+        self.assertEqual({passage.article_id for passage in passages}, {"3851"})
+        texts = " ".join(passage.text for passage in passages)
+        for expected in ("Crohn disease", "Rheumatoid arthritis", "Plaque psoriasis", "Ulcerative colitis"):
+            self.assertIn(expected, texts)
+
+    def test_adjacent_paragraphs_of_a_matched_paragraph_enter_evidence(self):
+        body = ('<div id="topicText">'
+            '<p class="headingAnchor" id="H1"><span class="h1">Unfamiliar heading</span></p>'
+            '<p>Opening paragraph of the section with enough content to be indexed and retrieved.</p>'
+            '<p>The matched answer paragraph with enough content to be indexed and retrieved.</p>'
+            '<p>The following paragraph continues the same answer with enough content to be indexed.</p>'
+            '<p>The last paragraph completes the list with enough content to be indexed exactly.</p>'
+            '</div>')
+        self.write_article("3851", body, title="Condition reference")
+        self.build_reference(force=True)
+        call_command("build_hybrid_index", stdout=StringIO())
+        self.generation = RetrievalGeneration.objects.latest("created_at")
+        rows = list(ReferenceParagraph.objects.filter(article__source_id="3851").order_by("ordinal"))
+        retriever = self.retriever()
+        seed = retriever._passages_from_rows([rows[1]])[0]
+        passages, audit, protected_sections, protected_ids = retriever.expand_evidence_sections(
+            [seed], question="این مورد چیست؟", query="matched answer paragraph", intent="general")
+        texts = " ".join(passage.text for passage in passages)
+        self.assertIn("Opening paragraph", texts)
+        self.assertIn("following paragraph", texts)
+        self.assertIn("last paragraph", texts)
+        self.assertTrue(protected_ids)
+        self.assertTrue(audit["enabled"])

@@ -32,7 +32,12 @@ def _cosine(a, b):
 
 
 def _numbers(text):
-    return {match.group(0).lower().replace(" ", "") for match in NUMBER.finditer(text or "")}
+    # Persian and Arabic-Indic digits are the same number the source states in
+    # Latin digits; without this translation a correctly translated dose was
+    # rejected as a numeric mismatch and deleted from the answer.
+    digits = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+    normalized = (text or "").translate(digits)
+    return {match.group(0).lower().replace(" ", "") for match in NUMBER.finditer(normalized)}
 
 
 def _source_text(claim, passages):

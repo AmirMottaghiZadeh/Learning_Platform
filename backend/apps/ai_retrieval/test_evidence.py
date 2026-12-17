@@ -121,6 +121,17 @@ class EvidenceFocusTests(SimpleTestCase):
         self.assertEqual(selected, [row])
         self.assertEqual(audit["off_scope_passages"], 0)
 
+    @override_settings(AI_LAB_HYBRID_EVIDENCE_MAX_PASSAGES=12)
+    def test_an_enumerative_request_keeps_the_whole_list_section(self):
+        rows = [paragraph(i, f"Item {i}: original indication detail from the source.", heading="Use: Labeled Indications", ordinal=i)
+                for i in range(1, 9)]
+        protected = {(rows[0].article_id, "Use: Labeled Indications", ("Use: Labeled Indications",))}
+        selected, audit = focus_passages(rows, "تمام اندیکاسیون‌های دارو چیست؟", "drug indications",
+            intent="indications", protected_sections=protected)
+        self.assertEqual({row.id for row in selected}, {row.id for row in rows})
+        self.assertTrue(audit["enumerative"])
+        self.assertEqual(audit["protected_passages"], 8)
+
     @override_settings(AI_LAB_HYBRID_EVIDENCE_MAX_PASSAGES=2)
     def test_unrelated_numeric_doses_do_not_take_all_slots_from_the_requested_population(self):
         from apps.ai_lab.question_profile import validate
