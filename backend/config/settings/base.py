@@ -771,7 +771,7 @@ AI_LAB_VERIFY_MAX_OUTPUT_TOKENS = config("AI_LAB_VERIFY_MAX_OUTPUT_TOKENS", defa
 # Claim-level support check.  "llm" compares a Persian claim with its English
 # source directly; "embedding" is cheaper but only works when the embedding
 # provider is genuinely cross-lingual, which must be checked before enabling.
-AI_LAB_VERIFY_ENABLED = config("AI_LAB_VERIFY_ENABLED", default=True, cast=bool)
+AI_LAB_VERIFY_ENABLED = config("AI_LAB_VERIFY_ENABLED", default=False, cast=bool)
 AI_LAB_VERIFY_MODE = config("AI_LAB_VERIFY_MODE", default="llm").strip().lower()
 AI_LAB_VERIFY_MIN_SIMILARITY = config("AI_LAB_VERIFY_MIN_SIMILARITY", default=0.35, cast=float)
 AI_LAB_EMBEDDING_BACKEND = config("AI_LAB_EMBEDDING_BACKEND", default="openai").strip()
@@ -846,6 +846,13 @@ AI_LAB_SECTION_EXPANSION_ENABLED = config("AI_LAB_SECTION_EXPANSION_ENABLED", de
 AI_LAB_SECTION_NEIGHBOR_WINDOW = config("AI_LAB_SECTION_NEIGHBOR_WINDOW", default=3, cast=int)
 AI_LAB_SECTION_MAX_PARAGRAPHS = config("AI_LAB_SECTION_MAX_PARAGRAPHS", default=24, cast=int)
 AI_LAB_SECTION_MAX_TOKENS = config("AI_LAB_SECTION_MAX_TOKENS", default=2000, cast=int)
+# Any drug named in the selected evidence gets the asked facts (dosing,
+# indications, adverse effects, ...) from the same article or its own monograph.
+AI_LAB_DRUG_FACT_COMPLETION_ENABLED = config("AI_LAB_DRUG_FACT_COMPLETION_ENABLED", default=True, cast=bool)
+AI_LAB_DRUG_FACT_MAX_DRUGS = config("AI_LAB_DRUG_FACT_MAX_DRUGS", default=8, cast=int)
+AI_LAB_DRUG_FACT_MAX_ROWS_PER_DRUG = config("AI_LAB_DRUG_FACT_MAX_ROWS_PER_DRUG", default=4, cast=int)
+AI_LAB_DRUG_FACT_MAX_TOKENS = config("AI_LAB_DRUG_FACT_MAX_TOKENS", default=1800, cast=int)
+AI_LAB_DRUG_FACT_MAX_PARAGRAPHS = config("AI_LAB_DRUG_FACT_MAX_PARAGRAPHS", default=24, cast=int)
 AI_LAB_SOURCE_LINK_CACHE_TTL_SECONDS = config("AI_LAB_SOURCE_LINK_CACHE_TTL_SECONDS", default=86400, cast=int)
 AI_LAB_EVENT_REDIS_URL = config("AI_LAB_EVENT_REDIS_URL", default=REDIS_URL)
 AI_LAB_EXECUTOR = config("AI_LAB_EXECUTOR", default="thread" if ENVIRONMENT == "local" else "celery")

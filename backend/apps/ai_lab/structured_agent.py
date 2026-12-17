@@ -45,7 +45,10 @@ Preserve the indication, population, severity, eligibility, negation and uncerta
 Read headings, preceding labels, linked parents and restrictions with the paragraph. A linked or compared drug
 is not necessarily recommended. Never transfer a dose, preference or safety conclusion between indications or populations.
 Cover each requested aspect for which evidence exists. For a requested regimen give the supported drug, dose,
-route, schedule, duration and material restrictions for each recommended drug as applicable.
+route, schedule, duration and material restrictions for each recommended drug as applicable. When evidence
+recommends or names a drug, also give its documented dose, route and schedule from the supplied evidence even
+when that paragraph is under another heading or comes from the drug's own monograph; never say a dose is
+missing while a supplied paragraph documents it.
 When the question asks for all, every, list or complete items (تمام، همه، فهرست، لیست), enumerate EVERY item the
 supplied evidence documents, grouped as the source groups them; never shorten with «...», «مانند» or skip items.
 Use every supplied paragraph of a listed section that contributes an item, and cite each item's paragraph.

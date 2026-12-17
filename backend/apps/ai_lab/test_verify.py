@@ -111,3 +111,15 @@ class EmbeddingSignalTests(SimpleTestCase):
         self.assertEqual(checked[0]["verification"], "unverified")
         self.assertEqual(audit["unsupported"], 0)
         self.assertEqual(audit["unverified"], 1)
+
+
+@override_settings(RUNNING_TESTS=False, AI_LAB_VERIFY_ENABLED=False)
+class DisabledVerificationTests(SimpleTestCase):
+    def test_disabled_verifier_returns_claims_untouched_and_does_not_call_a_model(self):
+        claim = {"text": "ادعا", "source_ids": ["P1"]}
+        with patch.object(verify.embeddings, "embed", side_effect=AssertionError("no call")), \
+                patch.object(verify, "chat", side_effect=AssertionError("no call")):
+            claims, audit = verify.verify_claims([claim], {"P1": SimpleNamespace(text="source")})
+        self.assertEqual(claims, [claim])
+        self.assertFalse(audit["enabled"])
+        self.assertEqual(audit["checked"], 0)

@@ -557,3 +557,81 @@ class HybridRetrievalTests(TestCase):
         for expected in ("Crohn disease", "Rheumatoid arthritis", "Plaque psoriasis"):
             self.assertIn(expected, texts)
         self.assertEqual(audit["full_sections"], 1, audit)
+
+    def test_a_drug_named_without_a_dose_gets_its_monograph_dosing_paragraph(self):
+        from .retrieval import drug_name_catalog
+        body = ('<div id="topicText">'
+            '<p class="headingAnchor" id="H1"><span class="h1">Treatment</span></p>'
+            '<p>We recommend Labetalol or Nicardipine for hypertensive emergency. '
+            'Nicardipine 5 mg/hour IV is an alternative.</p>'
+            '</div>')
+        dosing = ('<div id="topicText">'
+            '<p class="headingAnchor" id="H1"><span class="h1">Dosing: Adult</span></p>'
+            '<p>Hypertensive emergency: Labetalol 10 to 20 mg IV every 10 minutes.</p>'
+            '</div>')
+        self.write_article("3851", body, title="Hypertensive emergency")
+        self.write_article("3853", dosing, title="Labetalol: Drug information")
+        self.add_title("3853")
+        self.build_reference(force=True)
+        drug_name_catalog.cache_clear()
+        call_command("build_hybrid_index", stdout=StringIO())
+        self.generation = RetrievalGeneration.objects.latest("created_at")
+        rows = list(ReferenceParagraph.objects.filter(article__source_id="3851",
+            article__generation_id=self.generation.source_generation).order_by("ordinal"))
+        retriever = self.retriever()
+        seed = retriever._passages_from_rows([rows[0]])[0]
+        passages, audit = retriever.complete_mentioned_drugs(
+            [seed], question="درمان فشار خون اورژانسی", query="hypertensive emergency treatment",
+            intent="treatment")
+        texts = " ".join(passage.text for passage in passages)
+        self.assertIn("10 to 20 mg IV", texts)
+        self.assertIn("labetalol", audit["drugs"])
+        self.assertGreaterEqual(audit["added_passages"], 1)
+        # A paragraph that already states the dose is left untouched.
+        covered_seed = seed.__class__(**{**seed.__dict__, "text": "Hypertensive emergency: Labetalol 10 to 20 mg IV."})
+        unchanged, covered = retriever.complete_mentioned_drugs(
+            [covered_seed], question="درمان فشار خون اورژانسی", query="hypertensive emergency treatment",
+            intent="treatment")
+        self.assertEqual(len(unchanged), 1)
+        self.assertEqual(covered["drugs"], [])
+        self.assertEqual(covered["covered"], ["labetalol"])
+
+    def test_a_drug_named_in_a_mention_gets_the_asked_monograph_aspect(self):
+        from .retrieval import drug_name_catalog
+        body = ('<div id="topicText">'
+            '<p class="headingAnchor" id="H1"><span class="h1">Treatment</span></p>'
+            '<p>We recommend Labetalol as first-line therapy for hypertensive emergency.</p>'
+            '</div>')
+        monograph = ('<div id="topicText">'
+            '<p class="headingAnchor" id="H1"><span class="h1">Dosing: Adult</span></p>'
+            '<p>Hypertensive emergency: Labetalol 10 to 20 mg IV every 10 minutes.</p>'
+            '<p class="headingAnchor" id="H2"><span class="h1">Adverse Reactions</span></p>'
+            '<p>Bradycardia and bronchospasm are important adverse effects of Labetalol.</p>'
+            '<p class="headingAnchor" id="H3"><span class="h1">Use: Labeled Indications</span></p>'
+            '<p>Hypertensive emergency: treatment of severe hypertension.</p>'
+            '</div>')
+        self.write_article("3851", body, title="Hypertensive emergency")
+        self.write_article("3853", monograph, title="Labetalol: Drug information")
+        self.add_title("3853")
+        self.build_reference(force=True)
+        drug_name_catalog.cache_clear()
+        call_command("build_hybrid_index", stdout=StringIO())
+        self.generation = RetrievalGeneration.objects.latest("created_at")
+        rows = list(ReferenceParagraph.objects.filter(article__source_id="3851",
+            article__generation_id=self.generation.source_generation).order_by("ordinal"))
+        retriever = self.retriever()
+        seed = retriever._passages_from_rows([rows[0]])[0]
+        passages, audit = retriever.complete_mentioned_drugs(
+            [seed], question="عوارض لابتالول چیست", query="labetalol adverse effects",
+            intent="adverse_effects", question_profile={"objectives": ["adverse_effects"]})
+        texts = " ".join(passage.text for passage in passages)
+        self.assertIn("Bradycardia and bronchospasm", texts)
+        self.assertNotIn("10 to 20 mg IV", texts)
+        self.assertIn("adverse_effects", audit["aspects"])
+
+    @override_settings(AI_LAB_SECTION_EXPANSION_ENABLED=False, AI_LAB_DRUG_FACT_COMPLETION_ENABLED=False)
+    def test_evidence_completion_can_be_disabled(self):
+        passages, audit = self.retriever().search("nocturnal enuresis", intent="dose")
+        self.assertTrue(passages)
+        self.assertFalse(audit["drug_fact_completion"]["enabled"])
+        self.assertFalse(audit["section_expansion"]["enabled"])
