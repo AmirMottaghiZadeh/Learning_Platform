@@ -96,6 +96,7 @@ MODULES = (
         Page("devices", "دستگاه‌ها و نشست‌ها", "manage:devices", access.platform_admin, ("manage:devices", "manage:device_revoke")),
         Page("usage", "نقشهٔ فعالیت کاربران", "manage:usage", access.platform_admin, ("manage:usage",)),
         Page("announcements", "اعلانات اپ", "app_admin:announcements", access.platform_admin, ("app_admin:*",)),
+        Page("customer_club", "باشگاه مشتریان", "customer_club_admin:dashboard", access.platform_admin, ("customer_club_admin:*",)),
         Page("releases", "نسخه‌ها و دانلود", "panel:releases", access.site("download.manage"), ("panel:releases*", "panel:links*")),
         Page("access", "دسترسی مهمان", "console:access", access.platform_admin, ("console:access",)),
         Page("rate_limits", "محدودیت درخواست‌ها", "console:rate_limits", access.platform_admin, ("console:rate_limits",)),

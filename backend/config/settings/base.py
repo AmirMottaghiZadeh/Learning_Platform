@@ -87,6 +87,7 @@ INSTALLED_APPS = [
     "apps.website",
     "apps.manage",
     "apps.announcements",
+    "apps.customer_club",
     "apps.activity",
     "apps.support",
 ]
@@ -363,6 +364,11 @@ SMSIR_VERIFY_URL = config("SMSIR_VERIFY_URL", default="https://api.sms.ir/v1/sen
 SMSIR_OTP_TEMPLATE_ID = config("SMSIR_OTP_TEMPLATE_ID", default=0, cast=int)
 SMSIR_OTP_PARAMETER = config("SMSIR_OTP_PARAMETER", default="CODE")
 SMSIR_TIMEOUT_SECONDS = config("SMSIR_TIMEOUT_SECONDS", default=10, cast=int)
+# Promotional SMS for the customer club (apps.customer_club). The panel can
+# override the key and line; these environment values are the fallback.
+SMSIR_LINE_NUMBER = config("SMSIR_LINE_NUMBER", default="")
+SMSIR_BULK_URL = config("SMSIR_BULK_URL", default="https://api.sms.ir/v1/send/bulk")
+SMSIR_CREDIT_URL = config("SMSIR_CREDIT_URL", default="https://api.sms.ir/v1/credit")
 SMS_BACKEND = config("SMS_BACKEND", default="smsir" if SMSIR_API_KEY else "console")
 OTP_CODE_LENGTH = config("OTP_CODE_LENGTH", default=5, cast=int)
 OTP_TTL_SECONDS = config("OTP_TTL_SECONDS", default=120, cast=int)

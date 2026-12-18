@@ -36,6 +36,7 @@ else:
 urlpatterns += [
     path("manage/app/support/", include("apps.support.admin_urls")),
     path("manage/site/", include("apps.website.panel.urls")),
+    path("manage/app/customer-club/", include("apps.customer_club.manage_urls")),
     path("manage/app/", include("apps.announcements.manage_urls")),
     path("manage/", include("apps.manage.urls")),
     # The panel's pictures, served here too so its pages show them.
