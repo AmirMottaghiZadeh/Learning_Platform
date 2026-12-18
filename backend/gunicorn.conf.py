@@ -20,6 +20,9 @@ access_log_format = (
 
 def post_worker_init(worker):
     # Run after fork and Django initialization, before this worker accepts traffic.
+    from django.conf import settings
     from apps.ai_lab.warmup import warm_search
 
-    warm_search()
+    # With the Celery executor the web only admits and streams searches; the
+    # ~111MB Persian lexicon belongs in the search worker, not every web worker.
+    warm_search(lexicon=settings.AI_LAB_EXECUTOR != "celery")
