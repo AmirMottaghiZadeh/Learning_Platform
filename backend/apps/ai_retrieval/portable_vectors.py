@@ -136,6 +136,10 @@ def _scan(generation, path, profile, batch_size, consume, progress, prepare=lamb
                 or header.get("chunker_version") != generation.chunker_version
                 or header.get("scope") != generation.scope):
             raise ProviderError("VECTOR_ARCHIVE_PROFILE_OR_CORPUS_MISMATCH")
+        # Medscape article content_hash includes database-local image row ids,
+        # and portable import remaps those ids on the target. The chunk's
+        # source, ordinal and embedding input_hash still identify it exactly.
+        allow_content_mismatch = str(generation.chunker_version or "").startswith("medscape-")
         digest.update(raw)
         for batch in _chunks(generation, batch_size):
             _source(generation)
@@ -147,14 +151,29 @@ def _scan(generation, path, profile, batch_size, consume, progress, prepare=lamb
                     # --skip-verify trusts previously committed vectors. Match
                     # the canonical export's source/hash prefix without parsing
                     # thousands of floats or fetching their values from Postgres.
-                    prefix = _encoded([row.source_id,row.ordinal,row.content_hash,row.input_hash])[:-2]
-                    if not raw.startswith(prefix+b",[") or not raw.endswith(b"]]\n"):
-                        raise ProviderError("VECTOR_ARCHIVE_INPUT_MISMATCH")
+                    if allow_content_mismatch:
+                        end = raw.find(b",[")
+                        if end <= 0 or not raw.endswith(b"]]\n"):
+                            raise ProviderError("VECTOR_ARCHIVE_INPUT_MISMATCH")
+                        try:
+                            fields = json.loads(raw[:end] + b"]")
+                        except (ValueError, UnicodeError):
+                            raise ProviderError("VECTOR_ARCHIVE_INPUT_MISMATCH") from None
+                        if (not isinstance(fields, list) or len(fields) != 4
+                                or fields[0] != row.source_id or fields[1] != row.ordinal
+                                or fields[3] != row.input_hash):
+                            raise ProviderError("VECTOR_ARCHIVE_INPUT_MISMATCH")
+                    else:
+                        prefix = _encoded([row.source_id,row.ordinal,row.content_hash,row.input_hash])[:-2]
+                        if not raw.startswith(prefix+b",[") or not raw.endswith(b"]]\n"):
+                            raise ProviderError("VECTOR_ARCHIVE_INPUT_MISMATCH")
                     values.append(None)
                 else:
                     record = _decode(raw)
                     if (not isinstance(record, list) or len(record)!=5
-                            or record[:4] != [row.source_id,row.ordinal,row.content_hash,row.input_hash]):
+                            or record[0] != row.source_id or record[1] != row.ordinal
+                            or record[3] != row.input_hash
+                            or (not allow_content_mismatch and record[2] != row.content_hash)):
                         raise ProviderError("VECTOR_ARCHIVE_INPUT_MISMATCH")
                     values.append(embeddings.validate_vector(record[4],profile["dimensions"]))
                 digest.update(raw); count += 1

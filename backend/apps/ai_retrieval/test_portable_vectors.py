@@ -159,6 +159,20 @@ class PortableVectorTests(TransactionTestCase):
         self.assertEqual(result["imported"],3)
         self.assertEqual(result["payload_sha256"],digest)
 
+    def test_medscape_import_accepts_remapped_image_ids_in_content_hash(self):
+        self.source.chunker_version = "medscape-sections-v1"
+        self.source.save(update_fields=["chunker_version"])
+        with patch.object(portable.sources, "check", return_value=None):
+            self.archive()
+            target = self.target()
+            SearchChunk.objects.filter(generation=target).update(content_hash="d" * 64)
+            first = target.chunks.get(ordinal=0)
+            vectors.store(target, self.profile, [first], [[1, 0, 0]])
+            checked = portable.import_vectors(target, self.path, verify_only=True)
+            result = portable.import_vectors(target, self.path, batch_size=1, skip_verify=True)
+        self.assertEqual(checked["verified"], 3)
+        self.assertEqual((result["imported"], result["reused"]), (2, 1))
+
     def test_skip_verify_scans_once_and_resumes_without_decoding_existing_vector_values(self):
         exported=self.archive();target=self.target()
         saved=list(target.chunks.filter(ordinal__in=[0,2]).order_by("ordinal"))
