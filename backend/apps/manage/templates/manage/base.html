@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>{% block title %}مدیریت{% endblock %} · مدیریت فارمنتا</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230B5FA5'/%3E%3Ctext x='32' y='45' font-size='36' font-weight='900' text-anchor='middle' fill='%23ffffff' font-family='Tahoma'%3E%D9%81%3C/text%3E%3C/svg%3E">
+<link rel="icon" href="{% static 'website/brand/favicon-48x48.png' %}" type="image/png">
+<link rel="apple-touch-icon" href="{% static 'website/brand/apple-touch-icon.png' %}">
 <script>try{var t=localStorage.getItem("manage-theme");if(t)document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
 <link rel="stylesheet" href="{% static 'manage/manage.css' %}">
 {% block module_css %}{% endblock %}
@@ -15,7 +16,7 @@
 <div class="mg-shell">
   <nav class="mg-rail" aria-label="بخش‌های مدیریت">
     <a class="mg-brand" href="{% url 'manage:home' %}">
-      <span class="mg-logo" aria-hidden="true">ف</span>
+      <span class="mg-logo"><img src="{% static 'website/brand/logo.svg' %}" alt="فارمنتا"></span>
       <span class="mg-brand-copy"><b>فارمنتا</b><small>Pharmenta Admin</small></span>
     </a>
     <div class="mg-rail-label">فضای کاری</div>

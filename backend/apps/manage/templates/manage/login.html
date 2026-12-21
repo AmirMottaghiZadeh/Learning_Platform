@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>ورود · مدیریت فارمنتا</title>
+<link rel="icon" href="{% static 'website/brand/favicon-48x48.png' %}" type="image/png">
 <script>try{var t=localStorage.getItem("manage-theme");if(t)document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
 <link rel="stylesheet" href="{% static 'manage/manage.css' %}">
 </head>
@@ -13,7 +14,7 @@
   <form class="mg-login-card" method="post" action="{% url 'manage:login' %}">
     {% csrf_token %}
     <input type="hidden" name="next" value="{{ next }}">
-    <div class="brand"><span class="mg-logo" aria-hidden="true">ف</span><div><h1>مدیریت فارمنتا</h1><p>سایت، اپ، فروش و کیفیت داده در یک جا</p></div></div>
+    <div class="brand"><span class="mg-logo"><img src="{% static 'website/brand/logo.svg' %}" alt="فارمنتا"></span><div><h1>مدیریت فارمنتا</h1><p>سایت، اپ، فروش و کیفیت داده در یک جا</p></div></div>
     {% if error %}<div class="mg-error" role="alert">{{ error }}</div>{% endif %}
     <div class="mg-field">
       <label for="identifier">نام کاربری یا شمارهٔ موبایل</label>

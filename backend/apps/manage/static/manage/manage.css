@@ -11,27 +11,27 @@
 
 :root{
   color-scheme:light;
-  --mg-bg:#f2f4f7;--mg-canvas:#f7f9fb;--mg-card:#ffffff;--mg-surface:#ffffff;--mg-soft:#eef2f6;--mg-hover:#e9eef4;
-  --mg-line:#e1e6ed;--mg-line-2:#edf1f5;--mg-ink:#17202a;--mg-prose:#52606d;--mg-mut:#8491a0;
-  --mg-rail:#0e1117;--mg-rail-ink:#f2f5f8;--mg-rail-mut:#8b95a2;--mg-rail-on:#12355a;
-  --mg-sub:#f7f9fb;--mg-acc:#0b5fa5;--mg-acc-2:#094d86;--mg-acc-ink:#ffffff;--mg-acc-soft:#e6f0f9;--mg-acc-text:#0b5fa5;
-  --mg-hi:#b45309;--mg-hibg:#fef3c7;--mg-ok:#0f766e;--mg-okbg:#dcfce7;--mg-bad:#b91c1c;--mg-badbg:#fee2e2;
-  --mg-info:#1d4ed8;--mg-infobg:#dbeafe;--mg-spec:#6d28d9;--mg-specbg:#ede9fe;
-  --mg-dot-warn:#f59e0b;--mg-dot-bad:#ef4444;--mg-focus:#0b5fa5;
-  --mg-shadow:0 2px 8px rgba(15,35,55,.035);--mg-shadow-lg:0 24px 60px -24px rgba(15,35,55,.35);
-  --mg-radius:15px;--mg-dot:#d7dfe8;
+  --mg-bg:#e7e4dc;--mg-canvas:#efece4;--mg-card:#ffffff;--mg-surface:#ffffff;--mg-soft:#f7f5ef;--mg-hover:#ece8df;
+  --mg-line:#ded9ce;--mg-line-2:#ebe7de;--mg-ink:#14201d;--mg-prose:#2a3936;--mg-mut:#5f6b68;
+  --mg-rail:#0b2723;--mg-rail-ink:#f2f8f5;--mg-rail-mut:#93aaa1;--mg-rail-on:#0f5c52;
+  --mg-sub:#f7f5ef;--mg-acc:#0f5c52;--mg-acc-2:#14746a;--mg-acc-ink:#ffffff;--mg-acc-soft:#e1ece7;--mg-acc-text:#0f5c52;
+  --mg-hi:#8a6316;--mg-hibg:#fbf3df;--mg-ok:#0b6e4f;--mg-okbg:#dff1e7;--mg-bad:#93331f;--mg-badbg:#fff1ee;
+  --mg-info:#2c5d7a;--mg-infobg:#e8f1f6;--mg-spec:#7b5fa8;--mg-specbg:#f7f3fc;
+  --mg-dot-warn:#d8b574;--mg-dot-bad:#c96b53;--mg-focus:#0f5c52;
+  --mg-shadow:0 2px 8px rgba(20,32,29,.05);--mg-shadow-lg:0 24px 60px -24px rgba(20,32,29,.28);
+  --mg-radius:15px;--mg-dot:#d9d4c8;
 }
 :root[data-theme="dark"]{
   color-scheme:dark;
-  --mg-bg:#0f1218;--mg-canvas:#12161e;--mg-card:#181d27;--mg-surface:#1c222e;--mg-soft:#202632;--mg-hover:#262e3c;
-  --mg-line:#2b3342;--mg-line-2:#222937;--mg-ink:#eef3f8;--mg-prose:#c5cfdb;--mg-mut:#93a0b2;
-  --mg-rail:#0a0d12;--mg-rail-ink:#f2f5f8;--mg-rail-mut:#8b95a2;--mg-rail-on:#143a63;
-  --mg-sub:#12161e;--mg-acc:#4da3f5;--mg-acc-2:#6db3ff;--mg-acc-ink:#04121f;--mg-acc-soft:#142b45;--mg-acc-text:#7fbfff;
-  --mg-hi:#fbbf24;--mg-hibg:#3a2c0e;--mg-ok:#6ee7b7;--mg-okbg:#123528;--mg-bad:#fca5a5;--mg-badbg:#3e1c17;
-  --mg-info:#93c5fd;--mg-infobg:#15294a;--mg-spec:#c4b5fd;--mg-specbg:#2a2140;
-  --mg-dot-warn:#fbbf24;--mg-dot-bad:#f87171;--mg-focus:#4da3f5;
+  --mg-bg:#101814;--mg-canvas:#141f1b;--mg-card:#1d2a24;--mg-surface:#24332c;--mg-soft:#24332c;--mg-hover:#2b3d34;
+  --mg-line:#2c4035;--mg-line-2:#24332c;--mg-ink:#edf6f0;--mg-prose:#d3e2d8;--mg-mut:#b3c8bb;
+  --mg-rail:#0b1511;--mg-rail-ink:#f2f8f5;--mg-rail-mut:#93aaa1;--mg-rail-on:#1b4a42;
+  --mg-sub:#141f1b;--mg-acc:#9dd4b8;--mg-acc-2:#7ec7a8;--mg-acc-ink:#17251e;--mg-acc-soft:#1e3830;--mg-acc-text:#9dd4b8;
+  --mg-hi:#f2c772;--mg-hibg:#332d20;--mg-ok:#9dd4b8;--mg-okbg:#1b3628;--mg-bad:#ffac96;--mg-badbg:#352923;
+  --mg-info:#9dc9e4;--mg-infobg:#1b2f3c;--mg-spec:#c4b5fd;--mg-specbg:#292c37;
+  --mg-dot-warn:#d8b574;--mg-dot-bad:#f08a73;--mg-focus:#9dd4b8;
   --mg-shadow:0 2px 8px rgba(0,0,0,.25);--mg-shadow-lg:0 28px 60px -24px rgba(0,0,0,.7);
-  --mg-dot:#2b3342;
+  --mg-dot:#2c4035;
 }
 
 html,body{margin:0;min-height:100%}
@@ -51,12 +51,18 @@ body.mg{background:var(--mg-bg);color:var(--mg-ink);font:400 13px/1.75 "Vazirmat
 .mg-rail{
   position:sticky;top:0;height:100vh;flex:0 0 236px;width:236px;background:var(--mg-rail);color:var(--mg-rail-ink);
   padding:22px 14px 16px;display:flex;flex-direction:column;overflow-y:auto;z-index:20;
+  scrollbar-width:thin;scrollbar-color:rgba(237,246,240,.22) transparent;overscroll-behavior:contain;scrollbar-gutter:stable;
 }
+.mg-rail::-webkit-scrollbar{width:6px;height:6px}
+.mg-rail::-webkit-scrollbar-track{background:transparent}
+.mg-rail::-webkit-scrollbar-thumb{background:rgba(237,246,240,.16);border-radius:999px}
+.mg-rail::-webkit-scrollbar-thumb:hover{background:rgba(237,246,240,.3)}
 .mg-brand{display:flex;align-items:center;gap:10px;padding:0 6px;margin-bottom:20px;flex:none}
 .mg-logo{
-  width:36px;height:36px;border-radius:11px;display:grid;place-items:center;flex:none;font-weight:900;font-size:17px;
-  background:linear-gradient(145deg,#2b8ee0,#0b5fa5);color:#fff;box-shadow:0 8px 18px -8px rgba(11,95,165,.8);margin:0;
+  width:38px;height:38px;border-radius:11px;display:grid;place-items:center;flex:none;
+  background:#f8f7f3;padding:5px;box-shadow:0 8px 18px -9px rgba(0,0,0,.65);margin:0;overflow:hidden;
 }
+.mg-logo img{width:100%;height:100%;object-fit:contain;display:block}
 .mg-brand-copy{min-width:0}
 .mg-brand-copy b{display:block;font-size:16px;font-weight:800;line-height:1.25}
 .mg-brand-copy small{display:block;font-size:9.5px;color:var(--mg-rail-mut);font-weight:700;letter-spacing:.02em}
@@ -75,35 +81,35 @@ body.mg{background:var(--mg-bg);color:var(--mg-ink);font:400 13px/1.75 "Vazirmat
 }
 .mg-mod svg{width:17px;height:17px;flex:none;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .mg-mod:hover{color:var(--mg-rail-ink);background:rgba(255,255,255,.06)}
-.mg-mod.on{color:#fff;background:linear-gradient(90deg,rgba(13,95,165,.36),rgba(13,95,165,.12));font-weight:800;box-shadow:inset 0 0 0 1px rgba(58,160,240,.22)}
-.mg-mod.on::before{content:"";position:absolute;inset-inline-start:0;top:9px;bottom:9px;width:3px;border-radius:0 3px 3px 0;background:#3aa0f0}
-.mg-dot{position:relative;margin-inline-start:auto;min-width:19px;height:19px;padding:0 5px;border-radius:999px;background:rgba(245,158,11,.16);color:#fbbf24;font-size:10px;font-weight:800;display:grid;place-items:center}
+.mg-mod.on{color:#fff;background:linear-gradient(90deg,rgba(15,92,82,.55),rgba(15,92,82,.18));font-weight:800;box-shadow:inset 0 0 0 1px rgba(157,212,184,.25)}
+.mg-mod.on::before{content:"";position:absolute;inset-inline-start:0;top:9px;bottom:9px;width:3px;border-radius:0 3px 3px 0;background:#9dd4b8}
+.mg-dot{position:relative;margin-inline-start:auto;min-width:19px;height:19px;padding:0 5px;border-radius:999px;background:rgba(216,181,116,.18);color:#f2c772;font-size:10px;font-weight:800;display:grid;place-items:center}
 .mg-dot .mg-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
-.mg-pages{display:flex;flex-direction:column;gap:2px;min-height:0;overflow-y:auto;margin:0 -2px;padding:0 2px 6px;flex:1 1 auto}
+.mg-pages{display:flex;flex-direction:column;gap:2px;min-height:0;overflow:visible;margin:0;padding:0 0 6px;flex:none}
 .mg-page{
   display:flex;align-items:center;gap:8px;min-height:34px;padding:4px 10px;border-radius:8px;
   color:var(--mg-rail-mut);font-size:11.8px;font-weight:700;text-decoration:none;transition:.16s;
 }
 .mg-page:hover{color:var(--mg-rail-ink);background:rgba(255,255,255,.05)}
 .mg-page.on{color:#fff;background:rgba(255,255,255,.075);font-weight:800;box-shadow:inset 0 0 0 1px rgba(255,255,255,.06)}
-.mg-page .plus{color:#7fbfff;font-weight:900}
-.mg-count{margin-inline-start:auto;font-size:10.5px;font-weight:800;color:var(--mg-hi);background:var(--mg-hibg);border-radius:999px;padding:0 7px;line-height:1.65;color:#fbbf24;background:rgba(245,158,11,.16)}
+.mg-page .plus{color:#9dd4b8;font-weight:900}
+.mg-count{margin-inline-start:auto;font-size:10.5px;font-weight:800;color:var(--mg-hi);background:var(--mg-hibg);border-radius:999px;padding:0 7px;line-height:1.65;color:#f2c772;background:rgba(216,181,116,.18)}
 .mg-sub-sec{font-size:10px;font-weight:800;color:var(--mg-rail-mut);padding:12px 10px 4px}
 .mg-sub-extra{padding:4px 2px 8px}
 .mg-sub-extra input{width:100%;min-height:34px;border:1px solid rgba(255,255,255,.12);border-radius:8px;background:rgba(255,255,255,.06);color:#fff;font-size:11.5px;padding:0 10px}
 .mg-note{margin:8px 2px 0;padding:9px 11px;border-radius:10px;background:rgba(255,255,255,.06);font-size:10.8px;color:var(--mg-rail-mut);line-height:1.7}
 .mg-note b{display:block;color:#fff;font-size:11px}
-.mg-rail-bottom{margin-top:auto;padding-top:12px;display:flex;flex-direction:column;gap:12px;flex:none}
+.mg-rail-bottom{margin-top:auto;padding-top:12px;border-top:1px solid rgba(255,255,255,.08);display:flex;flex-direction:column;gap:12px;flex:none}
 .mg-newtask{
   display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;padding:14px 10px;border-radius:15px;
-  background:linear-gradient(150deg,#124f87,#0b3f6d);color:#fff;font-size:11.5px;font-weight:800;text-align:center;
+  background:linear-gradient(150deg,#14746a,#0f5c52);color:#fff;font-size:11.5px;font-weight:800;text-align:center;
   box-shadow:0 14px 28px -16px rgba(0,0,0,.7);transition:.18s;
 }
 .mg-newtask:hover{transform:translateY(-1px);filter:brightness(1.06)}
 .mg-newtask .plus{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;border:2px solid currentColor}
 .mg-newtask .plus svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:2.2;stroke-linecap:round}
 .mg-user{display:flex;align-items:center;gap:8px;padding:8px 9px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.07);border-radius:12px}
-.mg-me{width:30px;height:30px;border-radius:50%;flex:none;display:grid;place-items:center;font-size:11px;font-weight:800;background:#e7edf4;color:#17202a;margin:0}
+.mg-me{width:30px;height:30px;border-radius:50%;flex:none;display:grid;place-items:center;font-size:11px;font-weight:800;background:#dee8de;color:#14201d;margin:0}
 .mg-user-copy{min-width:0;flex:1}
 .mg-user-copy b{display:block;font-size:10.8px;font-weight:800;line-height:1.4;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mg-user-copy small{display:block;font-size:9.2px;color:var(--mg-rail-mut)}
@@ -111,7 +117,7 @@ body.mg{background:var(--mg-bg);color:var(--mg-ink);font:400 13px/1.75 "Vazirmat
 .mg-user-tools svg{width:14px;height:14px;stroke:var(--mg-rail-mut);fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
 .mg-user-tools a:hover svg{stroke:#fff}
 .mg-user-tools form{margin:0}
-.mg-linkbtn{border:0;background:none;padding:0;font:inherit;font-size:9.8px;font-weight:700;color:#9ec7ee;cursor:pointer}
+.mg-linkbtn{border:0;background:none;padding:0;font:inherit;font-size:9.8px;font-weight:700;color:#b8d9cc;cursor:pointer}
 .mg-linkbtn:hover{color:#fff}
 
 .mg-main{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--mg-canvas)}
@@ -124,7 +130,7 @@ body.mg{background:var(--mg-bg);color:var(--mg-ink);font:400 13px/1.75 "Vazirmat
   height:39px;background:var(--mg-soft);border:1px solid var(--mg-line);border-radius:10px;padding:0 12px;
   color:var(--mg-mut);font-size:11.5px;cursor:text;text-align:start;transition:.16s;
 }
-.mg-cmd:hover{border-color:#cbd8e6}
+.mg-cmd:hover{border-color:#c8d8cf}
 .mg-cmd svg{width:16px;height:16px;flex:none;color:var(--mg-mut);fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round}
 .mg-cmd span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mg-cmd kbd,.mg-kbd{font-family:inherit;font-size:10px;color:var(--mg-mut);border:1px solid var(--mg-line);border-radius:5px;padding:0 5px;background:var(--mg-card);direction:ltr;white-space:nowrap}
@@ -146,7 +152,7 @@ body.mg{background:var(--mg-bg);color:var(--mg-ink);font:400 13px/1.75 "Vazirmat
 
 /* ---- command palette ---- */
 .mg-pal{border:0;padding:0;border-radius:16px;width:min(620px,calc(100vw - 32px));margin:12vh auto auto;background:var(--mg-card);color:var(--mg-ink);box-shadow:var(--mg-shadow-lg)}
-.mg-pal::backdrop{background:rgba(7,12,18,.45)}
+.mg-pal::backdrop{background:rgba(10,18,15,.5)}
 .mg-pal-in{display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--mg-line);padding:0 16px}
 .mg-pal-in svg{width:19px;height:19px;flex:none;color:var(--mg-acc);fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
 .mg-pal input{flex:1;min-width:0;border:0;padding:15px 0;font:inherit;font-size:14px;background:transparent;color:inherit;outline:none}
@@ -196,7 +202,7 @@ body.mg{background:var(--mg-bg);color:var(--mg-ink);font:400 13px/1.75 "Vazirmat
 .mg-dash a{color:var(--mg-acc-text);font-weight:800}
 .mg-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:11px}
 .mg-tile{text-decoration:none;color:var(--mg-ink);padding:14px 15px;display:flex;flex-direction:column;gap:6px;transition:.18s}
-.mg-tile:hover{border-color:#c7d9ec;transform:translateY(-1px)}
+.mg-tile:hover{border-color:#c7dad1;transform:translateY(-1px)}
 .mg-tile .l{font-size:11px;font-weight:700;color:var(--mg-mut)}
 .mg-tile .v{display:flex;align-items:flex-end;justify-content:space-between;gap:8px}
 .mg-tile .n{font-size:21px;font-weight:800;line-height:1.2;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
@@ -248,8 +254,8 @@ body.mg{background:var(--mg-bg);color:var(--mg-ink);font:400 13px/1.75 "Vazirmat
 .mg-chart-x{display:grid;grid-template-columns:repeat(7,1fr);font-size:9.5px;color:var(--mg-mut);font-weight:700;text-align:center;margin-top:-4px;padding:0 4px 0 42px}
 .mg-stat-card{
   border-radius:var(--mg-radius);padding:20px 18px;color:#fff;
-  background:linear-gradient(150deg,#0d3d68,#0b4f86 55%,#0d5fa5);display:flex;flex-direction:column;justify-content:center;gap:17px;
-  position:relative;overflow:hidden;box-shadow:0 14px 30px -20px rgba(11,62,105,.65);
+  background:linear-gradient(150deg,#0a3739,#0f5c52 55%,#14746a);display:flex;flex-direction:column;justify-content:center;gap:17px;
+  position:relative;overflow:hidden;box-shadow:0 14px 30px -20px rgba(10,55,57,.55);
 }
 .mg-stat-card::after{content:"";position:absolute;width:150px;height:150px;border-radius:50%;inset-inline-end:-70px;top:-70px;background:rgba(255,255,255,.08)}
 .mg-stat-item{position:relative;z-index:1;display:grid;grid-template-columns:1fr auto;align-items:center;gap:6px}
@@ -291,19 +297,19 @@ body.mg{background:var(--mg-bg);color:var(--mg-ink);font:400 13px/1.75 "Vazirmat
   --p:70;width:94px;height:94px;border-radius:50%;display:grid;place-items:center;margin-bottom:4px;
   background:conic-gradient(var(--mg-acc) calc(var(--p)*1%),var(--mg-soft) 0);
 }
-.mg-ring-core{width:74px;height:74px;border-radius:50%;display:grid;place-items:center;font-size:24px;font-weight:800;background:linear-gradient(145deg,#dbe9f6,#eef4fb);color:var(--mg-acc)}
-:root[data-theme="dark"] .mg-ring-core{background:linear-gradient(145deg,#1e3350,#16263c);color:#7fbfff}
+.mg-ring-core{width:74px;height:74px;border-radius:50%;display:grid;place-items:center;font-size:24px;font-weight:800;background:linear-gradient(145deg,#dee9e4,#f1f6f2);color:var(--mg-acc)}
+:root[data-theme="dark"] .mg-ring-core{background:linear-gradient(145deg,#1e3a33,#152b25);color:#9dd4b8}
 .mg-profile h4{margin:0;font-size:13px;font-weight:800}
 .mg-profile p{margin:0;font-size:10px;color:var(--mg-mut);font-weight:700}
 .mg-current-projects{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:8px}
 .mg-mini-project{
   border-radius:13px;padding:11px;min-height:106px;display:flex;flex-direction:column;justify-content:space-between;gap:8px;
-  color:#33475b;background:#edf1f6;border:1px solid #e1e8f0;text-decoration:none;transition:.16s;
+  color:#31443e;background:#f0ede5;border:1px solid #e4dfd4;text-decoration:none;transition:.16s;
 }
 .mg-mini-project:hover{filter:brightness(.98)}
-.mg-mini-project.dark{background:linear-gradient(150deg,#0d3d68,#0b5fa5);border-color:transparent;color:#fff}
-:root[data-theme="dark"] .mg-mini-project{background:#202632;border-color:#2b3342;color:#dbe4ee}
-:root[data-theme="dark"] .mg-mini-project.dark{background:linear-gradient(150deg,#1f3a5c,#2760a0);color:#fff}
+.mg-mini-project.dark{background:linear-gradient(150deg,#0f5c52,#14746a);border-color:transparent;color:#fff}
+:root[data-theme="dark"] .mg-mini-project{background:#24332c;border-color:#2c4035;color:#dbe7df}
+:root[data-theme="dark"] .mg-mini-project.dark{background:linear-gradient(150deg,#1b4a42,#14746a);color:#fff}
 .mg-mini-project b{display:block;font-size:10.8px;font-weight:800;line-height:1.45}
 .mg-mini-project span{display:block;font-size:9.2px;opacity:.72;font-weight:700}
 .mg-mini-bar{height:5px;border-radius:999px;background:rgba(0,0,0,.09);overflow:hidden;display:block!important}
@@ -321,19 +327,19 @@ body.mg{background:var(--mg-bg);color:var(--mg-ink);font:400 13px/1.75 "Vazirmat
 .mg-msg p{margin:1px 0 0;font-size:9.8px;color:var(--mg-mut);line-height:1.65;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
 /* ---- login ---- */
-.mg-login{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px 16px;background:linear-gradient(160deg,#f7f9fb,#eaf0f6)}
-.mg-login-card{width:min(400px,100%);background:#fff;border:1px solid #e1e6ed;border-radius:20px;padding:28px 26px;box-shadow:0 24px 60px -30px rgba(15,35,55,.35);display:flex;flex-direction:column;gap:15px}
+.mg-login{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px 16px;background:linear-gradient(160deg,#f7f5ef,#e7e4dc)}
+.mg-login-card{width:min(400px,100%);background:#fff;border:1px solid #ded9ce;border-radius:20px;padding:28px 26px;box-shadow:0 24px 60px -30px rgba(20,32,29,.3);display:flex;flex-direction:column;gap:15px}
 .mg-login-card .brand{display:flex;align-items:center;gap:11px;margin-bottom:2px}
 .mg-login-card .brand .mg-logo{width:40px;height:40px;border-radius:12px;font-size:18px}
 .mg-login-card h1{margin:0;font-size:19px;font-weight:800}
-.mg-login-card p{margin:0;font-size:11.5px;color:#8491a0}
+.mg-login-card p{margin:0;font-size:11.5px;color:#5f6b68}
 .mg-field{display:flex;flex-direction:column;gap:6px}
-.mg-field label{font-size:11.5px;font-weight:800;color:#33475b}
-.mg-field input{min-height:44px;border:1px solid #e1e6ed;border-radius:10px;background:#f8fafc;color:#17202a;font-size:13px;padding:0 13px}
-.mg-field input:focus{border-color:#0b5fa5;outline:none;box-shadow:0 0 0 3px rgba(11,95,165,.12)}
-.mg-submit{min-height:46px;border:0;border-radius:11px;background:#0b5fa5;color:#fff;font-size:13.5px;font-weight:800;cursor:pointer}
-.mg-submit:hover{background:#094d86}
-.mg-error{padding:10px 13px;border-radius:10px;background:#fee2e2;color:#b91c1c;font-weight:700;font-size:12px}
+.mg-field label{font-size:11.5px;font-weight:800;color:#2a3936}
+.mg-field input{min-height:44px;border:1px solid #ded9ce;border-radius:10px;background:#fff;color:#14201d;font-size:13px;padding:0 13px}
+.mg-field input:focus{border-color:#0f5c52;outline:none;box-shadow:0 0 0 3px rgba(15,92,82,.14)}
+.mg-submit{min-height:46px;border:0;border-radius:11px;background:#0f5c52;color:#fff;font-size:13.5px;font-weight:800;cursor:pointer}
+.mg-submit:hover{background:#14746a}
+.mg-error{padding:10px 13px;border-radius:10px;background:#fff1ee;color:#93331f;font-weight:700;font-size:12px}
 
 /* ---- responsive ---- */
 @media (max-width:1240px){
@@ -360,7 +366,7 @@ body.mg{background:var(--mg-bg);color:var(--mg-ink);font:400 13px/1.75 "Vazirmat
   .mg-shell{flex-direction:column}
   .mg-rail{
     position:static;height:auto;width:100%;flex:none;flex-direction:row;align-items:center;gap:10px;
-    overflow-x:auto;padding:11px 13px;scrollbar-width:none;
+    overflow-x:auto;overflow-y:hidden;padding:11px 13px;scrollbar-width:none;scrollbar-gutter:auto;
   }
   .mg-rail::-webkit-scrollbar{display:none}
   .mg-brand{margin:0;padding:0;flex:none}
