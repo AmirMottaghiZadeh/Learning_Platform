@@ -9,3 +9,70 @@ form,helpers,en,note
 حساسیت,دارو|دارویی|آنتی بیوتیک|پنی سیلین|سفالوسپورین,drug allergy,
 فشار,چشم|داخل چشم|گلوکوم|آب سیاه,intraocular pressure,pressure next to an eye word
 فشار,جمجمه|داخل جمجمه|مغز,increased intracranial pressure,
+سکته,مغز|مغزی|ایسکمیک|خونریزی مغزی|هموراژیک,stroke,brain stroke
+سکته,قلبی|قلب|میوکارد|آنفارکتوس,myocardial infarction,cardiac stroke is MI
+حمله,آسم|تنگی نفس|خس خس|خس‌خس|ویزینگ,asthma exacerbation,asthma attack
+حمله,صرع|تشنج|تشنجی,seizure,seizure attack
+حمله,پانیک|اضطراب|هراس,panic attack,panic attack
+حمله,نقرس|مفصل,gout flare,gout flare
+سرگیجه,چرخشی|دوران|اتاق|چرخش سر|دوران سر|حرکتی,vertigo,rotational vertigo
+سرگیجه,سبکی سر|بدون چرخش|بدون دوران|گیج رفتن سر,dizziness,non-rotational dizziness
+سوزش,ادرار|ادرار کردن,dysuria,burning urination
+سوزش,سردل|معده|قفسه سینه|بازگشت اسید,heartburn,heartburn
+سوزش,چشم,burning eyes,burning eyes
+درد,قفسه سینه|سینه,chest pain,chest pain
+درد,شکم,abdominal pain,abdominal pain
+درد,سر,headache,headache
+درد,کمر,back pain,back pain
+درد,گلو,sore throat,sore throat
+درد,مفصل|مفاصل,arthralgia,joint pain
+درد,پهلو,flank pain,flank pain
+درد,گوش,earache,earache
+ورم,پا|مچ|پاها,peripheral edema,leg edema
+تورم,پا|مچ|پاها,peripheral edema,leg swelling
+ورم,صورت|لب|زبان,facial swelling,facial swelling
+تورم,صورت|لب|زبان,facial swelling,facial swelling
+ورم,ریه|تنگی نفس,pulmonary edema,pulmonary edema
+ورم,مغز,cerebral edema,cerebral edema
+تنگی,نفس|تنفس,dyspnea,dyspnea
+تنگی,خواب,sleep apnea,sleep apnea
+تنگی,آئورت|دریچه,aortic stenosis,aortic stenosis
+تنگی,مجرای ادرار|ادرار,urethral stricture,urethral stricture
+خونریزی,گوارشی|مدفوع|استفراغ|معده,gastrointestinal bleeding,GI bleeding
+خونریزی,بینی,epistaxis,epistaxis
+خونریزی,رحمی|قاعدگی|واژینال,vaginal bleeding,vaginal bleeding
+خونریزی,مغز|مغزی|داخل جمجمه,intracranial hemorrhage,intracranial hemorrhage
+خونریزی,زیرجلدی|کبودی,bruising,bruising
+عفونت,ادرار|ادراری,urinary tract infection,UTI
+عفونت,ریه|ریوی,pneumonia,pneumonia
+عفونت,گوش,otitis media,otitis media
+عفونت,گلو,pharyngitis,pharyngitis
+عفونت,پوست,skin infection,skin infection
+عفونت,خون|سپسیس,sepsis,sepsis
+عفونت,کاتتر|سوند,catheter related infection,catheter infection
+ترشح,بینی,rhinorrhea,rhinorrhea
+ترشح,واژن|واژینال,vaginal discharge,vaginal discharge
+ترشح,گوش,otorrhea,otorrhea
+ترشح,پستان|نوک پستان,nipple discharge,nipple discharge
+سردرد,میگرن|ضربان دار|ضربان‌دار,migraine,migraine
+سردرد,خوشه ای|خوشه‌ای,cluster headache,cluster headache
+سردرد,تنش,tension headache,tension headache
+خواب,بی خوابی|بی‌خوابی|اینسمنی,insomnia,insomnia
+خواب,آپنه|خروپف,obstructive sleep apnea,sleep apnea
+خواب,زیاد|خواب آلودگی|خواب‌آلودگی,hypersomnia,hypersomnia
+فشار,خون|فشارخون,hypertension,hypertension
+فشار,شریان ریوی|ریوی,pulmonary hypertension,pulmonary hypertension
+کم خونی,فقر آهن|اهن|آهن,iron deficiency anemia,iron deficiency anemia
+کم خونی,مگالوبلاستیک|b12|فولات,megaloblastic anemia,megaloblastic anemia
+کم خونی,داسی,sickle cell anemia,sickle cell anemia
+تپش,قلب|تپش قلب,palpitations,palpitations
+گزگز,دست|پا|انگشت,paresthesia,paresthesia
+بی حسی,دست|پا,hypoesthesia,numbness
+ضعف,عضلانی|عضله,muscle weakness,muscle weakness
+ضعف,یک طرفه|یک‌طرفه|همی,hemiparesis,hemiparesis
+تاری دید,,blurred vision,blurred vision
+کاهش دید,,vision loss,vision loss
+زردی,چشم|پوست,jaundice,jaundice
+خس خس,نفس|سینه,wheezing,wheezing
+تنگی نفس,فعالیت|راه رفتن,exertional dyspnea,exertional dyspnea
+تنگی نفس,خوابیده,orthopnea,orthopnea

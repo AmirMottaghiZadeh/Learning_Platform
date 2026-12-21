@@ -1,29 +1,29 @@
 key,role,forms,status,note
-dosing,intent,تنظیم دوز|تعدیل دوز|تنظیم|دوز|دوزاژ|دوزینگ|دز|مقدار مصرف|میزان مصرف|مقدار دارو|دوز مصرفی|دوز شروع|دوز نگهدارنده|چقدر بدم|چند میلی گرم|dose|doses|dosing|dosage|starting dose|maintenance dose|dose adjustment|adjustment|مقدار دوز|دوز مناسب|دوز مجاز|حداکثر دوز|ماکزیمم دوز|دوز ماکزیمم|دوز بارگیری|دوز لودینگ|لودینگ|دوز روزانه|چند بار در روز|فواصل مصرف|هر چند ساعت|تیتراسیون|افزایش دوز|کاهش دوز|دوز درمانی|مقدار تجویز|دوزش|max dose|maximum dose|loading dose|titration|daily dose,proposed,
-adverse,intent,عوارض|عوارض جانبی|عارضه|عارضه جانبی|اثرات جانبی|اثر جانبی|عوارض دارویی|side effect|side effects|adverse effect|adverse effects|adverse reaction|adverse reactions|عوارض ناخواسته|عوارض شایع|عوارض خطرناک|عوارض جدی|واکنش جانبی|اثرات ناخواسته|مضرات|ضرر|ضررها|عوارض مصرف|عوارضش|side affect|adverse events,proposed,for a condition subject the engine reads this as complications
-interaction,intent,تداخل|تداخلات|تداخل دارویی|تداخلات دارویی|تداخل دارد|interaction|interactions|drug interaction|drug interactions|مصرف همزمان|تداخل با|تداخلش|همراه با هم|با هم مصرف|co administration|concomitant use,proposed,two drugs plus this intent route to the Lexicomp interaction checker
+dosing,intent,تنظیم دوز|تعدیل دوز|تنظیم|دوز|دوزاژ|دوزینگ|دز|مقدار مصرف|میزان مصرف|مقدار دارو|دوز مصرفی|دوز شروع|دوز نگهدارنده|چقدر بدم|چند میلی گرم|dose|doses|dosing|dosage|starting dose|maintenance dose|dose adjustment|adjustment|مقدار دوز|دوز مناسب|دوز مجاز|حداکثر دوز|ماکزیمم دوز|دوز ماکزیمم|دوز بارگیری|دوز لودینگ|لودینگ|دوز روزانه|چند بار در روز|فواصل مصرف|هر چند ساعت|تیتراسیون|افزایش دوز|کاهش دوز|دوز درمانی|مقدار تجویز|دوزش|max dose|maximum dose|loading dose|titration|daily dose|دوز مصرف|مقدار مصرف دارو|دوز حداکثر|حداکثر دوز مجاز|تعدیل دوز کلیوی|تعدیل دوز کبدی|فواصل دوز,proposed,
+adverse,intent,عوارض|عوارض جانبی|عارضه|عارضه جانبی|اثرات جانبی|اثر جانبی|عوارض دارویی|side effect|side effects|adverse effect|adverse effects|adverse reaction|adverse reactions|عوارض ناخواسته|عوارض شایع|عوارض خطرناک|عوارض جدی|واکنش جانبی|اثرات ناخواسته|مضرات|ضرر|ضررها|عوارض مصرف|عوارضش|side affect|adverse events|سمیت دارویی|واکنش دارویی|عوارض مصرف دارو|عارضه دارویی|اثر جانبی دارو|مسمومیت دارویی|واکنش ناخواسته دارویی|عوارض جانبی شایع,proposed,for a condition subject the engine reads this as complications
+interaction,intent,تداخل|تداخلات|تداخل دارویی|تداخلات دارویی|تداخل دارد|interaction|interactions|drug interaction|drug interactions|مصرف همزمان|تداخل با|تداخلش|همراه با هم|با هم مصرف|co administration|concomitant use|تداخل با داروها|تداخل دارویی مهم|تداخلات دارویی مهم|مصرف همراه|همزمان با|هم زمان با|مصرف همزمان دارو,proposed,two drugs plus this intent route to the Lexicomp interaction checker
 food_interaction,intent,تداخل غذایی|تداخل با غذا|تداخلات غذایی|food interaction|food interactions|تداخل غذا|با چه غذایی|پرهیز غذایی|grapefruit|گریپ فروت,proposed,
 mechanism,intent,مکانیسم|مکانیزم|مکانیسم اثر|مکانیزم اثر|نحوه اثر|نحوه عملکرد|mechanism|mechanism of action|moa|نحوه عمل|مکانیسم عمل|چگونه اثر می کند|چطور اثر میکنه|فارماکودینامیک|pharmacodynamics|how it works,proposed,
 pharmacokinetics,intent,فارماکوکینتیک|فارماکوکینتیکی|نیمه عمر|متابولیسم|pharmacokinetics|pharmacokinetic|half life|metabolism|جذب|توزیع|دفع|حذف دارو|متابولیزه|زمان اوج|پیک اثر|شروع اثر|مدت اثر|طول اثر|اتصال به پروتئین|فراهمی زیستی|بیوآویلبیلیتی|onset|duration of action|protein binding|bioavailability|absorption|elimination|excretion,proposed,
 administration,intent,نحوه مصرف|روش مصرف|طرز مصرف|نحوه تجویز|روش تجویز|نحوه تزریق|روش تزریق|طرز تزریق|رقیق سازی|آماده سازی|نحوه استفاده|administration|preparation|dilution|reconstitution|قبل از غذا|بعد از غذا|با غذا|با معده خالی|معده خالی|زمان مصرف|چه ساعتی|چه موقع بخورم|سرعت تزریق|سرعت انفوزیون|حل کردن|رقیق کردن|حلال|سازگاری|طرز تهیه|خرد کردن قرص|خرد کردن|جویدن|نحوه خوردن|طرز استفاده|compatibility|infusion rate|crush|with food,proposed,
-dosage_forms,intent,شکل دارویی|اشکال دارویی|فرم دارویی|فرم های دارویی|اشکال|دوزهای موجود|فراورده|فرآورده|فراورده ها|فرآورده ها|dosage form|dosage forms|formulation|formulations|strengths|قدرت دارو|موجود در بازار|انواع دارو|فرمولاسیون|دوزهای دارو|strength,proposed,
+dosage_forms,intent,شکل دارویی|اشکال دارویی|فرم دارویی|فرم های دارویی|اشکال|دوزهای موجود|فراورده|فرآورده|فراورده ها|فرآورده ها|dosage form|dosage forms|formulation|formulations|strengths|قدرت دارو|موجود در بازار|انواع دارو|فرمولاسیون|دوزهای دارو|strength|اشکال دارو,proposed,
 indications,intent,موارد مصرف|کاربرد|کاربردها|موارد استفاده|اندیکاسیون|اندیکاسیون ها|indication|indications|uses|labeled indications|off label|برای چیه|برای چی|برای چه|موارد کاربرد|کاربرد بالینی|آف لیبل|استفاده خارج از برچسب|مصارف|used for|what is it for,proposed,
-contraindications,intent,منع مصرف|موارد منع مصرف|کنترااندیکاسیون|ممنوعیت مصرف|contraindication|contraindications|نباید مصرف|نباید مصرف کرد|منع|ممنوع|کنترا اندیکاسیون|ممنوعیت,proposed,
-warnings,intent,هشدار|هشدارها|هشدارهای مصرف|احتیاط|احتیاطات|موارد احتیاط|بلک باکس|هشدار جعبه سیاه|warning|warnings|precautions|boxed warning|black box warning|احتیاطات مصرف|نکات مهم|نکات احتیاطی|موارد احتیاط مصرف|هشدار مصرف|cautions,proposed,
-monitoring,intent,پایش|مانیتورینگ|مانیتور|سطح سرمی|سطح خونی|آزمایش های لازم|monitoring|monitoring parameters|serum level|drug level|therapeutic drug monitoring|چه آزمایشی|کنترل آزمایش|سطح دارو|تراف|سطح تراف|پیک دارو|trough|peak level|labs to monitor,proposed,
+contraindications,intent,منع مصرف|موارد منع مصرف|کنترااندیکاسیون|ممنوعیت مصرف|contraindication|contraindications|نباید مصرف|نباید مصرف کرد|منع|ممنوع|کنترا اندیکاسیون|ممنوعیت|منع مصرف مطلق|منع مصرف نسبی|نباید داده شود|نباید مصرف شود|کنترا اندیکه|منع مصرف دارد|ممنوع در,proposed,
+warnings,intent,هشدار|هشدارها|هشدارهای مصرف|احتیاط|احتیاطات|موارد احتیاط|بلک باکس|هشدار جعبه سیاه|warning|warnings|precautions|boxed warning|black box warning|احتیاطات مصرف|نکات مهم|نکات احتیاطی|موارد احتیاط مصرف|هشدار مصرف|cautions|هشدار جعبه‌ای|احتیاط مصرف|موارد احتیاطی|احتیاط لازم|هشدار ویژه,proposed,
+monitoring,intent,پایش|مانیتورینگ|مانیتور|سطح سرمی|سطح خونی|آزمایش های لازم|monitoring|monitoring parameters|serum level|drug level|therapeutic drug monitoring|چه آزمایشی|کنترل آزمایش|سطح دارو|تراف|سطح تراف|پیک دارو|trough|peak level|labs to monitor|پایش آزمایشگاهی|پایش دارو|پایش علائم|کنترل عوارض|پیگیری درمان|آزمایش کنترل|مانیتورینگ قلبی|پایش سطح دارو|پایش عملکرد کلیه|پایش عملکرد کبد,proposed,
 storage,intent,نگهداری|شرایط نگهداری|پایداری|storage|stability|یخچال|دمای نگهداری|تاریخ انقضا|انقضا|ماندگاری|نگهداری در یخچال|shelf life|refrigerate,proposed,
 brand,intent,نام تجاری|نام های تجاری|برند|brand|brand name|brand names|trade name|اسم تجاری|اسم های تجاری|اسم دارو,proposed,
 price,intent,قیمت|price|cost|pricing,proposed,
 category,intent,دسته دارویی|گروه دارویی|طبقه دارویی|drug class|pharmacologic category,proposed,
 counseling,intent,آموزش به بیمار|توصیه به بیمار|توصیه های بیمار|patient counseling|counseling,proposed,
 overdose,intent,مسمومیت|اوردوز|اور دوز|بیش مصرف|مصرف بیش از حد|سمیت|poisoning|overdose|toxicity|intoxication|دوز کشنده|دوز سمی|toxic dose|lethal dose,proposed,with a drug subject the engine looks for the clinical poisoning article
-treatment,intent,درمان|مدیریت|کنترل|علاج|درمانی|treatment|management|therapy|treat|treating|درمانش|درمان دارویی|چی بخورم|چه دارویی|چه دارویی بدم|داروی انتخابی|خط اول درمان|خط اول|انتخاب دارو|رژیم درمانی|پروتکل درمان|پروتکل|گایدلاین|راهنمای درمان|درمان اولیه|درمان استاندارد|first line|guideline|guidelines|regimen|empiric therapy|درمان تجربی,proposed,
-diagnosis,intent,تشخیص|ارزیابی|بررسی|تشخیصی|diagnosis|evaluation|diagnose|workup|تشخیص افتراقی|تست تشخیصی|معیار تشخیص|معیارهای تشخیص|کرایتریا|چطور تشخیص|ورک آپ|differential diagnosis|criteria|diagnostic criteria,proposed,
-clinical_features,intent,علائم|نشانه|نشانه ها|تظاهرات|تظاهرات بالینی|symptoms|signs|clinical features|clinical manifestations|presentation|علامت|علائم بالینی|علائم بیماری|نشانه های بیماری|تظاهر|symptom|sign,proposed,
-prevention,intent,پیشگیری|پروفیلاکسی|جلوگیری|prevention|prophylaxis|prevent|واکسیناسیون پیشگیری|پیشگیری اولیه|پیشگیری ثانویه|primary prevention|secondary prevention,proposed,
-screening,intent,غربالگری|screening,proposed,
-etiology,intent,علت|علل|اتیولوژی|دلیل|cause|causes|etiology|چرا|ریسک فاکتور|عوامل خطر|عامل خطر|پاتوژنز|پاتوفیزیولوژی|علت بیماری|risk factors|risk factor|pathophysiology|pathogenesis,proposed,
-prognosis,intent,پیش آگهی|prognosis|عاقبت|طول عمر|مرگ و میر|میزان بقا|mortality|survival,proposed,
+treatment,intent,درمان|مدیریت|کنترل|علاج|درمانی|treatment|management|therapy|treat|treating|درمانش|درمان دارویی|چی بخورم|چه دارویی|چه دارویی بدم|داروی انتخابی|خط اول درمان|خط اول|انتخاب دارو|رژیم درمانی|پروتکل درمان|پروتکل|گایدلاین|راهنمای درمان|درمان اولیه|درمان استاندارد|first line|guideline|guidelines|regimen|empiric therapy|درمان تجربی|درمان خط اول|درمان خط دوم|درمان خط سوم|شروع درمان|قطع درمان|ادامه درمان|درمان نگهدارنده|درمان حمایتی|درمان علامتی|مایع درمانی|انتقال خون|ترکیب درمانی|پروتکل درمانی|درمان خوراکی|درمان وریدی,proposed,
+diagnosis,intent,تشخیص|ارزیابی|بررسی|تشخیصی|diagnosis|evaluation|diagnose|workup|تشخیص افتراقی|تست تشخیصی|معیار تشخیص|معیارهای تشخیص|کرایتریا|چطور تشخیص|ورک آپ|differential diagnosis|criteria|diagnostic criteria|تشخیص‌های افتراقی|تشخیص احتمالی|تشخیص قطعی|ارزیابی اولیه|معاینه بالینی|آزمایش تشخیصی|معیار تشخیصی|تشخیص بالینی,proposed,
+clinical_features,intent,علائم|نشانه|نشانه ها|تظاهرات|تظاهرات بالینی|symptoms|signs|clinical features|clinical manifestations|presentation|علامت|علائم بالینی|علائم بیماری|نشانه های بیماری|تظاهر|symptom|sign|علائم و نشانه ها|تظاهر بالینی,proposed,
+prevention,intent,پیشگیری|پروفیلاکسی|جلوگیری|prevention|prophylaxis|prevent|واکسیناسیون پیشگیری|پیشگیری اولیه|پیشگیری ثانویه|primary prevention|secondary prevention|پیشگیری دارویی|جلوگیری از|واکسیناسیون|ایمونوپروفیلاکسی|پیشگیری از عود,proposed,
+screening,intent,غربالگری|screening|تست غربالگری|آزمایش غربالگری,proposed,
+etiology,intent,علت|علل|اتیولوژی|دلیل|cause|causes|etiology|چرا|ریسک فاکتور|عوامل خطر|عامل خطر|پاتوژنز|پاتوفیزیولوژی|علت بیماری|risk factors|risk factor|pathophysiology|pathogenesis|علل بیماری|مکانیسم بیماری,proposed,
+prognosis,intent,پیش آگهی|prognosis|عاقبت|طول عمر|مرگ و میر|میزان بقا|mortality|survival|پیش آگهی بیماری|سیر بیماری|عاقبت بیماری|مورتالیتی|میرایی|پیش‌آگهی,proposed,
 overview,intent,کلیات|مروری بر|مرور|overview|معرفی|آشنایی با|اطلاعات کلی|introduction,proposed,
 kidney,context,کلیه|کلیوی|کلیه ها|نارسایی کلیه|نارسایی کلیوی|بیماری کلیوی|بیماری کلیه|اختلال کلیه|اختلال کلیوی|اختلال عملکرد کلیه|کلیرانس|کلیرانس کراتینین|renal|kidney|kidney impairment|renal impairment|renal failure|kidney failure|renal insufficiency|crcl|gfr|egfr|esrd|end stage renal disease|کلیه ضعیف|مشکل کلیوی|مشکل کلیه|ضعف کلیه|جی اف آر|ای جی اف آر|کلیرانس کراتینین پایین|کراتینین بالا,proposed,
 liver,context,کبد|کبدی|نارسایی کبد|نارسایی کبدی|بیماری کبدی|بیماری کبد|اختلال کبد|اختلال کبدی|اختلال عملکرد کبد|liver|hepatic|hepatic impairment|liver impairment|liver disease|مشکل کبدی|مشکل کبد|چایلد پیو|child pugh|نارسایی کبد شدید,proposed,
@@ -66,12 +66,12 @@ outpatient,context,سرپایی|outpatient|ambulatory,proposed,article-ranking m
 unit,stop,میلی گرم|میلیگرم|میکروگرم|میکرو گرم|گرم|میلی لیتر|کیلوگرم|به ازای|mg|mcg|ml|kg|per|واحد|واحد بین المللی|میلی اکی والان|میلی مول|سی سی|درصد|روزانه|ساعت|هر|دقیقه|هفته|روز|ماه|سال|ساله|ماهه|هفتگی|ماهانه|ساعته|iu|units|unit|meq|mmol|cc|daily|hour|hours|day|days|week|weeks|month|year|years|old|q8h|q12h|q6h|bid|tid|qid,proposed,numbers and units are read from the raw query by the measurement parser
 person,stop,بیمار|بیماران|خانم|آقا|فرد|افراد|مریض|patient|patients|person|مرد|زن|مردان|زنان|آقایان|مادر|پدر|بیمار دیابتی|فردی|کسی|شخص|بچم|man|woman|men|women,proposed,
 generic,stop,مصرف|دارو|داروی|داروها|داروهای|اطلاعات|درباره|مورد|مقاله|drug|drugs|medication|medications|medicine|information|about|use|using|دارویی|داروهایی|مطلب|سوال|پرسش|خوب|بهترین|انواع|نوع|best|which drug|medicine for,proposed,
-complications,intent,عوارض بیماری|کمپلیکاسیون|کمپلیکیشن|عواقب|complication|complications,proposed,for a condition subject; «عوارض» alone is read by the engine as complications when the subject is a condition
+complications,intent,عوارض بیماری|کمپلیکاسیون|کمپلیکیشن|عواقب|complication|complications|عواقب بیماری|عوارض ناشی از بیماری,proposed,for a condition subject; «عوارض» alone is read by the engine as complications when the subject is a condition
 epidemiology,intent,شیوع|اپیدمیولوژی|میزان بروز|بروز|epidemiology|prevalence|incidence,proposed,
-classification,intent,طبقه بندی|دسته بندی|مرحله بندی|استیجینگ|classification|staging|stages|grading,proposed,
-comparison,intent,مقایسه|فرق|تفاوت|برتری|کدام بهتر|کدوم بهتره|comparison|compare|difference,proposed,two subjects plus this intent: show both
+classification,intent,طبقه بندی|دسته بندی|مرحله بندی|استیجینگ|classification|staging|stages|grading|درجه بندی|گریدینگ,proposed,
+comparison,intent,مقایسه|فرق|تفاوت|برتری|کدام بهتر|کدوم بهتره|comparison|compare|difference|مزیت|ترجیح,proposed,two subjects plus this intent: show both
 alternative,intent,جایگزین|جایگزین دارو|بجای|به جای|داروی جایگزین|معادل|alternative|alternatives|substitute|instead of,proposed,
-discontinuation,intent,قطع دارو|قطع مصرف|قطع کردن|ترک دارو|کاهش تدریجی|تیپر کردن|discontinuation|stopping|taper|tapering,proposed,
+discontinuation,intent,قطع دارو|قطع مصرف|قطع کردن|ترک دارو|کاهش تدریجی|تیپر کردن|discontinuation|stopping|taper|tapering|توقف دارو|تیپر|قطع ناگهانی,proposed,
 missed_dose,intent,فراموش کردن دوز|دوز فراموش شده|فراموشی دوز|یادم رفت بخورم|missed dose,proposed,
 calculator,intent,ماشین حساب|محاسبه|محاسبه گر|فرمول|calculator|calculate|calculation,proposed,routes to the app's calculators when one matches
 vaginal,route,واژینال|مهبلی|شیاف واژینال|داخل واژن|vaginal|intravaginal,proposed,
@@ -83,3 +83,31 @@ powder,form,پودر|ساشه|گرانول|powder|sachet|granules,proposed,weak 
 modifier,stop,موثر|مؤثر|جدی|کشنده|خطرناک|پیشرونده|عودکننده|عود کننده|مکرر|متوسط|احتمالی|عمده|واضح|بارز|قابل توجه|شدیدتر|خطیر|serious|fatal|life threatening|progressive|recurrent|moderate|significant|کامل|نسبی|پیشرفته|متاستاتیک|ثانویه|اولیه|ناگهانی|موضعی شده|عمیق|سطحی|خفیف تا متوسط|متوسط تا شدید|advanced|complete|partial|secondary|primary,proposed,may sit inside a subject phrase without breaking it
 common,stop,ممکن|نادر|نظر|ذکر|نیست|نیستند|مانند|موقت|مطالعه|دسترس|زمینه|سپس|آزمون|توسط|مرکز|مراکز|دوباره|دوبار|ناتوان|سازوکار|طبق|گسترده|سالانه|تداوم|متناقض|مسیر|امکان|پیامد|تکانه|پرسیده|ماند|مانده|کدر|مادران|مادرانی|ناقص|آنالوگ|قبلا|رسانی|رسان|تطابق|همان|ذرت|تنگ|آستانه|کاملا|صبر|استریل|لمس|مثلا|مثل|مطلع|مضر|مدل|موقعیت|باند|فراهم|سازمان|سمت|معکوس|حضور|نکرد|کارت|تاریکی|کسانی|بازنگری|نظری|نوسان|روتین|نصف|مربع|ظاهرا|صابون|منعکس|قدر|سنت|گردی|ببینند|فصل|فرض|فرضی|طرد|نظیر|مکث|تاکنون|رسید|همگی|ببرید|سلوک|پرونده|سامان|سامانه|مند|قطر|سرمایی|اند|کنند|گردد|بوده|باشد|دارند|داده|گرفته|موجود|وجود|ایجاد|باعث|شامل|مواقع|زیرا|اگرچه|هرچند|چنین|چنان|بنابراین|ویژه|خصوص|عنوان|طول|حداقل|حداکثر|برخی|بعضی|تمام|همه|هیچ|دیگر|سایر|یکی|دو|سه|چهار|تعداد|میزان|مدت|زمانی|دوره|بیش|کم|خیلی|بسیار|نسبتا|معمولا|اغلب|گاهی|احتمال|احتمالا|ممکنه|شاید|نباید|لازم|ضروری|مهم|پیش|درحالی|جهت|طریق|براساس|اساس|مطابق|فعالیت|فاصله|تعادل|استاندارد|سیکل|کار|قرار|گیرد|گیرند|رود|روند|اثر|اثرات|کلاس|سطح|سطوح|غلظت|علیه|تک|عضو|گروه|تعیین|وسیع|قوی|ضعیف|کافی|توصیه|کلی|سریع|آگاه|دوران|زمین|لیتر|تست|نقش|منجر|دهد|دهند|کرده|نماید|نمایند|شوند|یافته|یافت|یابد|شروع|پایان|ادامه|افزایش|کاهش|تغییر|ایجادی|خطرات|فواید|سود|بالقوه|بالینی|پزشک|پزشکان,proposed,ordinary Persian words that drug-name transliteration misread; found on half A of the parallel text
 percutaneous,route,از راه پوست|از طریق پوست|percutaneous,proposed,"«پوست» here is the route, not the skin"
+intradermal,route,داخل جلدی|داخل پوستی|اینترادرمال|intradermal|id,proposed,
+intravitreal,route,داخل زجاجیه|اینتراویترئال|intravitreal,proposed,
+intravesical,route,داخل مثانه|اینتراویزیکال|intravesical|داخل مثانه ای,proposed,
+intraarticular,route,داخل مفصلی|داخل مفصل|اینتراآرتیکولار|intraarticular,proposed,
+epidural,route,اپیدورال|فضای اپیدورال|epidural,proposed,
+intraperitoneal,route,داخل صفاق|اینتراپریتونئال|intraperitoneal,proposed,
+patch,form,برچسب پوستی,proposed,
+gel,form,ژل دارویی,proposed,
+foam,form,فوم|فوم دارویی|foam,proposed,
+spray,form,spray,proposed,
+drops,form,قطره,proposed,
+solution,form,محلول|محلول خوراکی|solution,proposed,
+ointment,form,پماد موضعی,proposed,
+granules,form,گرانول خوراکی,proposed,
+depot,form,دپو|فرم دپو|داروی دپو|depot,proposed,
+long_acting,form,طولانی‌اثر|طولانیاثر|long acting|long acting formulation,proposed,
+short_acting,form,کوتاه اثر|کوتاه‌اثر|short acting,proposed,
+immediate_release,form,آزادسازی فوری|رهایش فوری|immediate release,proposed,
+chewable,form,جویدنی|chewable tablet|chewable,proposed,
+dispersible,form,قرص حل شدنی|قرص پراکنده شونده|dispersible tablet|dispersible,proposed,
+effervescent,form,قرص جوشان|جوشان|effervescent tablet|effervescent,proposed,
+injectable,form,داروی تزریقی|injectable,proposed,
+postpartum,context,پس از زایمان|بعد از زایمان|دوران نفاس|نفاس|postpartum|postpartum period,proposed,
+critical_care,context,آی سی یو|ای سی یو|مراقبت ویژه|بخش مراقبت های ویژه|icu|intensive care|critical care,proposed,
+preterm,population,نوزادان نارس|زایمان زودرس|premature,proposed,
+immunocompromised,population,مبتلا به نقص ایمنی|نقص ایمنی|ایمونوکمپرومایز|سرکوب ایمنی|immunocompromised|immunosuppressed,proposed,
+transplant,population,پیوند عضو|بیمار پیوندی|دریافت کننده پیوند|transplant recipient|transplant,proposed,
+obese,population,چاقی مفرط,proposed,
