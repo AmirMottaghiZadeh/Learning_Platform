@@ -57,6 +57,13 @@ class PersianQueryTests(SimpleTestCase):
         self.assertEqual(persian.clinical_query(query, analysis), "rheumatoid arthritis treatment")
 
 
+class CuratedLexiconCoverageTests(SimpleTestCase):
+    def test_plain_otitis_alias_is_present_for_otitis_media(self):
+        rows = list(csv.DictReader((Path(search_concepts.LEXICON_DIR) / "concepts_fa.csv").open(encoding="utf-8")))
+        row = next(row for row in rows if row["en"] == "otitis media")
+        self.assertIn("اوتیت", search_concepts.forms_of(row["fa"]))
+
+
 class NegationTests(SimpleTestCase):
     def test_persian_negation_after_and_before_an_entity(self):
         self.assertTrue(persian.negated("بیمار دیابت ندارد", "دیابت"))

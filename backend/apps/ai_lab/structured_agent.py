@@ -259,7 +259,7 @@ def answer_scoped(question, history, request, *, progress, publish, observe, on_
     retriever=retriever or HybridRetriever(request,check_cancelled=check_cancelled)
     retriever.check_cancelled=check_cancelled
     original=question_profile.question_parts(question)[0]
-    history=[str(item)[:1500] for item in (history or [])][-4:]
+    history=[str(item) for item in (history or [])][-4:]
     analysis=persian.analyze(original)
     # The planner sees existing titles from the same deterministic catalog view
     # the retriever uses. It selects ids; no extra provider request is made.
@@ -339,8 +339,7 @@ def answer_scoped(question, history, request, *, progress, publish, observe, on_
     # Append complete phrases only, including their original negation.
     for qualifier in profile["constraints"]:
         phrase = query_text(qualifier)
-        if (phrase and not lexical.scope_words(phrase) <= lexical.scope_words(query)
-                and len(query) + len(phrase) + 1 <= 240):
+        if (phrase and not lexical.scope_words(phrase) <= lexical.scope_words(query)):
             query = f"{query} {phrase}"
     intent=arguments["intent"]=profile["objectives"][0]
     if (set(profile["objectives"]) & {"emergency_care", "diagnosis", "differential"}
@@ -395,7 +394,7 @@ def answer_scoped(question, history, request, *, progress, publish, observe, on_
             covered = set().union(*roles.values())
             outstanding = [name for name in drugs if (normalize(name), "amount") not in covered]
             suffix = " ".join([*outstanding[:3], suffix])
-        supplement=query_text(query+" "+suffix)[:240]
+        supplement=query_text(query+" "+suffix)
         supplement_arguments = {**arguments}
         if facets[0] in lexical.INTENTS:
             # Make the missing aspect primary so the appended hint word is

@@ -879,6 +879,43 @@ def enrich_selected(retriever, passages, question, query, *, audience, intent, c
             index = lowered.find(target, index + len(target))
         return False
 
+    profile = question_profile or {}
+    condition_words = set()
+    for row in profile.get("conditions", ()) or ():
+        if isinstance(row, dict) and row.get("status") != "excluded":
+            name = row.get("name") or ""
+        else:
+            name = row if isinstance(row, str) else ""
+        condition_words.update(word for word in lexical.tokens(str(name)) if word not in lexical.STOP_WORDS)
+    scope_words = set(reader.concepts) | condition_words
+    comparative = len([
+        row for row in profile.get("conditions", ()) or ()
+        if not isinstance(row, dict) or row.get("status") != "excluded"
+    ]) > 1 and bool(scope_words)
+
+    def target_relevant(link, parent):
+        if not comparative:
+            return True
+        label_words = set(lexical.tokens(link.get("label", "")))
+        target_id = link.get("target_id", "")
+        title_words = set()
+        if target_id and target_id != parent.article_id:
+            target = reader.article(str(target_id))
+            if target is not None:
+                title_words = set(lexical.tokens(target.title))
+        else:
+            title_words = set(lexical.tokens(parent.title))
+        heading_words = set()
+        section_id = link.get("section_id", "")
+        if section_id:
+            article = reader.article(parent.article_id)
+            if article is not None:
+                for section in reader.sections(article):
+                    if section.source_id == section_id:
+                        heading_words.update(lexical.tokens(" ".join(section.heading_path or [section.heading])))
+                        break
+        return bool(scope_words & (label_words | title_words | heading_words))
+
     candidates = []
     for order, parent in enumerate(passages):
         if parent.media:
@@ -903,6 +940,8 @@ def enrich_selected(retriever, passages, question, query, *, audience, intent, c
                     and (parent.article_id, link["section_id"]) in section_keys:
                 continue
             if reader.regimen and link.get("drug") and avoided(parent, link.get("label", "")):
+                continue
+            if not target_relevant(link, parent):
                 continue
             priority = 0 if kind == "graphic" else 1 if kind == "article" else 2
             score = lexical.heading_score(parent.section, parent.heading_path, reader.context)

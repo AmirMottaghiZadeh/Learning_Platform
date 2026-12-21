@@ -38,11 +38,11 @@ TTL = jobs.TTL
 
 
 class AskSerializer(serializers.Serializer):
-    question = serializers.CharField(min_length=3, max_length=1500)
+    question = serializers.CharField(min_length=3)
     model = serializers.ChoiceField(choices=list(MODEL_ALIASES))
     sources = serializers.ListField(child=serializers.ChoiceField(choices=list(SOURCES)), min_length=1, max_length=1,
                                     default=lambda: ["uptodate"])
-    history = serializers.ListField(child=serializers.CharField(max_length=1500), max_length=4, default=list)
+    history = serializers.ListField(child=serializers.CharField(), max_length=4, default=list)
     conversation_id = serializers.UUIDField(required=False, allow_null=True)
 
     def validate_conversation_id(self, value):

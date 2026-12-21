@@ -528,7 +528,7 @@ export function AiLabScreen() {
       </Pressable> : null}
     </View> : null}
     <View style={{ paddingHorizontal: 16, paddingVertical: 8, gap: 8, flexDirection: row, alignItems: "flex-end", backgroundColor: colors.cardBg, borderTopWidth: 1, borderTopColor: colors.border }}>
-      <TextInput ref={questionInput} testID="reference-question" value={state.draft} onChangeText={(draft) => useAiLab.setState({ draft })} multiline maxLength={1500} editable={!active && !openingThread}
+      <TextInput ref={questionInput} testID="reference-question" value={state.draft} onChangeText={(draft) => useAiLab.setState({ draft })} multiline editable={!active && !openingThread}
         accessibilityLabel={isFa ? "پرسش برای سرچ هوشمند" : "Question for smart search"} placeholder={isFa ? "سؤال خود را بنویسید…" : "Write your question…"} placeholderTextColor={colors.muted}
         style={{ flex: 1, minHeight: 48, maxHeight: 120, padding: 12, borderRadius: radii.input, backgroundColor: colors.softBg,
           fontFamily: fontFamily("500"), fontSize: 14, color: colors.ink, textAlign: isFa ? "right" : "left" }} />

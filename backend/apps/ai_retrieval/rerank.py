@@ -42,7 +42,7 @@ SNIPPET_CHARACTERS = 900
 
 def _cache_key(question, identifiers, profile=None):
     return "hybrid-rerank:v2:" + sha256(json.dumps(
-        [question[:1200], identifiers, profile or {}], ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+        [question or "", identifiers, profile or {}], ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
 def _output_tokens(count):
@@ -71,7 +71,7 @@ def rerank(question, rows, *, limit, profile=None):
     order = cached if isinstance(cached, list) else None
     if order is None:
         labels = {"c" + str(index + 1): row for index, row in enumerate(rows)}
-        payload = {"question": (question or "")[:1200], "question_profile": profile or {}, "candidates": [
+        payload = {"question": question or "", "question_profile": profile or {}, "candidates": [
             {"id": label, "title": row.title, "heading": row.heading,
              "path": list(row.heading_path or ()), "text": (row.text or "")[:SNIPPET_CHARACTERS]}
             for label, row in labels.items()]}

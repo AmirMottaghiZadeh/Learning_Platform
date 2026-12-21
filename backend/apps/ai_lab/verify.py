@@ -91,7 +91,7 @@ def _embedding_verdicts(claims, passages):
 
 
 def _llm_verdicts(claims, passages, question=""):
-    payload = {"question": (question or "")[:1200], "claims": [
+    payload = {"question": question or "", "claims": [
         {"id": index + 1, "claim": claim["text"][:1200],
          "sources": [{"id": identifier, "title": str(getattr(passages[identifier], "title", "") or ""),
                       "path": list(getattr(passages[identifier], "heading_path", ()) or ()),

@@ -43,7 +43,7 @@ _INTENT_HINTS = {
     "adverse": "adverse reactions side effects", "interaction": "interaction",
     "food_interaction": "food interaction", "mechanism": "mechanism", "indications": "indications",
     "contraindications": "contraindications", "warnings": "warnings", "monitoring": "monitoring",
-    "diagnosis": "diagnosis evaluation", "treatment": "treatment", "prevention": "prevention",
+    "diagnosis": "diagnosis evaluation", "differential": "differential diagnosis", "treatment": "treatment", "prevention": "prevention",
     "comparison": "comparison", "pregnancy": "pregnancy", "renal": "renal dosing",
     "overdose": "overdose", "storage": "storage", "brand": "brand names",
 }
@@ -368,7 +368,7 @@ def analyze(question):
     terms += [name for name in population if name in _POPULATIONS and name not in {"prehospital"}]
     terms = list(dict.fromkeys(term for term in terms if term))[:16]
     result.update(subjects=subjects, contexts=contexts, intents=intents, population=population,
-                  english_terms=terms, query=" ".join(terms)[:240],
+                  english_terms=terms, query=" ".join(terms),
                   unknown_fa=list(tagging.unknown)[:8], confirmed=confirmed and bool(subjects),
                   available=True)
     return result
@@ -400,7 +400,7 @@ def augment(query, analysis, question=""):
         missing = [label for label in labels
                    if not set(search_concepts.normalize(label).split()) <= words]
         if missing:
-            query = " ".join([query, *missing])[:240].strip()
+            query = " ".join([query, *missing]).strip()
     return query
 
 
@@ -414,7 +414,7 @@ def retrieval_question(question, analysis):
     terms = (analysis or {}).get("english_terms") or ()
     if not terms:
         return question
-    return f"{question}\n{' '.join(terms)}"[:1200]
+    return f"{question}\n{' '.join(terms)}"
 
 
 def clinical_query(query, analysis, profile=None):
@@ -445,7 +445,7 @@ def clinical_query(query, analysis, profile=None):
             if key and key not in seen:
                 seen.add(key)
                 words.append(token)
-    return " ".join(words)[:240]
+    return " ".join(words)
 
 
 def entity_terms(question, profile=None, analysis=None):

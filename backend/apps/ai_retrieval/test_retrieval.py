@@ -629,6 +629,31 @@ class HybridRetrievalTests(TestCase):
         self.assertNotIn("10 to 20 mg IV", texts)
         self.assertIn("adverse_effects", audit["aspects"])
 
+    def test_drug_fact_completion_is_skipped_for_a_diagnostic_question(self):
+        body = ('<div id="topicText">'
+            '<p class="headingAnchor" id="H1"><span class="h1">Differential diagnosis</span></p>'
+            '<p>Acute otitis media is distinguished from allergic rhinitis and sinusitis.</p>'
+            '</div>')
+        self.write_article("3851", body, title="Acute otitis media")
+        self.write_article("3853", fixtures.html("Dosing: Adult", "Acute otitis media: Amoxicillin 500 mg every 8 hours."),
+            title="Amoxicillin: Drug information")
+        self.add_title("3853")
+        from .retrieval import drug_name_catalog
+        self.build_reference(force=True)
+        drug_name_catalog.cache_clear()
+        call_command("build_hybrid_index", stdout=StringIO())
+        self.generation = RetrievalGeneration.objects.latest("created_at")
+        rows = list(ReferenceParagraph.objects.filter(article__source_id="3851",
+            article__generation_id=self.generation.source_generation).order_by("ordinal"))
+        retriever = self.retriever()
+        seed = retriever._passages_from_rows([rows[0]])[0]
+        passages, audit = retriever.complete_mentioned_drugs(
+            [seed], question="تشخیص افتراقی اوتیت چیست", query="otitis media differential diagnosis",
+            intent="diagnosis", question_profile={"objectives": ["diagnosis", "differential"]})
+        self.assertEqual(len(passages), 1)
+        self.assertEqual(audit.get("skipped"), "non_drug_aspect")
+        self.assertEqual(audit.get("drugs"), [])
+
     @override_settings(AI_LAB_SECTION_EXPANSION_ENABLED=False, AI_LAB_DRUG_FACT_COMPLETION_ENABLED=False)
     def test_evidence_completion_can_be_disabled(self):
         passages, audit = self.retriever().search("nocturnal enuresis", intent="dose")

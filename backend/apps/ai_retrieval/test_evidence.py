@@ -70,6 +70,33 @@ class EvidenceFocusTests(SimpleTestCase):
         selected,_=self.focus([parent,table])
         self.assertEqual({p.id for p in selected},{"P1","M1"})
 
+    def test_comparative_focus_covers_each_condition_and_caps_one_section(self):
+        from apps.ai_lab.question_profile import validate
+        value = validate({"kind": "comparison", "focus": "differential diagnosis comparison",
+            "objectives": ["diagnosis", "differential"], "regimen_requested": False,
+            "conditions": [{"name": "otitis media", "status": "reported"},
+                           {"name": "common cold", "status": "reported"},
+                           {"name": "sinusitis", "status": "reported"}]})
+        rows = []
+        for n in range(10):
+            rows.append(paragraph(100 + n, f"Otitis media differential detail {n}, distinguished from other conditions.",
+                heading="Differential diagnosis", ordinal=n, article="10"))
+        rows.append(paragraph(200, "Common cold is a viral upper respiratory infection with rhinorrhea and cough.",
+            heading="Differential diagnosis", ordinal=1, article="20"))
+        rows.append(paragraph(201, "Common cold diagnosis is clinical and distinguished from allergic rhinitis.",
+            heading="Diagnosis", ordinal=2, article="20"))
+        rows.append(paragraph(300, "Sinusitis presents with facial pain and nasal congestion; distinguish from migraine.",
+            heading="Differential diagnosis", ordinal=1, article="30"))
+        rows.append(paragraph(301, "Sinusitis evaluation confirms the diagnosis and severity.",
+            heading="Diagnosis", ordinal=2, article="30"))
+        selected, audit = focus_passages(rows, "تشخیص افتراقی اوتیت، سرماخوردگی و سینوزیت چیست",
+            "otitis media common cold sinusitis differential diagnosis", intent="diagnosis", question_profile=value)
+        texts = " ".join(p.text for p in selected)
+        self.assertIn("Common cold", texts)
+        self.assertIn("Sinusitis", texts)
+        self.assertIn("Otitis media differential", texts)
+        self.assertGreater(audit["selected_passages"], 3)
+
     def test_unknown_semantic_or_tag_only_heading_still_reaches_the_model(self):
         row=paragraph(1,"Original source facts stated without the query's synonym.",heading="Unfamiliar heading")
         selected,_=focus_passages([row],"پرسش مرجع","unusual synonym",intent="general")

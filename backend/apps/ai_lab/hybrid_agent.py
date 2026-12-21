@@ -19,7 +19,7 @@ from apps.ai_retrieval.query_terms import question_key
 SEARCH_TOOL = {"type":"function","function":{"name":"search_references",
     "description":"Search ONLY indexed UpToDate paragraphs and, for media requests, tables/figure captions. Returns original source IDs and text. Use a focused English medical query.",
     "parameters":{"type":"object","properties":{
-        "query":{"type":"string","maxLength":240},
+        "query":{"type":"string"},
         "lookup_kind":{"type":"string","enum":["drug","topic"]},
         "audience":{"type":"string","enum":["general","adult","pediatric","patient"]},
         "intent":{"type":"string","enum":list(lexical.INTENTS)},
@@ -128,7 +128,7 @@ def _arguments(call):
     if not isinstance(value,dict) or set(value)-{"query","lookup_kind","audience","intent","keywords","retain_source_ids","question_profile","article_ids"}:
         raise ProviderError("INVALID_SEARCH_TOOL_ARGUMENTS")
     query = value.get("query")
-    if not isinstance(query,str) or not 2<=len(query.strip())<=240 or re.search(r"sk-[A-Za-z0-9_-]{16,}",query):
+    if not isinstance(query,str) or len(query.strip())<2 or re.search(r"sk-[A-Za-z0-9_-]{16,}",query):
         raise ProviderError("INVALID_SEARCH_TOOL_ARGUMENTS")
     for name, choices, default in [("lookup_kind",{"drug","topic"},"topic"),
         ("audience",{"general","adult","pediatric","patient"},"general"),("intent",set(lexical.INTENTS),"general")]:
@@ -136,7 +136,7 @@ def _arguments(call):
         if not isinstance(item,str) or item not in choices:
             raise ProviderError("INVALID_SEARCH_TOOL_ARGUMENTS")
     keywords = value.setdefault("keywords",[])
-    if not isinstance(keywords,list) or len(keywords)>8 or any(not isinstance(w,str) or len(w)>100
+    if not isinstance(keywords,list) or len(keywords)>8 or any(not isinstance(w,str)
             or re.search(r"sk-[A-Za-z0-9_-]{16,}", w) for w in keywords):
         raise ProviderError("INVALID_SEARCH_TOOL_ARGUMENTS")
     retained = value.get("retain_source_ids")

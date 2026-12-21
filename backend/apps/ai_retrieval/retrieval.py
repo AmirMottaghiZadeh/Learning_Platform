@@ -474,7 +474,7 @@ class HybridRetriever:
             exact = monographs.title_candidates(self.generation.source_generation, query, audience)
             if exact:
                 return [identifier for identifier, _ in exact if self.permitted(identifier)]
-        words = normalize(query).split()[:12]
+        words = normalize(query).split()[:48]
         phrases = [" ".join(words[start:start + size]) for size in range(1, len(words)+1)
                    for start in range(len(words)-size+1)]
         entity_phrases = []
@@ -511,7 +511,7 @@ class HybridRetriever:
             except Exception:
                 corrected = query
             if corrected != query:
-                cwords = normalize(corrected).split()[:12]
+                cwords = normalize(corrected).split()[:48]
                 cphrases = [" ".join(cwords[start:start+size]) for size in range(1, len(cwords)+1)
                             for start in range(len(cwords)-size+1)]
                 matches = list(SearchAlias.objects.filter(
@@ -754,7 +754,7 @@ class HybridRetriever:
         if question_profile is not None:
             question_profile = profiles.validate(question_profile)
             question_profile = profiles.for_question(question_profile, question or query)
-        if not isinstance(query, str) or not 2 <= len(query.strip()) <= 240:
+        if not isinstance(query, str) or len(query.strip()) < 2:
             raise ProviderError("INVALID_SEARCH_TOOL_ARGUMENTS")
         query = query.strip()
         if settings.AI_LAB_TAG_SCOPED_SEARCH:
@@ -1330,7 +1330,10 @@ class HybridRetriever:
                                for objective in objectives)
         patterns = [aspect_headings[objective] for objective in objectives if objective in aspect_headings]
         if not patterns:
-            patterns = [lexical.REGIMEN_HEADING]
+            # A diagnostic or differential question is not about a drug's
+            # dosing; a vaccine or antibiotic mentioned incidentally in a
+            # differential paragraph must not pull its monograph into evidence.
+            return passages, {"enabled": True, "skipped": "non_drug_aspect", "drugs": []}
         aspect = "|".join(f"(?:{pattern})" for pattern in patterns)
         avoid_mention = re.compile(
             r"\b(?:avoid(?:ed)?|contraindicat\w*|not recommended|do not use|should not be used)\b", re.I)

@@ -208,6 +208,34 @@ def focus_passages(passages, question, query, *, lookup_kind="topic", audience="
             passage = best_by_article.get(article)
             if passage is not None and len(selected) < target:
                 selected.add(passage.id)
+        # A comparative question names several conditions; one condition's
+        # article (or one long subsection) must not take every writer slot.
+        # Reserve the strongest evidence for each stated condition first.
+        condition_groups = []
+        for row in (question_profile or {}).get("conditions", ()) or ():
+            if not isinstance(row, dict) or row.get("status") == "excluded":
+                continue
+            name = row.get("name") if isinstance(row, dict) else row
+            words = {word for word in lexical.tokens(str(name or ""))
+                     if word not in lexical.STOP_WORDS and word not in {
+                         "acute", "chronic", "severe", "mild", "disease", "disorder", "syndrome", "infection"}}
+            if words and words not in condition_groups:
+                condition_groups.append(words)
+        if len(condition_groups) > 1:
+            per_condition = 2 if len(condition_groups) <= 3 else 1
+            for words in condition_groups:
+                matches = []
+                for passage, _, _, _ in rows:
+                    haystack = set(lexical.tokens(" ".join((
+                        passage.title, passage.section, *passage.heading_path, passage.text))))
+                    if words & haystack:
+                        matches.append(passage)
+                        if len(matches) >= per_condition:
+                            break
+                for passage in matches:
+                    if len(selected) >= target:
+                        break
+                    selected.add(passage.id)
         # Cover the requested treatment roles before filling the remaining
         # budget with several paragraphs repeating the same point.
         if eligible and len(selected) < target:
@@ -232,10 +260,22 @@ def focus_passages(passages, question, query, *, lookup_kind="topic", audience="
             if len(selected) < target and key not in represented:
                 selected.add(passage.id)
                 represented.add(key)
+        by_id = {row[0].id: row[0] for row in rows}
+        section_counts = {}
+        for identifier in selected:
+            key = section_key(by_id[identifier])
+            section_counts[key] = section_counts.get(key, 0) + 1
+        section_cap = maximum if enumerative else 3
         for passage, _, _, _ in eligible:
             if len(selected) >= target:
                 break
+            if passage.id in selected:
+                continue
+            key = section_key(passage)
+            if section_counts.get(key, 0) >= section_cap:
+                continue
             selected.add(passage.id)
+            section_counts[key] = section_counts.get(key, 0) + 1
         # A cited paragraph's explicit source link (original table, monograph
         # indication block) is part of the answer, not optional background: keep
         # the linked evidence of the selected paragraphs within a bounded cap.

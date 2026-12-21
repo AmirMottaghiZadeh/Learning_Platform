@@ -18,9 +18,9 @@ SETTINGS = ("general", "prehospital", "emergency", "inpatient", "outpatient")
 SECRET = re.compile(r"sk-[A-Za-z0-9_-]{16,}")
 
 
-def strings(limit, length=100):
+def strings(limit):
     return {"type": "array", "maxItems": limit,
-            "items": {"type": "string", "minLength": 1, "maxLength": length}}
+            "items": {"type": "string", "minLength": 1}}
 
 
 SCHEMA = {"type": "object", "description": (
@@ -33,7 +33,7 @@ SCHEMA = {"type": "object", "description": (
         "kind": {"type": "string", "enum": list(KINDS)},
         "objectives": {"type": "array", "minItems": 1, "maxItems": 4,
                        "items": {"type": "string", "enum": list(OBJECTIVES)}},
-        "focus": {"type": "string", "minLength": 2, "maxLength": 200,
+        "focus": {"type": "string", "minLength": 2,
                   "description": "The actual clinical question, preserving critical conditions and negation."},
         "regimen_requested": {"type": "boolean", "description": (
             "True for dosing, general pharmacotherapy/first-line treatment or a requested full therapeutic regimen. "
@@ -41,33 +41,32 @@ SCHEMA = {"type": "object", "description": (
             "A proposed medication is not by itself a request for its dose.")},
         "conditions": {"type": "array", "maxItems": 4, "items": {
             "type": "object", "properties": {
-                "name": {"type": "string", "minLength": 1, "maxLength": 100},
+                "name": {"type": "string", "minLength": 1},
                 "status": {"type": "string", "enum": ["reported", "possible", "excluded"]}},
             "required": ["name", "status"], "additionalProperties": False}},
         "medications": strings(4),
         "findings": {"type": "array", "maxItems": 6, "items": {
             "type": "object", "properties": {
-                "name": {"type": "string", "minLength": 1, "maxLength": 100},
+                "name": {"type": "string", "minLength": 1},
                 "state": {"type": "string", "enum": ["present", "absent", "unknown"]}},
             "required": ["name", "state"], "additionalProperties": False}},
-        "constraints": strings(6, 120),
+        "constraints": strings(6),
         "care_setting": {"type": "string", "enum": list(SETTINGS)},
     }, "required": ["kind", "objectives", "focus", "regimen_requested"], "additionalProperties": False}
 
 
-def _text(value, minimum=1, maximum=100):
+def _text(value, minimum=1):
     if not isinstance(value, str) or SECRET.search(value):
         raise ProviderError("INVALID_SEARCH_TOOL_ARGUMENTS")
-    # Model-authored metadata can exceed a schema length or carry a carriage
-    # return. Clamp and clean retrieval metadata instead of failing an entire
-    # paid search for a harmless formatting overflow.
+    # Clean formatting characters but never truncate a long clinical question
+    # or a long comparative focus: full wording carries the scope.
     cleaned = " ".join(
         value.replace("\r", " ").replace("\n", " ").replace("\t", " ").split()
     )
     cleaned = "".join(ch for ch in cleaned if ord(ch) >= 32).strip()
     if len(cleaned) < minimum:
         raise ProviderError("INVALID_SEARCH_TOOL_ARGUMENTS")
-    return cleaned[:maximum]
+    return cleaned
 
 
 def validate(value):
@@ -82,7 +81,7 @@ def validate(value):
             or len(set(goals)) != len(goals)):
         raise ProviderError("INVALID_SEARCH_TOOL_ARGUMENTS")
     result = {"kind": value["kind"], "objectives": list(goals),
-              "focus": _text(value.get("focus"), 2, 200)}
+              "focus": _text(value.get("focus"), 2)}
     regimen = value.get("regimen_requested")
     if regimen is None:
         # Only infer when the planner left the field out. An explicit false is
@@ -96,11 +95,11 @@ def validate(value):
     # a secondary mention of drug therapy inside a safety decision does not.
     result["regimen_requested"] = regimen or goals[0] == "drug_therapy" or bool(
         {"dose", "renal_dose"} & set(goals))
-    for field, limit, maximum in [("medications", 4, 100), ("constraints", 6, 120)]:
+    for field, limit in [("medications", 4), ("constraints", 6)]:
         rows = value.get(field, [])
         if not isinstance(rows, list) or len(rows) > limit:
             raise ProviderError("INVALID_SEARCH_TOOL_ARGUMENTS")
-        result[field] = list(dict.fromkeys(_text(row, maximum=maximum) for row in rows))
+        result[field] = list(dict.fromkeys(_text(row) for row in rows))
     for field, limit, state, choices in [
             ("conditions", 4, "status", {"reported", "possible", "excluded"}),
             ("findings", 6, "state", {"present", "absent", "unknown"})]:
