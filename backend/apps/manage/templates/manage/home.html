@@ -1,69 +1,248 @@
 {% extends "manage/base.html" %}
 {% load billing_extras %}
-{% block title %}امروز{% endblock %}
+{% block title %}داشبورد{% endblock %}
+{% block top_title %}داشبورد{% endblock %}
 {% block module %}
-<div class="mg-head">
-  <div>
-    <p>{{ today }}</p>
-    {% if waiting %}
-    <h1>{{ waiting|fa }} کار منتظر توست{% if urgent %}؛ {{ urgent|fa }} تا امروز{% endif %}</h1>
-    {% else %}
-    <h1>کاری منتظر نیست</h1>
+<div class="mg-home">
+  <div class="mg-home-main">
+    <section class="mg-card mg-hero" aria-labelledby="mg-welcome">
+      <div class="mg-hero-text">
+        <p class="mg-hero-kicker">خوش آمدی</p>
+        {% if waiting %}
+        <h1 id="mg-welcome"><b>{{ waiting|fa }} کار</b> منتظر توست{% if urgent %}؛ {{ urgent|fa }} تا امروز{% endif %}</h1>
+        <p>پنل مدیریت یکپارچهٔ فارمنتا؛ امروز {{ today }} است و اپ، سایت، کاربران و فروش را از همین‌جا مدیریت می‌کنی.</p>
+        {% else %}
+        <h1 id="mg-welcome">کاری منتظر نیست</h1>
+        <p>پنل مدیریت یکپارچهٔ فارمنتا؛ امروز {{ today }} است. کارهای تازه در همین صفحه نمایش داده می‌شوند.</p>
+        {% endif %}
+        <div class="mg-hero-actions">
+          {% if columns %}<a class="mg-btn" href="{{ columns.0.more_url }}">شروع بازبینی</a>{% endif %}
+          {% if mg.actions %}<a class="mg-btn ghost" href="{{ mg.actions.0.url }}">اقدام سریع</a>{% endif %}
+        </div>
+      </div>
+      <div class="mg-hero-art" aria-hidden="true">
+        <svg viewBox="0 0 320 190">
+          <defs>
+            <linearGradient id="mgShirt" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="var(--mg-acc)"/><stop offset="1" stop-color="var(--mg-acc-2)"/></linearGradient>
+          </defs>
+          <circle cx="184" cy="94" r="78" fill="var(--mg-acc)" opacity=".07"/>
+          <circle cx="238" cy="48" r="22" fill="var(--mg-hibg)" opacity=".9"/>
+          <g transform="translate(16 32)">
+            <rect width="84" height="60" rx="10" fill="var(--mg-card)" stroke="var(--mg-line)"/>
+            <rect x="10" y="11" width="34" height="5" rx="2.5" fill="var(--mg-ink)" opacity=".18"/>
+            <rect x="10" y="22" width="48" height="4" rx="2" fill="var(--mg-mut)" opacity=".35"/>
+            <rect x="10" y="37" width="8" height="13" rx="2" fill="var(--mg-acc)" opacity=".45"/>
+            <rect x="22" y="32" width="8" height="18" rx="2" fill="var(--mg-acc)" opacity=".7"/>
+            <rect x="34" y="26" width="8" height="24" rx="2" fill="var(--mg-acc)"/>
+            <rect x="46" y="34" width="8" height="16" rx="2" fill="var(--mg-acc)" opacity=".55"/>
+            <circle cx="70" cy="14" r="8" fill="var(--mg-acc)"/>
+            <path d="M66.5 14l2.3 2.3 4-4.2" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          </g>
+          <g transform="translate(236 32)">
+            <rect width="62" height="40" rx="9" fill="var(--mg-card)" stroke="var(--mg-line)"/>
+            <path d="M10 27l11-9 9 5 9-13 8 7 5-4" fill="none" stroke="var(--mg-acc)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="15" cy="14" r="2.3" fill="var(--mg-hi)"/>
+          </g>
+          <path d="M92 148h176" stroke="var(--mg-line)" stroke-width="3" stroke-linecap="round"/>
+          <rect x="242" y="118" width="22" height="27" rx="4" fill="var(--mg-acc)" opacity=".16"/>
+          <path d="M253 118c-1-10 4-18 12-22-1 10-5 17-12 22zm0 0c-7-2-13-7-16-15 7 1 13 6 16 15z" fill="var(--mg-acc)" opacity=".8"/>
+          <circle cx="187" cy="48" r="21" fill="#f0c5a2"/>
+          <path d="M166 45c1-16 13-27 29-25 12 1 19 9 20 19-8-10-25-12-49 6z" fill="var(--mg-ink)" opacity=".88"/>
+          <path d="M176 63c3 4 7 6 11 6s9-2 12-6" fill="none" stroke="#fff" stroke-width="1.4" stroke-linecap="round" opacity=".7"/>
+          <path d="M158 118c4-28 18-44 38-44 19 0 33 15 37 44z" fill="url(#mgShirt)"/>
+          <path d="M187 77l-10 15 10 10 11-10-11-15z" fill="#fff" opacity=".85"/>
+          <path d="M157 98c-9 10-10 20-6 28l19-6" fill="none" stroke="url(#mgShirt)" stroke-width="12" stroke-linecap="round"/>
+          <rect x="126" y="102" width="68" height="44" rx="6" fill="var(--mg-card)" stroke="var(--mg-line)"/>
+          <rect x="134" y="110" width="52" height="25" rx="3" fill="var(--mg-bg)"/>
+          <path d="M142 128l8-7 7 4 7-10 8 6" fill="none" stroke="var(--mg-acc)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="187" cy="114" r="3" fill="var(--mg-acc)"/>
+          <path d="M131 149l60-2" stroke="var(--mg-ink)" stroke-width="4" stroke-linecap="round" opacity=".2"/>
+          <g transform="translate(66 76)">
+            <circle cx="0" cy="0" r="13" fill="var(--mg-hi)"/>
+            <path d="M-5 0l3.5 3.5L6-4" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+          </g>
+        </svg>
+      </div>
+    </section>
+
+    <section class="mg-charts-row" aria-label="نمودار وضعیت">
+      <article class="mg-card mg-panel mg-chart-card">
+        <div class="mg-panel-h">
+          <h2>وضعیت ۷ روز گذشته</h2>
+          <select class="mg-select" aria-label="بازهٔ نمودار"><option>هفتگی</option></select>
+        </div>
+        <div class="mg-line-chart">
+          <svg viewBox="0 0 540 178" role="img" aria-label="نمودار روند هفت روز گذشته">
+            <defs>
+              <linearGradient id="mgChartArea" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="var(--mg-acc)" stop-opacity=".16"/>
+                <stop offset="1" stop-color="var(--mg-acc)" stop-opacity="0"/>
+              </linearGradient>
+            </defs>
+            <g stroke="var(--mg-line-2)" stroke-width="1">
+              <line x1="46" y1="32" x2="526" y2="32"/><line x1="46" y1="70" x2="526" y2="70"/>
+              <line x1="46" y1="108" x2="526" y2="108"/><line x1="46" y1="146" x2="526" y2="146"/>
+            </g>
+            <g fill="var(--mg-mut)" font-size="9" font-family="Vazirmatn" text-anchor="end">
+              <text x="38" y="35">{{ chart.max_label }}</text>
+              <text x="38" y="73">{{ chart.half_label }}</text>
+              <text x="38" y="149">۰</text>
+            </g>
+            <path d="{{ chart.area_path }}" fill="url(#mgChartArea)"/>
+            <path d="{{ chart.line_path }}" fill="none" stroke="var(--mg-acc)" stroke-width="2.4" stroke-linecap="round"/>
+            <line x1="{{ chart.highlight_x }}" y1="32" x2="{{ chart.highlight_x }}" y2="146" stroke="var(--mg-hi)" stroke-width="1.5" stroke-dasharray="4 4" opacity=".85"/>
+            <circle cx="{{ chart.highlight_x }}" cy="{{ chart.highlight_y }}" r="4.5" fill="var(--mg-acc)" stroke="var(--mg-card)" stroke-width="2"/>
+            <g transform="translate({{ chart.highlight_x|add:'-34' }} 8)">
+              <rect width="68" height="22" rx="7" fill="var(--mg-acc)"/>
+              <text x="34" y="15" text-anchor="middle" fill="#fff" font-size="9.5" font-weight="700" font-family="Vazirmatn">{{ chart.highlight_value }} {{ chart.unit }}</text>
+            </g>
+          </svg>
+          <div class="mg-chart-x" aria-hidden="true">{% for b in chart.bars %}<span>{{ b.label }}</span>{% endfor %}</div>
+        </div>
+      </article>
+
+      <aside class="mg-stat-card" aria-label="خلاصهٔ آمار امروز">
+        <div class="mg-stat-item">
+          <div><b>{{ waiting|fa }}</b><span>کار باز</span></div>
+          <span class="mg-stat-ico"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></span>
+        </div>
+        <div class="mg-stat-div"></div>
+        <div class="mg-stat-item">
+          <div><b>{{ urgent|fa }}</b><span>نیازمند امروز</span></div>
+          <span class="mg-stat-ico"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg></span>
+        </div>
+      </aside>
+    </section>
+
+    {% if columns %}
+    <section class="mg-card mg-tasks-card" aria-labelledby="mg-tasks-title">
+      <div class="mg-panel-h">
+        <h2 id="mg-tasks-title">کارهای امروز</h2>
+        <span class="mg-panel-note">{{ waiting|fa }} مورد باز</span>
+      </div>
+      <div class="mg-board">
+        {% for col in columns %}
+        <section class="mg-col" aria-labelledby="col-{{ col.key }}">
+          <div class="mg-col-h"><span class="mg-sq t-{{ col.tone }}" aria-hidden="true"></span><h2 id="col-{{ col.key }}">{{ col.title }}</h2>{% if col.count %}<span class="mg-pill t-{{ col.tone }}">{{ col.count|fa }}</span>{% endif %}</div>
+          {% for item in col.items %}
+          <div class="mg-item">
+            {% if item.comment %}
+            <span class="meta">{{ item.meta }}</span>
+            <span class="q">«{{ item.title }}»</span>
+            <div class="mg-acts">
+              <form method="post" action="{% url 'panel:comment_action' %}?one={{ item.comment }}">{% csrf_token %}<input type="hidden" name="action" value="approve"><button class="mg-b" type="submit">انتشار</button></form>
+              <form method="post" action="{% url 'panel:comment_action' %}?one={{ item.comment }}">{% csrf_token %}<input type="hidden" name="action" value="trash"><button class="mg-b bad" type="submit">رد</button></form>
+            </div>
+            {% else %}
+            <b>{{ item.title }}</b>
+            <span class="meta">{{ item.meta }}</span>
+            {% if item.url %}<div class="mg-acts"><a class="mg-b ghost" href="{{ item.url }}">{{ item.go|default:"باز کردن" }}</a></div>{% endif %}
+            {% endif %}
+          </div>
+          {% empty %}
+          <p class="mg-calm">{% if col.key == "sales" %}امروز پرداخت ناموفق یا اشتراکِ رو به پایانی نیست.{% else %}چیزی منتظر نیست.{% endif %}</p>
+          {% endfor %}
+          {% if col.more > 0 %}<a class="mg-more" href="{{ col.more_url }}">{{ col.more|fa }} مورد دیگر در {{ col.more_label }}</a>{% endif %}
+          {% if col.guest %}<div class="mg-dash">دسترسی مهمان روشن است. <a href="{{ col.guest_url }}">خاموش کن</a></div>{% endif %}
+        </section>
+        {% endfor %}
+      </div>
+    </section>
+    {% endif %}
+
+    <section class="mg-lower-row" aria-label="پیشرفت و میان‌برها">
+      <article class="mg-card mg-panel">
+        <div class="mg-panel-h">
+          <h2>پیشرفت کارها</h2>
+          <select class="mg-select" aria-label="بازهٔ نمودار"><option>هفتگی</option></select>
+        </div>
+        <div class="mg-bar-chart" role="img" aria-label="نمودار میله‌ای فعالیت هفت روز گذشته">
+          <div class="mg-bar-y" aria-hidden="true"><span>{{ chart.max_label }}</span><span>{{ chart.half_label }}</span><span>۰</span></div>
+          <div class="mg-bar-plot">
+            {% for b in chart.bars %}
+            <div class="mg-bar-col" title="{{ b.value }}"><i style="height:{{ b.height }}%"></i><span>{{ b.label }}</span></div>
+            {% endfor %}
+          </div>
+        </div>
+      </article>
+      <aside class="mg-card mg-panel mg-links-card">
+        <div class="mg-panel-h"><h2>میان‌برها</h2></div>
+        {% if mg.actions %}
+        <div class="mg-quick-links">
+          {% for a in mg.actions %}
+          <a href="{{ a.url }}"><span>{{ a.label }}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a>
+          {% endfor %}
+        </div>
+        {% else %}
+        <p class="mg-calm">میان‌بری برای این حساب ثبت نشده است.</p>
+        {% endif %}
+      </aside>
+    </section>
+
+    {% if tiles %}
+    <section class="mg-tiles-section" aria-labelledby="mods">
+      <div class="mg-section-head"><h2 class="mg-h2" id="mods">بخش‌ها در یک نگاه</h2><span>وضعیت زنده</span></div>
+      <div class="mg-tiles">
+        {% for t in tiles %}
+        <a class="mg-card mg-tile" href="{{ t.url }}">
+          <span class="l">{{ t.label }}</span>
+          <span class="v"><span class="n">{{ t.value }}{% if t.unit %} <small>{{ t.unit }}</small>{% endif %}</span>{% if t.spark %}<svg width="86" height="26" viewBox="0 0 96 28" aria-hidden="true"><polyline points="{{ t.spark }}" fill="none" stroke="var(--mg-acc)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>{% endif %}</span>
+          <span class="s">{{ t.sub }}</span>
+        </a>
+        {% endfor %}
+      </div>
+    </section>
     {% endif %}
   </div>
-</div>
 
-{% if columns %}
-<div class="mg-board">
-  {% for col in columns %}
-  <section class="mg-col" aria-labelledby="col-{{ col.key }}">
-    <div class="mg-col-h"><span class="mg-sq t-{{ col.tone }}" aria-hidden="true"></span><h2 id="col-{{ col.key }}">{{ col.title }}</h2>{% if col.count %}<span class="mg-pill t-{{ col.tone }}">{{ col.count|fa }}</span>{% endif %}</div>
-    {% for item in col.items %}
-    <div class="mg-item">
-      {% if item.comment %}
-      <span class="meta">{{ item.meta }}</span>
-      <span class="q">«{{ item.title }}»</span>
-      <div class="mg-acts">
-        <form method="post" action="{% url 'panel:comment_action' %}?one={{ item.comment }}">{% csrf_token %}<input type="hidden" name="action" value="approve"><button class="mg-b" type="submit">انتشار</button></form>
-        <form method="post" action="{% url 'panel:comment_action' %}?one={{ item.comment }}">{% csrf_token %}<input type="hidden" name="action" value="trash"><button class="mg-b bad" type="submit">رد</button></form>
+  <aside class="mg-home-side" aria-label="پروفایل و پیام‌ها">
+    <section class="mg-card mg-side-card mg-profile-card">
+      <div class="mg-rail-head"><h2>پروفایل</h2></div>
+      <p class="mg-rail-note">{{ profile_pct }}٪ پروفایل شما تکمیل شده است</p>
+      <div class="mg-profile">
+        <div class="mg-ring" style="--p:{{ profile_pct_num }}">
+          <div class="mg-ring-core">{{ request.user.get_username|slice:":1"|upper }}</div>
+        </div>
+        <h4>{{ profile_name }}</h4>
+        <p>{% if request.user.is_superuser %}مدیر ارشد فارمنتا{% else %}مدیر پنل فارمنتا{% endif %}</p>
+      </div>
+    </section>
+
+    <section class="mg-card mg-side-card">
+      <div class="mg-rail-head"><h3>پروژه‌های جاری</h3><span>{{ home_projects|length|fa }} مورد</span></div>
+      {% if home_projects %}
+      <div class="mg-current-projects">
+        {% for p in home_projects %}
+        <a class="mg-mini-project{% if not forloop.first %} dark{% endif %}" href="{{ p.url }}">
+          <span><b>{{ p.title }}</b><span>{{ p.count }} مورد باز</span></span>
+          <span class="mg-mini-bar"><i style="width:{{ p.pct }}%"></i></span>
+          <span class="mg-mini-meta"><span>{{ p.pct }}٪</span><span>از کارهای باز</span></span>
+        </a>
+        {% endfor %}
       </div>
       {% else %}
-      <b>{{ item.title }}</b>
-      <span class="meta">{{ item.meta }}</span>
-      {% if item.url %}<div class="mg-acts"><a class="mg-b" href="{{ item.url }}">{{ item.go|default:"باز کردن" }}</a></div>{% endif %}
+      <p class="mg-calm">پروژه‌ای فعال نیست.</p>
       {% endif %}
-    </div>
-    {% empty %}
-    <p class="mg-calm">{% if col.key == "sales" %}امروز پرداخت ناموفق یا اشتراکِ رو به پایانی نیست.{% else %}چیزی منتظر نیست.{% endif %}</p>
-    {% endfor %}
-    {% if col.more > 0 %}<a class="mg-more" href="{{ col.more_url }}">{{ col.more|fa }} مورد دیگر در {{ col.more_label }}</a>{% endif %}
-    {% if col.guest %}<div class="mg-dash">دسترسی مهمان روشن است. <a href="{{ col.guest_url }}">خاموش کن</a></div>{% endif %}
-  </section>
-  {% endfor %}
+    </section>
+
+    <section class="mg-card mg-side-card">
+      <div class="mg-rail-head"><h3>پیام‌ها و رویدادها</h3></div>
+      {% if events %}
+      <div class="mg-messages">
+        {% for e in events|slice:":4" %}
+        <div class="mg-msg{% if forloop.first %} active{% endif %}">
+          <span class="mg-mav" aria-hidden="true">{{ e.who|default:"—"|slice:":1" }}</span>
+          <div class="mg-msg-body">
+            <div class="mg-msg-top"><b>{{ e.who|default:"سیستم" }}</b><time>{{ e.when }}</time></div>
+            <p>{{ e.what|default:e.action }}</p>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p class="mg-calm">فعلاً رویدادی ثبت نشده است.</p>
+      {% endif %}
+    </section>
+  </aside>
 </div>
-{% endif %}
-
-{% if tiles %}
-<section aria-labelledby="mods">
-  <h2 class="mg-h2" id="mods">بخش‌ها در یک نگاه</h2>
-  <div class="mg-tiles">
-    {% for t in tiles %}
-    <a class="mg-tile" href="{{ t.url }}">
-      <span class="l">{{ t.label }}</span>
-      <span class="v"><span class="n">{{ t.value }}{% if t.unit %} <small>{{ t.unit }}</small>{% endif %}</span>{% if t.spark %}<svg width="96" height="28" viewBox="0 0 96 28" aria-hidden="true"><polyline points="{{ t.spark }}" fill="none" stroke="var(--mg-acc)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>{% endif %}</span>
-      <span class="s">{{ t.sub }}</span>
-    </a>
-    {% endfor %}
-  </div>
-</section>
-{% endif %}
-
-{% if events %}
-<section class="mg-panel" aria-labelledby="day">
-  <div class="mg-panel-h"><h2 id="day">۲۴ ساعت گذشته</h2><a href="{% url 'manage:activity' %}">گزارش کامل</a></div>
-  <div class="mg-day">
-    {% for e in events %}<span>{{ e.when }}</span><span>{{ e.what|default:e.action }}{% if e.who != "—" %} · {{ e.who }}{% endif %}</span>{% endfor %}
-  </div>
-</section>
-{% endif %}
 {% endblock %}

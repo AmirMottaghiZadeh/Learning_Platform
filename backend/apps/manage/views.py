@@ -236,6 +236,108 @@ def _spark(values, width=96, height=28):
     )
 
 
+SHORT_WEEKDAYS = ["د", "س", "چ", "پ", "ج", "ش", "ی"]
+
+
+def _short_value(value):
+    value = int(value or 0)
+    if value >= 1_000_000:
+        text = f"{value / 1_000_000:.1f}".rstrip("0").rstrip(".")
+        return jalali.fa_digits(text) + "م"
+    if value >= 1000:
+        text = f"{value / 1000:.1f}".rstrip("0").rstrip(".")
+        return jalali.fa_digits(text) + "ه"
+    return jalali.fa_digits(str(value))
+
+
+def _smooth_path(points):
+    if not points:
+        return ""
+    path = f"M{points[0][0]} {points[0][1]}"
+    for index in range(len(points) - 1):
+        p0 = points[max(index - 1, 0)]
+        p1, p2 = points[index], points[index + 1]
+        p3 = points[min(index + 2, len(points) - 1)]
+        c1 = (round(p1[0] + (p2[0] - p0[0]) / 6, 1), round(p1[1] + (p2[1] - p0[1]) / 6, 1))
+        c2 = (round(p2[0] - (p3[0] - p1[0]) / 6, 1), round(p2[1] - (p3[1] - p1[1]) / 6, 1))
+        path += f" C{c1[0]} {c1[1]} {c2[0]} {c2[1]} {p2[0]} {p2[1]}"
+    return path
+
+
+def _home_chart(user, now):
+    days = [timezone.localdate() - timedelta(days=offset) for offset in range(6, -1, -1)]
+    start = days[0]
+    counts, unit = {}, "کار"
+    try:
+        if access.billing_admin(user):
+            from apps.billing.models import Order
+
+            rows = (Order.objects.filter(status=Order.STATUS_PAID, paid_at__date__gte=start)
+                    .annotate(d=TruncDate("paid_at")).values("d").annotate(n=Sum("payable_toman")))
+            counts = {row["d"]: row["n"] or 0 for row in rows}
+            unit = "تومان"
+        else:
+            from apps.website.permissions import can
+
+            if can(user, "dashboard.view"):
+                from apps.website.models import DailyStat
+
+                rows = (DailyStat.objects.filter(kind=DailyStat.VIEW, day__gte=start)
+                        .values("day").annotate(n=Sum("count")))
+                counts = {row["day"]: row["n"] or 0 for row in rows}
+                unit = "بازدید"
+            elif access.is_operator(user):
+                from apps.data_quality_center.models import SectionEdit
+
+                rows = (SectionEdit.objects.filter(created_at__date__gte=start)
+                        .annotate(d=TruncDate("created_at")).values("d").annotate(n=Count("id")))
+                counts = {row["d"]: row["n"] or 0 for row in rows}
+    except Exception:
+        counts = {}
+    values = [counts.get(day, 0) for day in days]
+    maximum = max(values, default=0)
+    labels = [SHORT_WEEKDAYS[day.weekday()] for day in days]
+    points = []
+    for index, value in enumerate(values):
+        x = round(56 + index * 464 / max(1, len(values) - 1), 1)
+        ratio = (value / maximum) if maximum else 0
+        y = round(146 - (ratio * 104 if maximum else 8), 1)
+        points.append((x, y))
+    highlight_index = values.index(maximum) if maximum else len(values) - 1
+    line_path = _smooth_path(points)
+    area_path = (line_path + f" L{points[-1][0]} 146 L{points[0][0]} 146 Z") if points else ""
+    bars = []
+    for label, value in zip(labels, values):
+        height = max(6, round(value / maximum * 88)) if maximum else 8
+        bars.append({"label": label, "value": jalali.fa_digits(value), "height": height})
+    return {
+        "labels": labels, "values": values, "points": points, "line_path": line_path,
+        "area_path": area_path, "bars": bars, "unit": unit,
+        "highlight_index": highlight_index, "highlight_label": labels[highlight_index],
+        "highlight_x": points[highlight_index][0], "highlight_y": points[highlight_index][1],
+        "highlight_value": _short_value(maximum),
+        "max_label": _short_value(maximum), "half_label": _short_value(maximum // 2),
+    }
+
+
+def _home_projects(columns, waiting):
+    projects = []
+    for column in columns[:2]:
+        count = column.get("count") or 0
+        projects.append({
+            "title": column.get("title") or "",
+            "count": jalali.fa_digits(count),
+            "pct": round(100 * count / waiting) if waiting else 0,
+            "url": column.get("more_url") or "",
+        })
+    return projects
+
+
+def _profile_pct(user):
+    fields = [getattr(user, "first_name", ""), getattr(user, "last_name", ""), getattr(user, "email", "")]
+    return min(100, 40 + 20 * sum(bool(str(value or "").strip()) for value in fields))
+
+
 def _tiles(user, now):
     tiles = []
     if access.billing_admin(user):
@@ -307,6 +409,11 @@ def home(request):
         "today": today_label(), "columns": columns, "waiting": waiting, "urgent": urgent,
         "tiles": _tiles(user, now),
         "events": activity_rows(user, limit=6, since=now - timedelta(hours=24)) if _may_see_activity(user) else [],
+        "chart": _home_chart(user, now),
+        "home_projects": _home_projects(columns, waiting),
+        "profile_pct": jalali.fa_digits(_profile_pct(user)),
+        "profile_pct_num": _profile_pct(user),
+        "profile_name": user.get_full_name() or user.get_username(),
     })
 
 
