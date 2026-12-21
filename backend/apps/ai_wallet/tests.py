@@ -255,6 +255,18 @@ class WalletTests(TestCase):
         self.assertEqual(services.get_wallet(self.alice).balance,95)
         self.assertEqual(services.get_wallet(self.alice).available,95)
 
+    def test_failed_search_with_known_usage_is_recorded_but_not_charged(self):
+        res=self.reserve()
+        self.attempt(res,usage={"prompt_tokens":1000,"completion_tokens":200})
+        services.settle(res.pk,outcome="failed")
+        res.refresh_from_db();wallet=services.get_wallet(self.alice)
+        self.assertEqual((wallet.balance,wallet.available),(100,100))
+        self.assertEqual(res.charged,0)
+        self.assertEqual(res.outcome,"failed")
+        self.assertEqual((res.prompt_tokens,res.completion_tokens),(1000,200))
+        self.assertIsNotNone(res.cost_usd)
+        self.assertFalse(CreditEntry.objects.filter(wallet=wallet,kind="search").exists())
+
     def test_customer_cannot_adjust_or_review_credit(self):
         with self.assertRaises(PlatformAPIError):services.adjust(self.alice,100,actor=self.alice,note="x",key=uuid.uuid4())
         res=self.reserve();self.attempt(res,usage={});services.settle(res.pk)

@@ -56,10 +56,18 @@ SCHEMA = {"type": "object", "description": (
 
 
 def _text(value, minimum=1, maximum=100):
-    if (not isinstance(value, str) or not minimum <= len(value.strip()) <= maximum
-            or SECRET.search(value) or any(ord(c) < 32 and c not in "\t\n" for c in value)):
+    if not isinstance(value, str) or SECRET.search(value):
         raise ProviderError("INVALID_SEARCH_TOOL_ARGUMENTS")
-    return value.strip()
+    # Model-authored metadata can exceed a schema length or carry a carriage
+    # return. Clamp and clean retrieval metadata instead of failing an entire
+    # paid search for a harmless formatting overflow.
+    cleaned = " ".join(
+        value.replace("\r", " ").replace("\n", " ").replace("\t", " ").split()
+    )
+    cleaned = "".join(ch for ch in cleaned if ord(ch) >= 32).strip()
+    if len(cleaned) < minimum:
+        raise ProviderError("INVALID_SEARCH_TOOL_ARGUMENTS")
+    return cleaned[:maximum]
 
 
 def validate(value):

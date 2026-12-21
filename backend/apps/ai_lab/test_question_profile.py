@@ -50,10 +50,21 @@ class ProfileValidationTests(SimpleTestCase):
                     {**profile(), "objectives": ["dose", "dose"]}, {**profile(), "sql": "select *"},
                     {**profile(), "findings": [{"name": "fever", "state": "maybe"}]},
                     {**profile(), "medications": ["sk-"+"x"*25]},
-                    {**profile(), "constraints": ["a"]*7}, {**profile(), "focus": "x"*201}]
+                    {**profile(), "constraints": ["a"]*7}]
         for value in examples:
             with self.subTest(value=value), self.assertRaisesMessage(ProviderError, "INVALID_SEARCH_TOOL_ARGUMENTS"):
                 profiles.validate(value)
+
+    def test_overlong_or_control_laden_profile_metadata_is_cleaned_and_clamped(self):
+        value = profiles.validate({**profile(), "focus": ("سؤال بالینی\r\n" * 60) + "\x00"})
+        self.assertEqual(len(value["focus"]), 200)
+        self.assertNotIn("\r", value["focus"])
+        self.assertNotIn("\n", value["focus"])
+        self.assertNotIn("\x00", value["focus"])
+        self.assertTrue(value["focus"])
+        long_condition = {**profile(), "conditions": [{"name": "condition " * 30, "status": "reported"}]}
+        cleaned = profiles.validate(long_condition)
+        self.assertEqual(len(cleaned["conditions"][0]["name"]), 100)
 
     def test_case_is_not_split_at_question_marks_newlines_or_a_semicolon(self):
         value = "شرح حال؛\nعلائم حاضر چیست؟\nعلائم غایب؟\nاقدام بعدی؟\nدر خانه چه کنیم؟"

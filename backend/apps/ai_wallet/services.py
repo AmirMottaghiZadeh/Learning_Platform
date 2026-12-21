@@ -18,6 +18,9 @@ MILLION = Decimal("1000000")
 MAX_CHARGE = Decimal("9999999999999999.999999")
 RATES = ("input_per_million", "cached_input_per_million", "cache_write_per_million",
          "cache_write_12h_per_million", "output_per_million", "embedding_per_million")
+# A search that did not produce an answer is not billed to the learner. Its
+# token usage and provider cost are still recorded for audit.
+FREE_OUTCOMES = frozenset({"failed", "expired", "admission_failed"})
 
 
 def current_settings():
@@ -190,8 +193,9 @@ def settle(job_id, *, outcome="", reviewed_charge=None, actor=None, note=""):
         setattr(reservation, name, value)
     reservation.unknown_attempts = unknown
     reservation.outcome = outcome or reservation.outcome
+    free = reservation.outcome in FREE_OUTCOMES and reviewed_charge is None
     pending = bool(unknown and reservation.pricing.get("priced") and reviewed_charge is None)
-    charge = cost if reservation.pricing.get("priced") else ZERO
+    charge = ZERO if free else (cost if reservation.pricing.get("priced") else ZERO)
     if reviewed_charge is not None:
         from apps.accounts.access import billing_admin
         if actor is None or not billing_admin(actor) or reservation.status != "pending" or not note.strip():
