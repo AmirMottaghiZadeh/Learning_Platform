@@ -214,7 +214,8 @@ class HybridRetriever:
             # otherwise a broad "Hypertension in adults" chapter outranks the
             # acute-stroke article that matches the stated setting and terms.
             return (lookup_kind == "drug" and not drug, lookup_kind == "drug" and not exact_drug,
-                audience == "pediatric" and not pediatric, audience in {"adult", "general"} and pediatric,
+                audience == "pediatric" and not pediatric,
+                (audience == "adult" or (lookup_kind == "drug" and audience == "general")) and pediatric,
                 article.source_id not in preferred,
                 -max(overlap, default=0), -max(stem_overlap, default=0),
                 -sum(overlap) - sum(stem_overlap),
@@ -276,13 +277,22 @@ class HybridRetriever:
         # "hemorrhagic stroke"), which is how a scope ended up searching only
         # the ordinary hypertension chapter.
         by_id = {article.source_id: article for article in rows}
-        for group in (groups if len(groups) > 1 else ()):
-            members = sorted((by_id[identifier] for identifier in group if identifier in by_id), key=rank)
-            for article in members:
-                if take(article):
+        if len(groups) > 1:
+            # Each named condition keeps more than one root when the scope has
+            # room: a comparative diagnosis needs both the main condition
+            # article and its differential/clinical-features article, and a
+            # verbose multi-edition condition must not fill every root itself.
+            per_group = max(1, min(3, limit // (2 * len(groups))))
+            for group in groups:
+                members = sorted((by_id[identifier] for identifier in group if identifier in by_id), key=rank)
+                taken = 0
+                for article in members:
+                    if len(chosen) >= limit or taken >= per_group:
+                        break
+                    if take(article):
+                        taken += 1
+                if len(chosen) >= limit:
                     break
-            if len(chosen) >= limit:
-                break
         for article in rows:
             if len(chosen) >= limit:
                 break
@@ -600,11 +610,29 @@ class HybridRetriever:
         # deployed database and killed the search before the writer ran.
         relaxed_base = base.filter(source_id__in=self.scope.ids) if scoped else base
         relaxed = ranked(relaxed_base, broad, cover=False) if len(exact) < count else []
+        fallback = []
+        groups = evidence.condition_groups(question_profile)
+        if len(groups) > 1:
+            # A comparative question needs candidates for every named condition:
+            # a chunk rarely contains all conditions at once, so query each
+            # condition inside the bound scope regardless of the combined count.
+            per_condition = max(4, count // (2 * len(groups)))
+            for group in groups:
+                queries = [SearchQuery(word, config="english") for word in sorted(group)]
+                if not queries:
+                    continue
+                group_query = reduce(operator.and_, queries) if len(queries) > 1 else queries[0]
+                hits = ranked(relaxed_base, group_query, cover=False)
+                if not hits and len(queries) > 1:
+                    hits = ranked(relaxed_base, reduce(operator.or_, queries), cover=False)
+                fallback.extend(hits[:per_condition])
         if len(set(exact + relaxed)) < min(settings.AI_LAB_HYBRID_TOP_K, count) and len(terms) > 1:
             # OR is a final sparse-result fallback over clinical concept terms,
             # never over ubiquitous words such as "adverse effects" or "dose".
             fallback_query = reduce(operator.or_, [SearchQuery(word, config="english") for word in terms])
-            relaxed = list(dict.fromkeys([*relaxed, *ranked(relaxed_base, fallback_query, cover=False)]))[:count]
+            fallback.extend(ranked(relaxed_base, fallback_query, cover=False))
+        if fallback:
+            relaxed = list(dict.fromkeys([*relaxed, *fallback]))[:count]
         sources = list(self.scope.ids) if scoped else self.catalog_ids(query, audience, intent, lookup_kind, question_profile)
         curated = []
         if sources:
@@ -775,7 +803,7 @@ class HybridRetriever:
         cache = caches["ai_lab"]
         context = query_context(query, question=question, lookup_kind=lookup_kind,
             audience=audience, intent=intent, keywords=keywords, question_profile=question_profile)
-        cache_key = "hybrid-ranking:v9:" + salted_hmac("hybrid-ranking", json.dumps([
+        cache_key = "hybrid-ranking:v10:" + salted_hmac("hybrid-ranking", json.dumps([
             str(getattr(getattr(self.request, "user", None), "pk", "diagnostic")), str(self.generation.pk),
             self.generation.embedding_profile, self.generation.embedding_ready, query, semantic_query or "",
             lookup_kind, audience, intent,
@@ -870,6 +898,158 @@ class HybridRetriever:
             return -line, -(scores[row.pk] + priority * PRIORITY_SCALE), str(row.pk)
         with telemetry.operation("candidate_rank"):
             candidates.sort(key=rank)
+        # A comparative question names several conditions. RRF can let one
+        # condition appear in all three channels and take every writer slot
+        # while another condition has no lexical hit at all. Reserve the best
+        # diagnostic/differential chunks of each condition's own article
+        # before rerank truncates the pool to the fused top candidates.
+        reserved = []
+        groups = evidence.condition_groups(question_profile) if not supplement and lookup_kind == "topic" else []
+        if len(groups) > 1:
+            intents = list(dict.fromkeys([intent, *((question_profile or {}).get("objectives") or ())]))
+            therapy_intent = bool({"treatment", "drug_therapy", "dose", "renal_dose"} & set(intents))
+            patterns = [lexical.INTENTS[name][1] for name in intents
+                        if name in lexical.INTENTS and name != "general"]
+            per_condition = max(2, min(4, max(1, settings.AI_LAB_HYBRID_TOP_K // len(groups))))
+            asked_words = ({word for group in groups for word in group}
+                           | set(lexical.tokens(query)) | set(lexical.tokens(question or ""))
+                           | set(lexical.tokens((question_profile or {}).get("focus", ""))))
+
+            def aspect_rank(row):
+                own = row.heading or ""
+                path = " > ".join(row.heading_path or (row.heading,))
+                therapy_text = bool(evidence.THERAPY_TEXT.search(row.text or "")) and not therapy_intent
+                if "differential" in intents and re.search(r"differential", own, re.I):
+                    return 0
+                if ("differential" in intents and re.search(r"differential", path, re.I)
+                        and not therapy_text):
+                    return 1
+                if any(re.search(pattern, own, re.I) for pattern in patterns):
+                    return 1
+                if therapy_text:
+                    return 4
+                if any(re.search(pattern, path, re.I) for pattern in patterns):
+                    return 2
+                return 3
+
+            def title_penalty(row, group):
+                penalty = 0
+                generic_title_words = {
+                    "diagnosis", "diagnostic", "clinical", "features", "manifestations",
+                    "presentation", "evaluation", "criteria", "adults", "adult", "children",
+                    "child", "pediatric", "paediatric", "patients", "patient", "acute", "chronic",
+                    "disease", "disorder", "infection", "overview", "general", "uncomplicated",
+                    "symptoms", "signs", "and", "of", "in", "the",
+                }
+                words = set(lexical.tokens(row.title)) - set(group) - asked_words - lexical.STOP_WORDS
+                for word in words:
+                    if (not therapy_intent
+                            and word in {"treatment", "management", "prevention", "epidemiology",
+                                         "microbiology", "complications", "prognosis", "screening", "guideline"}):
+                        penalty += 2
+                    elif word in {"chronic", "suppurative", "recurrent", "refractory", "complicated"}:
+                        penalty += 2
+                    elif diagnostic and word not in generic_title_words:
+                        penalty += 1
+                if diagnostic and re.search(
+                        r"\b(?:diagnos\w*|clinical (?:features|manifestations|presentation)|"
+                        r"evaluation|criteria)\b", row.title, re.I):
+                    penalty -= 4
+                return penalty
+
+            def classify(row):
+                path = " > ".join(row.heading_path or (row.heading,))
+                if re.search(r"differential", path, re.I):
+                    return "differential"
+                if any(re.search(pattern, path, re.I) for pattern in patterns):
+                    return "diagnosis"
+                return "other"
+
+            def content_score(row, group):
+                text = row.text or ""
+                haystack = " ".join((row.title, row.heading, *row.heading_path, text))
+                stems = {lexical.title_stem(word) for word in lexical.tokens(haystack)}
+                others = sum(1 for other in groups if other != group
+                             and {lexical.title_stem(word) for word in other} <= stems)
+                score = (20 * others + 4 * len(evidence.DIAGNOSIS_TEXT.findall(text))
+                         + min(len(text), 1800) / 100)
+                heading = " ".join((row.heading or "", *(row.heading_path or ()))).lower()
+                if re.search(r"complication", heading):
+                    score -= 12
+                if evidence.NON_DIAGNOSTIC_HEADING.search(heading):
+                    score -= 18
+                if evidence.CROSS_REFERENCE.match(text):
+                    score -= 80
+                return score
+
+            def diagnosis_score(row, group):
+                own = row.heading or ""
+                path = " > ".join(row.heading_path or (row.heading,))
+                score = content_score(row, group)
+                if any(re.search(pattern, own, re.I) for pattern in patterns):
+                    score += 25
+                elif any(re.search(pattern, path, re.I) for pattern in patterns):
+                    score += 12
+                return score
+
+            def differential_score(row, group):
+                own = row.heading or ""
+                path = " ".join((row.title, row.heading, *row.heading_path, row.text or ""))
+                stems = {lexical.title_stem(word) for word in lexical.tokens(path)}
+                score = 0.5 * content_score(row, group)
+                if re.search(r"differential", own, re.I):
+                    score += 30
+                if any(other != group and {lexical.title_stem(word) for word in other} <= stems
+                       for other in groups):
+                    score += 20
+                score -= 4 * max(0, len(row.heading_path or ()) - 1)
+                return score
+
+            diagnostic = bool({"diagnosis", "differential"} & set(intents))
+            reserved_ids = set()
+            for group in groups:
+                stems = {lexical.title_stem(word) for word in group}
+                matches, fallback = [], []
+                for order, row in enumerate(candidates):
+                    title_stems = {lexical.title_stem(word) for word in lexical.tokens(row.title)}
+                    if stems <= title_stems:
+                        matches.append((order, row))
+                        continue
+                    haystack = {lexical.title_stem(word) for word in lexical.tokens(
+                        " ".join((row.title, row.heading, *row.heading_path, row.text)))}
+                    if stems <= haystack:
+                        fallback.append((order, row))
+                matches = matches or fallback
+                if diagnostic:
+                    buckets = {"diagnosis": [], "differential": [], "other": []}
+                    for pair in matches:
+                        buckets[classify(pair[1])].append(pair)
+                    diagnosis_rows = sorted(buckets["diagnosis"], key=lambda pair: (
+                        title_penalty(pair[1], group), -diagnosis_score(pair[1], group), pair[0]))
+                    differential_rows = sorted(buckets["differential"], key=lambda pair: (
+                        title_penalty(pair[1], group), -differential_score(pair[1], group), pair[0]))
+                    diag_slots = max(1, per_condition // 2)
+                    diff_slots = max(1, per_condition - diag_slots)
+                    picked = [*(row for _, row in diagnosis_rows[:diag_slots]),
+                              *(row for _, row in differential_rows[:diff_slots])]
+                    if len(picked) < per_condition:
+                        used = {row.pk for row in picked}
+                        rest = sorted(
+                            [*diagnosis_rows[diag_slots:], *differential_rows[diff_slots:],
+                             *buckets["other"]],
+                            key=lambda pair: (title_penalty(pair[1], group),
+                                              -content_score(pair[1], group), pair[0]))
+                        picked.extend(row for _, row in rest if row.pk not in used)
+                    picked = picked[:per_condition]
+                else:
+                    matches.sort(key=lambda pair: (
+                        aspect_rank(pair[1]), title_penalty(pair[1], group), -content_score(pair[1], group),
+                        pair[0]))
+                    picked = [row for _, row in matches[:per_condition]]
+                for row in picked:
+                    if row.pk not in reserved_ids:
+                        reserved_ids.add(row.pk)
+                        reserved.append(row)
         rerank_audit = {"reranked": False}
         if (not supplement and settings.AI_LAB_RERANK_ENABLED and not media.requested(question or query)
                 and len(candidates) > settings.AI_LAB_HYBRID_TOP_K):
@@ -877,6 +1057,9 @@ class HybridRetriever:
             candidates, rerank_audit = rerank.rerank(
                 question or query, candidates, profile=question_profile,
                 limit=max(settings.AI_LAB_HYBRID_TOP_K * 2, settings.AI_LAB_RERANK_CANDIDATES))
+        if reserved:
+            reserved_keys = {row.pk for row in reserved}
+            candidates = [*reserved, *[row for row in candidates if row.pk not in reserved_keys]]
         diverse, overflow, section_counts = [], [], {}
         for row in candidates:
             section = (row.source_id, tuple(row.heading_path) or (row.heading,))
@@ -924,6 +1107,10 @@ class HybridRetriever:
         article_cap = max(1, settings.AI_LAB_HYBRID_MAX_CHUNKS_PER_ARTICLE)
         if lookup_kind == "drug":
             article_cap = max(article_cap, settings.AI_LAB_HYBRID_TOP_K)
+        for row in reserved:
+            if len(chosen) >= settings.AI_LAB_HYBRID_TOP_K:
+                break
+            take(row)
         for row in candidates:
             if len(chosen) >= settings.AI_LAB_HYBRID_TOP_K:
                 break
@@ -1238,13 +1425,28 @@ class HybridRetriever:
         audit = {"enabled": True, "sections": 0, "full_sections": 0, "neighbor_passages": 0}
         used_total = 0
         selected_rows = []
+        # A comparative question can have one article with dozens of matched
+        # sections. Processing articles serially lets the first article consume
+        # the whole neighbour budget before another condition is expanded.
+        # Round-robin across condition/article buckets keeps every named
+        # condition's section neighbours while preserving insertion order.
+        groups = evidence.condition_stems(evidence.condition_groups(question_profile))
+        comparative = len(groups) > 1
+
+        def bucket_of(article_id, sample):
+            if not comparative:
+                return article_id
+            stems = {lexical.title_stem(word) for word in lexical.tokens(sample.title)}
+            for index, group in enumerate(groups):
+                if group <= stems:
+                    return index
+            return "other"
+
+        tasks = {}
+        task_order = []
         for article_id, sections in grouped_by_article.items():
-            if used_total >= max_tokens:
-                break
             rows_by_section = self._article_section_rows(article_id, list(sections))
             for section_id, group in sections.items():
-                if used_total >= max_tokens:
-                    break
                 sample = group[0]
                 path = " > ".join(sample.heading_path) or sample.section
                 matches_intent = any(
@@ -1259,13 +1461,36 @@ class HybridRetriever:
                     # the indication-aware path in source_context keeps the
                     # right label and its adjacent rows.
                     continue
-                rows = rows_by_section.get(section_id, [])
-                full = matches_intent and (enumerative or lookup_kind == "drug")
+                bucket = bucket_of(article_id, sample)
+                if bucket not in tasks:
+                    tasks[bucket] = []
+                    task_order.append(bucket)
+                tasks[bucket].append({
+                    "article_id": article_id, "section_id": section_id, "group": group,
+                    "rows": rows_by_section.get(section_id, []), "matches_intent": matches_intent,
+                })
+        pending = [tasks[bucket] for bucket in task_order]
+        positions = [0] * len(pending)
+        while used_total < max_tokens and any(positions[i] < len(pending[i]) for i in range(len(pending))):
+            for bucket_index, bucket_tasks in enumerate(pending):
+                if used_total >= max_tokens:
+                    break
+                if positions[bucket_index] >= len(bucket_tasks):
+                    continue
+                task = bucket_tasks[positions[bucket_index]]
+                positions[bucket_index] += 1
+                sample = task["group"][0]
+                rows = task["rows"]
+                full = task["matches_intent"] and (enumerative or lookup_kind == "drug")
                 if not full:
-                    anchors = sorted({passage.ordinal for passage in group})
+                    anchors = sorted({passage.ordinal for passage in task["group"]})
                     rows = [row for row in rows
                             if anchors[0] - window <= row.ordinal <= anchors[-1] + window]
                     rows.sort(key=lambda row: (min(abs(row.ordinal - anchor) for anchor in anchors), row.ordinal))
+                # Give each active bucket a fair share of what remains, while
+                # still allowing later rounds to use unused tokens.
+                active = sum(1 for index in range(len(pending)) if positions[index] < len(pending[index])) + 1
+                allowance = max(120, (max_tokens - used_total) // active)
                 selected, used = [], 0
                 for row in rows:
                     if row.pk in seen_pk:
@@ -1273,7 +1498,7 @@ class HybridRetriever:
                     if len(selected) >= max_paragraphs:
                         break
                     cost = token_count(row.text)
-                    if used + cost > max_tokens - used_total:
+                    if used + cost > allowance:
                         break
                     selected.append(row)
                     used += cost

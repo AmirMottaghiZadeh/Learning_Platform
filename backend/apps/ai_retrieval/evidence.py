@@ -12,6 +12,17 @@ FOCUS_VERSION = 4
 BACKGROUND = re.compile(r"\b(?:epidemiology|etiology|aetiology|pathogenesis|pathophysiology|historical background|definition|diagnosis|diagnostic evaluation)\b", re.I)
 NON_DRUG = re.compile(r"\b(?:nonpharmacologic\w*|non[ -]drug|behavioral (?:therapy|treatment|interventions)|psychotherapy|surgical treatment)\b", re.I)
 RECOMMENDATION = re.compile(r"\bwe (?:recommend|suggest|prefer|use)\b|\b(?:first[ -]line|initial|preferred) (?:treatment|therapy|medication)|\btreatment of choice\b", re.I)
+THERAPY_TEXT = re.compile(r"\b(?:we (?:recommend|suggest|use|prefer)|treatment|therapy|therapies|antibiotic|antimicrobial|myringotomy|surgical|surgery|dose|dosing|dosage|regimen)\b|\d\s*(?:mg|mcg|g|mL)\b", re.I)
+DIAGNOSIS_TEXT = re.compile(r"\b(?:differential|distinguish\w*|differentiat\w*|diagnos\w*|clinical (?:features|manifestations|criteria|presentation)|otoscop\w*|tympanometr\w*|symptoms?|signs?|physical examination|findings?|criteria)\b", re.I)
+NON_DIAGNOSTIC_HEADING = re.compile(
+    r"\b(?:procedure|technique|equipment|society guideline|guideline links?|references?|"
+    r"information for patients|patient education|acknowledg\w*|epidemiology|microbiology|"
+    r"pathophysiology|pathogenesis|etiology|aetiology|definition|complications?|prognosis)\b", re.I)
+CROSS_REFERENCE = re.compile(r"^\s*(?:[●•\-–*]\s*)?\(?See\s+[\"'“]", re.I)
+GENERIC_CONDITION_WORDS = frozenset({
+    "acute", "chronic", "severe", "mild", "disease", "disorder", "syndrome", "infection",
+    "adult", "adults", "children", "child", "pediatric", "paediatric",
+})
 DOSE_NUMBER = re.compile(r"\d\s*(?:mg|mcg|µg|μg|micrograms?|milligrams?|grams?|g|mL|mEq|IU|units?)\b", re.I)
 DURATION = re.compile(r"\bduration\b|\bcontinue (?:therapy|treatment)\b|\bfor (?:\d+|one|two|three|four|six|eight|twelve) (?:days?|weeks?|months?)\b", re.I)
 RESTRICTION = re.compile(r"\b(?:avoid|contraindicat\w*|restrict\w*|caution|must not|should not|do not|not recommended|unless|except)\b", re.I)
@@ -21,6 +32,36 @@ DEPENDENT = re.compile(r"^\s*(?:[-•]\s*)?(?:however\b|unless\b|except\b|only\b
 
 def section_key(passage):
     return passage.article_id, passage.target.get("params", {}).get("sectionId"), tuple(passage.heading_path) or (passage.section,)
+
+
+def condition_groups(question_profile):
+    """Named conditions of a comparative question, normalized to lexical words."""
+    groups = []
+    for row in (question_profile or {}).get("conditions", ()) or ():
+        if isinstance(row, dict):
+            if row.get("status") == "excluded":
+                continue
+            name = row.get("name") or ""
+        else:
+            name = row
+        words = frozenset(word for word in lexical.tokens(str(name))
+                          if word not in lexical.STOP_WORDS and word not in GENERIC_CONDITION_WORDS)
+        if words and words not in groups:
+            groups.append(words)
+    return groups
+
+
+def condition_stems(groups):
+    return [frozenset(lexical.title_stem(word) for word in group) for group in groups]
+
+
+def passage_stems(passage):
+    return {lexical.title_stem(word) for word in lexical.tokens(" ".join((
+        passage.title, passage.section, *passage.heading_path, passage.text)))}
+
+
+def title_stems(passage):
+    return {lexical.title_stem(word) for word in lexical.tokens(passage.title)}
 
 
 def _identity(passage):
@@ -135,6 +176,14 @@ def focus_passages(passages, question, query, *, lookup_kind="topic", audience="
     enumerative = lexical.enumerative(question, query, question_profile)
     maximum = max(1, min(48, settings.AI_LAB_HYBRID_EVIDENCE_MAX_PASSAGES))
     target = maximum if enumerative else min(maximum, 12 if therapy or len(specific) > 1 else 8 if not specific else 6)
+    groups = condition_groups(question_profile)
+    comparative = len(groups) > 1 and bool({"diagnosis", "differential", "comparison"} & specific)
+    if comparative:
+        # A comparative answer needs characteristic evidence for every named
+        # condition, not only the two highest-scoring articles.
+        target = max(target, min(maximum, 5 * len(groups)))
+    group_stems = condition_stems(groups)
+    diagnostic_only = bool({"diagnosis", "differential"} & specific) and not therapy
 
     rows, seen, duplicates, off_scope = [], set(), 0, 0
     for position, passage in enumerate(passages):
@@ -174,6 +223,16 @@ def focus_passages(passages, question, query, *, lookup_kind="topic", audience="
         if ("drug_therapy" in specific and "comparison" not in specific
                 and NON_DRUG.search(path) and not (roles & {"regimen", "restriction"})):
             penalty += 4
+        aspect_bonus = 0
+        if diagnostic_only:
+            if THERAPY_TEXT.search(passage.text):
+                penalty += 4
+            if DIAGNOSIS_TEXT.search(passage.text):
+                aspect_bonus += 3
+            if NON_DIAGNOSTIC_HEADING.search(path):
+                penalty += 6
+            if CROSS_REFERENCE.match(passage.text or ""):
+                penalty += 10
         unwanted_later_line = context.initial_only and lexical.after_initial_therapy(passage.heading_path or (passage.section,))
         if unwanted_later_line:
             off_scope += 1
@@ -181,7 +240,7 @@ def focus_passages(passages, question, query, *, lookup_kind="topic", audience="
         score = (lexical.heading_score(passage.section, passage.heading_path, context)
                  + 2 * lexical.text_score(passage.text, context) + 4 * len(roles)
                  + 4 * lexical.text_score(" ".join(label["quote"] for label in passage.context[-2:]), context)
-                 - penalty)
+                 + aspect_bonus - penalty)
         labels = " ".join(label["quote"] for label in passage.context[-2:])
         scope = lexical.matching_constraints(" ".join((path, labels, passage.text)), context)
         score += 12 * len(scope) + 6 * lexical.therapy_title_fit(passage.title, context)
@@ -211,28 +270,19 @@ def focus_passages(passages, question, query, *, lookup_kind="topic", audience="
         # A comparative question names several conditions; one condition's
         # article (or one long subsection) must not take every writer slot.
         # Reserve the strongest evidence for each stated condition first.
-        condition_groups = []
-        for row in (question_profile or {}).get("conditions", ()) or ():
-            if not isinstance(row, dict) or row.get("status") == "excluded":
-                continue
-            name = row.get("name") if isinstance(row, dict) else row
-            words = {word for word in lexical.tokens(str(name or ""))
-                     if word not in lexical.STOP_WORDS and word not in {
-                         "acute", "chronic", "severe", "mild", "disease", "disorder", "syndrome", "infection"}}
-            if words and words not in condition_groups:
-                condition_groups.append(words)
-        if len(condition_groups) > 1:
-            per_condition = 2 if len(condition_groups) <= 3 else 1
-            for words in condition_groups:
-                matches = []
+        if len(group_stems) > 1:
+            per_condition = max(2, min(4, max(1, target // len(group_stems))))
+            for stems in group_stems:
+                primary, secondary = [], []
                 for passage, _, _, _ in rows:
-                    haystack = set(lexical.tokens(" ".join((
-                        passage.title, passage.section, *passage.heading_path, passage.text))))
-                    if words & haystack:
-                        matches.append(passage)
-                        if len(matches) >= per_condition:
-                            break
-                for passage in matches:
+                    if not stems <= passage_stems(passage):
+                        continue
+                    if stems <= title_stems(passage):
+                        primary.append(passage)
+                    else:
+                        secondary.append(passage)
+                matches = list({passage.id: passage for passage in [*primary, *secondary]}.values())
+                for passage in matches[:per_condition]:
                     if len(selected) >= target:
                         break
                     selected.add(passage.id)

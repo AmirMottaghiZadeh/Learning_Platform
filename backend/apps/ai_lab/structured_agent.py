@@ -50,6 +50,13 @@ recommends or names a drug, also give its documented dose, route and schedule fr
 when that paragraph is under another heading or comes from the drug's own monograph; never say a dose is
 missing while a supplied paragraph documents it. Linked monograph paragraphs and original tables in the supplied
 evidence are source facts too; use and cite them rather than saying the information is unavailable.
+When the question compares conditions or asks for a differential diagnosis, write a comprehensive answer,
+not a brief summary, and cover EVERY named condition. Organize it condition-by-condition with a clear Persian
+heading for each named condition (or an explicit comparison section plus per-condition detail). For each
+condition give its characteristic clinical features and presentation, how it is distinguished from the other
+named conditions in the supplied evidence, and the relevant diagnostic findings, tests, or criteria. Use the
+specific differentiating details the supplied paragraphs provide, cite each point with [P#], and do not merge
+all conditions into a few generic sentences or answer only the first condition.
 When the question asks for all, every, list or complete items (تمام، همه، فهرست، لیست), enumerate EVERY item the
 supplied evidence documents, grouped as the source groups them; never shorten with «...», «مانند» or skip items.
 Use every supplied paragraph of a listed section that contributes an item, and cite each item's paragraph.
@@ -174,6 +181,17 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
     context = lexical.search_context(question or query, [query], question_profile=question_profile,
         intent=intent, lookup_kind=lookup_kind, audience=audience, keywords=keywords)
     needed = set(requirements)
+    groups = evidence.condition_groups(question_profile)
+    group_stems = evidence.condition_stems(groups) if len(groups) > 1 else []
+    passage_conditions = {}
+    if group_stems:
+        for passage in passages:
+            stems = evidence.passage_stems(passage)
+            passage_conditions[passage.id] = {index for index, group in enumerate(group_stems)
+                                               if group <= stems}
+    diagnostic_only = (bool({"diagnosis", "differential"} & set(context.intents))
+                       and not bool({"treatment", "drug_therapy", "dose", "renal_dose",
+                                     "prevention", "interactions"} & set(context.intents)))
     rows = []
     for index, passage in enumerate(passages):
         path = passage.heading_path or (passage.section,)
@@ -189,6 +207,16 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
         score = (heading_score + lexical.text_score(passage.text, context)
                  + lexical.text_score(labels, context) + 8 * len(scoped)
                  + 6 * lexical.therapy_title_fit(passage.title, context))
+        if diagnostic_only:
+            section_path = " ".join((passage.title, *path))
+            if evidence.DIAGNOSIS_TEXT.search(section_path) or evidence.DIAGNOSIS_TEXT.search(passage.text or ""):
+                score += 5
+            if evidence.THERAPY_TEXT.search(passage.text or "") and not evidence.DIAGNOSIS_TEXT.search(section_path):
+                score -= 5
+            if evidence.NON_DIAGNOSTIC_HEADING.search(" ".join(path)):
+                score -= 6
+            if evidence.CROSS_REFERENCE.match(passage.text or ""):
+                score -= 12
         initial = lexical.initial_match(path, passage.text) if context.initial_only else 0
         rows.append((passage, initial, scoped, roles, score, evidence.section_key(passage), index))
 
@@ -217,6 +245,8 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
                 name for name in context.intents
                 if name in lexical.INTENTS and re.search(lexical.INTENTS[name][1], path, re.I))
 
+    condition_counts = [0] * len(group_stems)
+
     def admission_score(row):
         passage, _, scoped, roles, score, section, _ = row
         root = monograph_root.get(passage.id, "")
@@ -226,12 +256,22 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
         linked = bool(passage.relations and (
             passage.media or root or evidence.DOSE_NUMBER.search(passage.text or "")))
         linked_media = bool(passage.media and passage.relations)
+        indices = passage_conditions.get(passage.id, set())
+        condition_bonus = 0
+        if group_stems and indices:
+            # Comparative fairness continues after first coverage: a verbose
+            # condition article must not take half the writer input while a
+            # short condition article has one paragraph.
+            smallest = min(condition_counts[index] for index in indices)
+            largest = max(condition_counts, default=0)
+            condition_bonus = 30 * len(indices - covered_conditions) + 24 * max(0, largest - smallest)
         return (score + 10 * len(scoped - qualifiers) + 8 * len(roles - covered)
-                + 2 * (section not in sections) + (60 if pending_dose else 0)
+                + 2 * (section not in sections) + condition_bonus
+                + (60 if pending_dose else 0)
                 + (40 if pending_aspect else 0) + (12 if linked else 0)
                 + (120 if linked_media else 0))
 
-    result, covered, qualifiers, sections = [], set(), set(), set()
+    result, covered, qualifiers, sections, covered_conditions = [], set(), set(), set(), set()
     remaining = dict(regimen_roles or {})
     drug_covered, drug_amount_covered, drug_aspect_covered = set(), set(), set()
     while rows:
@@ -244,6 +284,10 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
         passage, _, scoped, roles, _, section, _ = rows.pop(position)
         result.append(passage)
         covered.update(roles)
+        passage_group_indices = passage_conditions.get(passage.id, set())
+        covered_conditions.update(passage_group_indices)
+        for index in passage_group_indices:
+            condition_counts[index] += 1
         drug_covered.update(remaining.pop(passage.id, ()))
         root = monograph_root.get(passage.id, "")
         if root and monograph_dose.get(passage.id):
@@ -486,7 +530,7 @@ def answer_scoped(question, history, request, *, progress, publish, observe, on_
         with telemetry.operation("answering"):
             message,meta=stream_chat([{"role":"system","content":ANSWER_PROMPT},
                 {"role":"user","content":json.dumps({**common,"evidence":agent._evidence_payload(selected)},ensure_ascii=False)}],
-                tool_choice="none",max_tokens=2400,on_delta=draft,check_cancelled=check_cancelled)
+                tool_choice="none",max_tokens=max(1200, settings.AI_LAB_WRITER_MAX_TOKENS),on_delta=draft,check_cancelled=check_cancelled)
         stages.append({"stage":"answering",**meta})
         if message.get("tool_calls"):raise ProviderError("UNEXPECTED_SEARCH_TOOL")
         raw=message.get("content") or ""

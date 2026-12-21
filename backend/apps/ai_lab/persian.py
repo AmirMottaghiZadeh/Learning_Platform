@@ -25,6 +25,15 @@ _RESOLVED = {}
 LEXICON_CACHE_VERSION = 1
 _ASCII = re.compile(r"[A-Za-z]")
 _POPULATIONS = {"pediatric", "neonate", "adult", "geriatric", "pregnancy", "lactation", "patient", "prehospital"}
+# Resource-type nouns ("algorithm", "table", ...) tell the discovery planner
+# what to open; they are not clinical entities and must not dilute a title or
+# paragraph search query. Specific titled algorithms (e.g. "ACLS algorithm")
+# remain ordinary concepts.
+_GENERIC_RESOURCE_CONCEPTS = {
+    "algorithm", "algorithms", "table", "tables", "figure", "figures", "image", "images",
+    "graphic", "graphics", "picture", "pictures", "chart", "charts", "diagram", "diagrams",
+    "guideline", "guidelines", "article", "articles", "topic", "topics",
+}
 # A lexicon reading below this confidence is a guess; it may guide the planner
 # but it must never be injected into the English query as a fact.
 AUGMENT_MIN_SCORE = 0.8
@@ -347,6 +356,8 @@ def analyze(question):
         label = _label(lex, item.get("key", ""))
         if not label:
             continue
+        if str(label).strip().lower() in _GENERIC_RESOURCE_CONCEPTS:
+            continue
         subjects.append({"fa": item.get("text", ""), "en": label, "kind": item.get("kind", ""),
                          "score": item.get("score"), "confirm": bool(item.get("confirm", False))})
         if item.get("confirm"):
@@ -397,10 +408,20 @@ def augment(query, analysis, question=""):
               and not negated(question, row.get("fa", ""))]
     if labels:
         words = set(search_concepts.normalize(query).split())
-        missing = [label for label in labels
-                   if not set(search_concepts.normalize(label).split()) <= words]
-        if missing:
-            query = " ".join([query, *missing]).strip()
+        additions = []
+        connectors = {"in", "of", "on", "for", "with", "and", "or", "to", "the", "a", "an", "during"}
+        for label in labels:
+            # A lexicon concept can be a qualified phrase ("herpes zoster in
+            # pregnancy") while the planner's query already names the condition
+            # and the profile carries the qualifier. Append only informative
+            # missing words instead of duplicating the whole phrase.
+            missing = [word for word in search_concepts.normalize(label).split()
+                       if word not in words and word not in connectors]
+            if missing:
+                additions.append(" ".join(missing))
+                words.update(missing)
+        if additions:
+            query = " ".join([query, *additions]).strip()
     return query
 
 

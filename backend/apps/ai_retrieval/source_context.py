@@ -290,6 +290,26 @@ class SourceContext:
         roots = {row.pk for row in sections if row.source_id == identifier}
         return self.branch_rows(article, sections, roots) if roots else []
 
+    def linked_section_rows(self, article, identifier):
+        """Bounded paragraphs of a linked section, ranked by current aspect.
+
+        A source link proves the target section is related, not that every
+        paragraph in a long section belongs in the writer's evidence. Keep the
+        most relevant paragraphs in their original source order.
+        """
+        rows = list(self.section_rows(article, identifier))
+        cap = max(1, settings.AI_LAB_SOURCE_CONTEXT_LINKED_SECTION_PASSAGES)
+        if len(rows) <= cap:
+            return rows
+
+        def relevance(row):
+            section = row.section
+            return (lexical.heading_score(section.heading, section.heading_path, self.context)
+                    + lexical.text_score(row.text, self.context))
+
+        keep = sorted(rows, key=lambda row: (-relevance(row), row.ordinal))[:cap]
+        return sorted(keep, key=lambda row: row.ordinal)
+
     def branch_rows(self, article, sections, roots):
         allowed = expand_sections(sections, roots)
         rows = ReferenceParagraph.objects.filter(article=article, section_id__in=allowed)
@@ -411,7 +431,7 @@ class SourceContext:
             return
         identifier = link.get("section_id", "")
         if identifier:
-            rows = list(self.section_rows(article, identifier))
+            rows = self.linked_section_rows(article, identifier)
         else:
             if drug and self.regimen:
                 rows = self.monograph_dose_rows(article, parent, audience=audience, label=link.get("label", ""))
@@ -507,8 +527,9 @@ class SourceContext:
             if article is not None and remaining:
                 before = len(self.result)
                 before_ids = set(self.result)
-                candidates = [passage for passage in self.passages(self.section_rows(article, link.get("section_id", "")))
-                              if passage.id not in self.result]
+                candidates = [passage for passage in self.passages(
+                    self.linked_section_rows(article, link.get("section_id", "")))
+                    if passage.id not in self.result]
                 self.add_group(candidates[:remaining], parent, "section_links", link["label"])
                 added = len(self.result) - before
                 self.link_passages[identity] = [passage_id for passage_id in self.result if passage_id not in before_ids]
@@ -880,6 +901,8 @@ def enrich_selected(retriever, passages, question, query, *, audience, intent, c
         return False
 
     profile = question_profile or {}
+    groups = evidence.condition_groups(profile)
+    group_stems = evidence.condition_stems(groups) if len(groups) > 1 else []
     condition_words = set()
     for row in profile.get("conditions", ()) or ():
         if isinstance(row, dict) and row.get("status") != "excluded":
@@ -888,12 +911,30 @@ def enrich_selected(retriever, passages, question, query, *, audience, intent, c
             name = row if isinstance(row, str) else ""
         condition_words.update(word for word in lexical.tokens(str(name)) if word not in lexical.STOP_WORDS)
     scope_words = set(reader.concepts) | condition_words
-    comparative = len([
-        row for row in profile.get("conditions", ()) or ()
-        if not isinstance(row, dict) or row.get("status") != "excluded"
-    ]) > 1 and bool(scope_words)
+    comparative = len(group_stems) > 1 and bool(scope_words)
+    context_intents = set(reader.context.intents)
+    diagnostic_only = (bool({"diagnosis", "differential"} & context_intents)
+                       and not bool({"treatment", "drug_therapy", "dose", "renal_dose",
+                                     "prevention", "interactions"} & context_intents))
+    THERAPY_LINK = re.compile(
+        r"\b(?:treatment|management|prevention|prophylaxis|dosing|dosage|administration|"
+        r"screening|complications|prognosis|follow[- ]?up|monitoring|immunization|vaccin\w*)\b", re.I)
+    DIAGNOSTIC_LINK = re.compile(
+        r"\b(?:diagnos\w*|differential|clinical (?:features|manifestations|presentation|course)|"
+        r"symptoms|signs|evaluation|criteria|otoscop\w*|tympanometr\w*|presentation)\b", re.I)
 
     def target_relevant(link, parent):
+        if diagnostic_only and link.get("kind") != "graphic":
+            label = link.get("label", "")
+            target_id = link.get("target_id", "")
+            target_title = ""
+            if target_id and target_id != parent.article_id:
+                target = reader.article(str(target_id))
+                if target is not None:
+                    target_title = target.title
+            if not DIAGNOSTIC_LINK.search(label + " " + target_title) and THERAPY_LINK.search(
+                    label + " " + target_title):
+                return False
         if not comparative:
             return True
         label_words = set(lexical.tokens(link.get("label", "")))
@@ -915,6 +956,15 @@ def enrich_selected(retriever, passages, question, query, *, audience, intent, c
                         heading_words.update(lexical.tokens(" ".join(section.heading_path or [section.heading])))
                         break
         return bool(scope_words & (label_words | title_words | heading_words))
+
+    def bucket_of(parent):
+        if not comparative:
+            return parent.article_id
+        stems = evidence.passage_stems(parent)
+        for index, stems_group in enumerate(group_stems):
+            if stems_group <= stems:
+                return index
+        return "other"
 
     candidates = []
     for order, parent in enumerate(passages):
@@ -947,6 +997,24 @@ def enrich_selected(retriever, passages, question, query, *, audience, intent, c
             score = lexical.heading_score(parent.section, parent.heading_path, reader.context)
             candidates.append((priority, -score, order, parent, link))
     candidates.sort(key=lambda item: item[:3])
+    if comparative:
+        # Follow links from every named condition's evidence in turn; otherwise
+        # one condition's tables and links consume the whole linked budget.
+        buckets, bucket_order = {}, []
+        for item in candidates:
+            bucket = bucket_of(item[3])
+            if bucket not in buckets:
+                buckets[bucket] = []
+                bucket_order.append(bucket)
+            buckets[bucket].append(item)
+        balanced, positions = [], [0] * len(bucket_order)
+        while any(positions[index] < len(buckets[bucket])
+                  for index, bucket in enumerate(bucket_order)):
+            for index, bucket in enumerate(bucket_order):
+                if positions[index] < len(buckets[bucket]):
+                    balanced.append(buckets[bucket][positions[index]])
+                    positions[index] += 1
+        candidates = balanced
     counts = {"section": 0, "article": 0, "graphic": 0}
     for _, _, _, parent, link in candidates:
         if audit["added"] >= limit:

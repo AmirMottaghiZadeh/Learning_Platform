@@ -385,6 +385,32 @@ class StructuredAgentTests(SimpleTestCase):
             lookup_kind="topic", audience="general")
         self.assertLess(ordered.index(dose), ordered.index(background))
 
+    def test_comparative_evidence_balances_every_named_condition(self):
+        value = profile(kind="comparison", objectives=["diagnosis", "differential"], regimen_requested=False,
+            focus="differential diagnosis of otitis media, sinusitis, and common cold",
+            conditions=[{"name": "otitis media", "status": "reported"},
+                        {"name": "sinusitis", "status": "reported"},
+                        {"name": "common cold", "status": "reported"}],
+            medications=[], findings=[], constraints=[])
+        otitis = [replace(reference(10 + index, "Acute otitis media differential diagnosis detail with otoscopy."),
+                          title="Acute otitis media in children: Clinical manifestations and diagnosis",
+                          section="Differential diagnosis", heading_path=("Differential diagnosis",))
+                  for index in range(8)]
+        sinusitis = replace(reference(50, "Acute sinusitis differential diagnosis is distinguished by facial pain."),
+                            title="Acute sinusitis and rhinosinusitis in adults: Diagnosis",
+                            section="Differential diagnosis", heading_path=("Differential diagnosis",))
+        cold = replace(reference(60, "The common cold differential diagnosis is distinguished from rhinitis."),
+                       title="The common cold in adults: Diagnosis",
+                       section="Differential diagnosis", heading_path=("Differential diagnosis",))
+        question = "تشخیص افتراقی اوتیت، سینوزیت و سرماخوردگی"
+        ordered = scoped.ordered_evidence(
+            [*otitis, sinusitis, cold], "differential diagnosis otitis media sinusitis common cold",
+            agent._requirements(question, "diagnosis", value), question, question_profile=value,
+            intent="diagnosis", lookup_kind="topic", audience="general")
+        leading = [passage.id for passage in ordered[:6]]
+        self.assertIn(sinusitis.id, leading)
+        self.assertIn(cold.id, leading)
+
     def test_monograph_aspect_rows_are_ordered_before_background(self):
         adverse = replace(reference(20, "Significant adverse reactions include the original source toxicity."),
                           title="Fixturemed: Drug information", section="Adverse Reactions",

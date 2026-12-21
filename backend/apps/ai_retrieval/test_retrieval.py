@@ -160,6 +160,24 @@ class HybridRetrievalTests(TestCase):
             "general","topic","emergency_care",profile)
         self.assertEqual(roots,["3851"])
 
+    @override_settings(AI_LAB_SOURCE_CONTEXT_START_ARTICLES=1)
+    def test_general_audience_keeps_pediatric_article_with_the_named_condition(self):
+        self.write_article("3851", fixtures.html("Diagnosis", "Acute otitis media differential diagnosis source."),
+            title="Acute otitis media in children: Clinical manifestations and diagnosis")
+        self.write_article("3852", fixtures.html("Diagnosis", "Acute otitis media diagnosis source."),
+            title="Acute otitis media in adults")
+        self.build_reference(force=True)
+        call_command("build_hybrid_index", stdout=StringIO())
+        self.generation = RetrievalGeneration.objects.latest("created_at")
+        from apps.ai_lab.question_profile import validate
+        profile = validate({"kind": "disease_question", "focus": "Acute otitis media diagnosis",
+            "objectives": ["diagnosis"], "conditions": [{"name": "otitis media", "status": "reported"}]})
+        retriever = self.retriever()
+        self.assertEqual(retriever._choose_roots(["3851", "3852"], "otitis media diagnosis",
+            "general", "topic", "diagnosis", profile, limit=1), ["3851"])
+        self.assertEqual(retriever._choose_roots(["3851", "3852"], "otitis media diagnosis",
+            "adult", "topic", "diagnosis", profile, limit=1), ["3852"])
+
     @override_settings(AI_LAB_SOURCE_CONTEXT_START_ARTICLES=2)
     def test_each_named_entity_keeps_a_root_even_when_its_title_uses_a_synonym(self):
         self.write_article("3851",fixtures.html("Overview","Hypertension overview source paragraph."),title="Hypertension")

@@ -816,6 +816,9 @@ AI_LAB_PLAN_CANDIDATE_ARTICLES = config("AI_LAB_PLAN_CANDIDATE_ARTICLES", defaul
 AI_LAB_HYBRID_MODEL_ROUND = config("AI_LAB_HYBRID_MODEL_ROUND", default=True, cast=bool)
 AI_LAB_HYBRID_MODEL_ROUND_ARTICLES = config("AI_LAB_HYBRID_MODEL_ROUND_ARTICLES", default=3, cast=int)
 AI_LAB_HYBRID_CONTEXT_TOKENS = config("AI_LAB_HYBRID_CONTEXT_TOKENS", default=8000, cast=int)
+# The writer needs enough room for a complete multi-condition or multi-aspect
+# answer; the evidence budget is separate and still bounded above.
+AI_LAB_WRITER_MAX_TOKENS = config("AI_LAB_WRITER_MAX_TOKENS", default=4096, cast=int)
 AI_LAB_HYBRID_MAX_SEARCH_ROUNDS = config("AI_LAB_HYBRID_MAX_SEARCH_ROUNDS", default=3, cast=int)
 # Semantic recall is not a first-query luxury: a follow-up can be the only
 # place the right article is reachable when tag/alias matching is weak.
@@ -845,6 +848,7 @@ AI_LAB_SOURCE_CONTEXT_NEIGHBORS = config("AI_LAB_SOURCE_CONTEXT_NEIGHBORS", defa
 AI_LAB_SOURCE_CONTEXT_LINKED_ARTICLES = config("AI_LAB_SOURCE_CONTEXT_LINKED_ARTICLES", default=6, cast=int)
 AI_LAB_SOURCE_CONTEXT_MAX_PASSAGES = config("AI_LAB_SOURCE_CONTEXT_MAX_PASSAGES", default=96, cast=int)
 AI_LAB_SOURCE_CONTEXT_SECTION_PASSAGES = config("AI_LAB_SOURCE_CONTEXT_SECTION_PASSAGES", default=20, cast=int)
+AI_LAB_SOURCE_CONTEXT_LINKED_SECTION_PASSAGES = config("AI_LAB_SOURCE_CONTEXT_LINKED_SECTION_PASSAGES", default=6, cast=int)
 AI_LAB_SOURCE_CONTEXT_SELECTED_LINKS = config("AI_LAB_SOURCE_CONTEXT_SELECTED_LINKS", default=16, cast=int)
 # How many drug monographs a therapy question may open for the drugs its own
 # evidence names. Each one adds indication-scoped dose rows; no model call.
