@@ -1258,7 +1258,7 @@ class HybridRetriever:
         chosen, total_tokens = [], 0
         canonical_drug = lookup_kind == "drug" and audience == "general" and any(
             row.source_kind == "drug" and row.audience != "pediatric" for row in candidates)
-        seen_rows, per_article = set(), {}
+        seen_rows, per_article, perm_cache = set(), {}, {}
         has_non_pediatric = any(
             not hierarchy.NON_CLINICAL_TITLE.search(row.title or "")
             and not hierarchy.PEDIATRIC_TITLE.search(row.title or "")
@@ -1285,12 +1285,14 @@ class HybridRetriever:
             # questions still use their own audience and sources.
             if canonical_drug and row.source_kind == "drug" and row.audience == "pediatric":
                 return False
-            try:
-                with telemetry.operation("entitlement"):
-                    require_feature(self.request, "uptodate", item=row.source_id, consume=False)
-            except PlatformAPIError:
-                return False
-            return True
+            if row.source_id not in perm_cache:
+                try:
+                    with telemetry.operation("entitlement"):
+                        require_feature(self.request, "uptodate", item=row.source_id, consume=False)
+                    perm_cache[row.source_id] = True
+                except PlatformAPIError:
+                    perm_cache[row.source_id] = False
+            return perm_cache[row.source_id]
 
         def at_limit():
             return top_k_limit > 0 and len(chosen) >= top_k_limit

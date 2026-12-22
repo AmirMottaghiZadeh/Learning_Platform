@@ -225,3 +225,26 @@ class HybridAgentTests(SimpleTestCase):
         self.assertEqual([(block["text"], block["source_ids"]) for block in blocks],
                          [("داروی خط اول مطابق منبع.", ["P1"]), ("متن دوم.", ["P2"])])
         self.assertFalse(uncited)
+
+    def test_persian_digits_variants_and_ranges_become_real_clickable_source_ids(self):
+        sources = [reference(1), reference(2), reference(3)]
+        blocks, uncited = agent._claims(
+            "**نتیجهٔ کلی:**\n"
+            "دوز آغازین ۵۰۰ میلی‌گرم است [P۱].\n"
+            "**گزینه‌های دارویی:**\n"
+            "گزینهٔ اول (P2) و گزینهٔ دوم 【P3】.\n"
+            "جمع‌بندی [P1-P3].",
+            sources,
+        )
+        self.assertEqual(
+            [(block["text"], block["source_ids"]) for block in blocks],
+            [
+                ("**نتیجهٔ کلی:**", []),
+                ("دوز آغازین ۵۰۰ میلی‌گرم است.", ["P1"]),
+                ("**گزینه‌های دارویی:**", []),
+                ("گزینهٔ اول", ["P2"]),
+                ("و گزینهٔ دوم.", ["P3"]),
+                ("جمع‌بندی.", ["P1", "P2", "P3"]),
+            ],
+        )
+        self.assertTrue(uncited)
