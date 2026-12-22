@@ -365,3 +365,55 @@ flowchart TD
 3. اجرای trace محلی/سرور روی ۵ سؤال واقعی دیتابیس UpToDate (Q1–Q3 بارداری + R1 دیابت/فشار خون + R2 سرماخوردگی/سینوزیت/اوتیت) و بررسی خروجی سلسله‌مراتبی واقعی نویسنده.
 4. اجرای بنچمارک ۱۰۰ سؤال و تست بار Locust برای راستی‌آزمایی هدف `p95 < 30s` در ۵۰ کاربر هم‌زمان.
 
+---
+
+## ۱۳. اصلاحات پس از استقرار: حذف برش متن، لینک‌های کلیک‌پذیر ارجاع، جداسازی موارد و رفتار «صف جست‌وجو» (۲۰۲۶-۱۲-۲۳)
+
+### ۱۳.۱ کامیت‌های ثبت‌شده قبل از این اصلاحات
+- `c0a6282` — `Redesign smart search with hierarchical vector retrieval` (۳۵ فایل `backend/`، فازهای ۱ تا ۶).
+- `d0a80c3` — `Document smart search redesign and update load-test guide` (`docs/53` و `docs/55`).
+- `68d5af7` — `Keep uncited answer text visible by default via AI_LAB_DROP_UNCITED_TEXT` (۵ فایل `backend/` — جزئیات در ۱۳.۲).
+- *یادداشت امنیتی/گیت:* فایل `backend/.env` محلی با مقادیر جدید هم‌راستا شده (`TOP_K=0`، `CANDIDATES=0`، `MIN_SIMILARITY=0.25`، `CONTEXT_TOKENS=8000`، `WRITER_MAX_TOKENS=4096`، `MAX_SEARCH_ROUNDS=1`، `MAX_CHUNKS_PER_ARTICLE=0`، `SHORTLIST_ARTICLES=16` و `DROP_UNCITED_TEXT=False`) اما عمداً در `.gitignore` مانده و کامیت نشده است؛ متغیرهای منسوخ `AI_LAB_RERANK_ENABLED` و `AI_LAB_RERANK_CANDIDATES` باید روی سرور حذف شوند.
+
+### ۱۳.۲ غیرفعال‌کردن برش متن پس از استریم (`68d5af7`)
+
+**مشکل:** پس از استریم کامل پاسخ، فرانت‌اند پیش‌نویس خام (`draft`) را کنار می‌گذارد و فقط `part.answer_blocks` (خروجی `_claims`) را نشان می‌دهد. پیش‌تر `_claims` به‌صورت هاردکد هر پاراگراف، تیتر `**...:**` یا ادامهٔ متن بدون `[P#]` و هر جملهٔ دارای شناسهٔ ناموجود (`[P999]`) را بی‌سروصدا حذف می‌کرد.
+
+| فایل | تغییر |
+|---|---|
+| `backend/config/settings/base.py` | افزودن `AI_LAB_DROP_UNCITED_TEXT` با پیش‌فرض `False`. |
+| `backend/apps/ai_lab/hybrid_agent.py` | وقتی `AI_LAB_DROP_UNCITED_TEXT=False` است، پاراگراف‌ها/تیترها/ادامهٔ متن بدون `[P#]` با `source_ids: []` حفظ می‌شوند (`uncited=True` برای تلِمتری باقی می‌ماند) و تگ‌های نامعتبر (`[P999]`) بدون حذف متن جمله فقط به‌عنوان چیپ لینک ساخته نمی‌شوند. وضعیت `status`، پیام `clarification_fa`، `related_items` و `stop_reason` بر پایهٔ `cited_kept`/`citations` محاسبه می‌شوند تا پاسخ دارای صفر ارجاع معتبر همچنان `status="not_found"` بماند. |
+| `backend/apps/ai_lab/response_cache.py` | افزودن `drop_uncited_text` به کلید کش پاسخ تا تغییر تنظیم کش را بشکند. |
+| `backend/.env.example` و `backend/.env` | افزودن `AI_LAB_DROP_UNCITED_TEXT=False`. |
+| `backend/apps/ai_lab/test_hybrid_agent.py` | به‌روزرسانی `test_citation_formatting_keeps_uncited_writer_text_by_default` و افزودن تست‌های `AI_LAB_DROP_UNCITED_TEXT=True` و حذف چیپ جعلی `[P999]` بدون حذف جمله. |
+
+- **نتیجهٔ تست همان مرحله:** **80/80 موفق** (`12.349s` روی `test_hybrid_agent`، `test_question_profile`، `test_phase6_regressions`، `test_source_context` و `test_phase4_infra`). *(یک خطای نام ماژولِ ناموجود `apps.ai_lab.test_response_cache` در دستور اجرا وجود داشت.)*
+
+### ۱۳.۳ اصلاح ارجاعات کلیک‌پذیر، جداسازی موارد و پیام/کش صف جست‌وجو (آمادهٔ کامیت)
+
+**مشکلات گزارش‌شده پس از بررسی خروجی واقعی:**
+1. **ارجاعات به شکل لینک کلیک‌پذیر به منبع تبدیل نمی‌شدند:** regex قبلی `_claims` فقط `[P1]` با ارقام انگلیسی را می‌شناخت. در تست مستقیم، `[P۱]` (ارقام فارسی) با `\d` مچ می‌شد ولی `"P۱"` در `known` نبود و **لینک واقعی حذف می‌شد** (`source_ids: []`)؛ قالب‌های `(P1)`، `【P2】` و بازه‌های `[P1-P3]` هم به‌صورت متن خام غیرقابل‌کلیک باقی می‌ماندند.
+2. **موارد و تیترها پشت سر هم و چسبیده نمایش داده می‌شدند:** `_claims` فقط روی خط خالی یا بولت/عدد می‌شکست و تیتر `**گزینه‌های دارویی:**\nمتفورمین...` را در یک بلاک ادغام می‌کرد؛ در فرانت‌اند هم لینک‌های `[1]`، `[2]` با فاصلهٔ `gap: 4` و بدون کادر/تمایز واضح زیر متن می‌آمدند.
+3. **دیدن «در صف جست‌وجو…» برای هر سرچ:** کد صف/Celery (`runner.py`، `jobs.py`، `tasks.py`، `views.py`) در کامیت‌های قبلی تغییری نکرده بود؛ `runner.py` (خطوط ۱۶۸–۱۷۵) هر جست‌وجوی Celery را در لحظهٔ ارسال با `status="queued"` ثبت می‌کند (حتی وقتی اسلات آزاد است؛ در صورت پر بودن ظرفیت اصلاً صف تشکیل نمی‌شود و `429 AI_LAB_BUSY` برمی‌گردد)، اما `ReferenceSearchLoading.tsx` (خط ۵۳) متن گمراه‌کنندهٔ «در صف جست‌وجو…» را نمایش می‌داد. افزون بر این، در `retrieval.py` (`usable`) با `TOP_K=0` و `CANDIDATES=0` بررسی دسترسی `require_feature` برای تک‌تک چانک‌ها (نه یک‌بار به‌ازای هر مقاله) تکرار می‌شد.
+
+| فایل | نوع تغییر | شرح دقیق |
+|---|---|---|
+| `backend/apps/ai_lab/hybrid_agent.py` | ویرایش | افزودن `_CITATION_DIGITS`، `_CITATION_MARKER` و `_extract_citation_ids` برای نرمال‌سازی ارقام فارسی/عربی (`[P۱]`)، حروف کوچک، فاصله، `[[P1]]`، `【P1】`، `(P1)` و بازه‌های کوتاه `[P1-P3]` به شناسه‌های ASCII معتبر (`P1`, `P2`, ...)، حذف تگ خام از متن و جلوگیری از ساخت چیپ جعلی برای شناسه‌های ناموجود. افزودن `_BLOCK_SPLIT` برای جداسازی تیترهای bold، خط بعد از تیتر (`**...:**` و `**...**:`)، بولت‌ها و آیتم‌های شماره‌دار حتی بدون خط خالی. به‌روزرسانی `overview_fa` برای استفاده از `_CITATION_MARKER`. به‌روزرسانی `AGENT_PROMPT` برای الزام خط خالی بین هر تیتر و مورد و الزام نوشتن ارجاعات با ارقام انگلیسی `[P#]`. |
+| `backend/apps/ai_retrieval/retrieval.py` | ویرایش | افزودن `perm_cache` داخل `usable(row)` تا بررسی دسترسی `require_feature` برای هر `source_id` حداکثر یک‌بار در هر جست‌وجو اجرا شود (رفع سربار تکراری با `TOP_K=0` و `CANDIDATES=0`). |
+| `backend/apps/ai_lab/test_hybrid_agent.py` | ویرایش | افزودن تست `test_persian_digits_variants_and_ranges_become_real_clickable_source_ids` برای `[P۱]`، `(P2)`، `【P3】`، `[P1-P3]` و جداسازی تیترهای bold از موارد. |
+| `frontend/src/components/ReferenceSearchLoading.tsx` | ویرایش | تغییر پیام گمراه‌کنندهٔ `queued`/`admitting` از «در صف جست‌وجو…» (`Waiting for a search slot…`) به «در حال شروع جست‌وجو…» (`Starting the search…`). |
+| `frontend/src/screens/AiLabScreen.tsx` | ویرایش | نمایش مستقل تیترهای bold با فاصلهٔ بخش؛ قرار دادن هر مورد در کارت/ردیف مجزا (`gap: 10`، `backgroundColor: colors.softBg`، `borderWidth: 1`، `borderColor: colors.border`)؛ تبدیل لینک‌های ارجاع به pillهای واضح و کلیک‌پذیر (`[1] ↗` با زیرخط، کادر `colors.accent` و `gap: 8` که با کلیک مستقیم به مقاله/بخش منبع هدایت می‌کنند). |
+
+### ۱۳.۴ نتایج راستی‌آزمایی و تست‌ها
+
+- اجرای تست‌های بک‌اند (`test_hybrid_agent`، `test_question_profile`، `test_phase6_regressions`، `test_retrieval`، `test_source_context`، `test_phase4_infra`، `test_phase5_guarantees`): **123/123 موفق** (`32.999s`).
+- اجرای `cd frontend && npm run typecheck`: **بدون خطا**.
+- اجرای `cd frontend && npm run build:web`: **موفق (`Exported: dist`)**.
+
+### ۱۳.۵ یادداشت‌های عملیاتی سرور برای این مرحله
+
+1. **دیپلوی هم‌زمان بک‌اند و فرانت‌اند:** برای دیده‌شدن کارت‌های جداگانه، pillهای کلیک‌پذیر `[1] ↗` و پیام اصلاح‌شدهٔ شروع جست‌وجو، علاوه بر بک‌اند باید فرانت‌اند وب نیز دوباره دیپلوی شود.
+2. **تشخیص صف واقعی در پروداکشن:** اگر در عمل جست‌وجو روی سرور چند ثانیه تا دقیقه در `queued` می‌ماند، در لاگ `reference_search_metrics` مقدار `slot_wait_ms` را با `broker_wait_ms` مقایسه کنید: با `AI_LAB_MAX_CONCURRENT_JOBS=2` / `AI_LAB_WORKER_CONCURRENCY=2` و سنگین‌تر شدن هر جست‌وجو (`0/0/0/16/8000/4096`)، اشغال هم‌زمان workerها باعث بالا رفتن `broker_wait_ms` می‌شود.
+3. **چرخش کلیدهای امنیتی (Rotate):** در صورت افشای کلیدها/رمزهای پروداکشن در چت یا لاگ، تعویض آن‌ها روی سرور و سرویس‌های وابسته توصیه می‌شود.
+
+
