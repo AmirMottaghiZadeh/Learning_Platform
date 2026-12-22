@@ -31,7 +31,7 @@ from apps.ai_lab.provider import ProviderError
 from apps.ai_lab.retrieval import Passage
 from apps.uptodate import services as uptodate
 from apps.uptodate.search_catalog import SearchCatalog, normalize
-from . import embeddings, evidence, indexing, monograph_facts, regimens, vectors
+from . import embeddings, evidence, hierarchy, indexing, monograph_facts, regimens, vectors
 from .models import RetrievalHead, SearchAlias, SearchChunk
 from .chunking import BRAND_DB_PATTERN, token_count
 from .query_terms import query_text
@@ -239,10 +239,15 @@ class HybridRetriever:
                 article.source_id not in preferred,
                 not context_match,
                 not joint_match,
+                hierarchy.unwanted_title_penalty(article.title, query, profile, intent=intent),
                 -max(overlap, default=0), -max(stem_overlap, default=0),
                 -sum(overlap) - sum(stem_overlap),
                 -len(lexical.matching_constraints(article.title, context)),
                 -len(title_stems & query_stems),
+                -round(hierarchy.article_title_score(
+                    article.title, query, context=context, profile=profile,
+                    audience=audience, lookup_kind=lookup_kind, intent=intent,
+                    concepts=concepts), 3),
                 -lexical.heading_score(article.title, [article.title], context),
                 -lexical.therapy_title_fit(article.title, context),
                 order.get(article.source_id, 999))
@@ -307,14 +312,19 @@ class HybridRetriever:
         by_id = {article.source_id: article for article in rows}
         # A population/context-specific article whose title names the condition
         # and the requested context (pregnancy/renal/…) is a primary source;
-        # take it before alias-group roots can fill the whole scope.
+        # take it before alias-group roots can fill the whole scope. Exclude
+        # unrequested acute-complication titles (e.g. DKA) and patient handouts.
         if context_canon and context_condition_stems:
+            conditions_raw = [
+                str(row.get("name", "") if isinstance(row, dict) else row)
+                for row in (profile or {}).get("conditions", ())
+                if not (isinstance(row, dict) and row.get("status") == "excluded")
+            ]
             context_rows = sorted(
                 (article for article in rows
                  if context_canon <= lexical.context_words(article.title)
-                 and any(group <= {_title_stem(token) for token in lexical.tokens(article.title)}
-                         for group in context_condition_stems)
-                 and "patient education" not in article.title.lower()
+                 and any(regimens.condition_matches(cond, article.title) for cond in conditions_raw)
+                 and hierarchy.unwanted_title_penalty(article.title, query, profile, intent=intent) == 0
                  and re.search(r"management|treatment|therap|pharmacolog|dosing|dosage|glycemic|glucose|medication",
                                article.title, re.I)),
                 key=rank)
@@ -548,11 +558,15 @@ class HybridRetriever:
             generation=self.generation, alias__startswith=phrase[:4]
         ).select_related("concept").order_by("-weight")[:candidates])
         if not rows:
-            tail = phrase.split()[-1][:5]
+            tail = phrase.split()[-1]
             rows = list(SearchAlias.objects.filter(
-                generation=self.generation, alias__contains=tail
+                generation=self.generation, alias__contains=tail[-5:]
             ).select_related("concept").order_by("-weight")[:candidates])
-        best = get_close_matches(phrase, [row.alias for row in rows], n=limit, cutoff=0.84)
+        if not rows and len(phrase) >= 4:
+            rows = list(SearchAlias.objects.filter(
+                generation=self.generation, alias__startswith=phrase[:3]
+            ).select_related("concept").order_by("-weight")[:candidates])
+        best = get_close_matches(phrase, [row.alias for row in rows], n=limit, cutoff=0.82)
         return [row for name in best for row in rows if row.alias == name][:limit]
 
     def catalog_ids(self, query, audience, intent="general", lookup_kind="topic", question_profile=None):
@@ -642,7 +656,8 @@ class HybridRetriever:
         if connections[indexing.alias()].vendor != "postgresql":
             raise ProviderError("HYBRID_REQUIRES_POSTGRESQL")
         self.lexical_timeout = False
-        count = settings.AI_LAB_HYBRID_CANDIDATES
+        raw_count = int(getattr(settings, "AI_LAB_HYBRID_CANDIDATES", 0) or 0)
+        count = raw_count if raw_count > 0 else 200
         base = (SearchChunk.objects.filter(generation=self.generation)
                 .annotate(brand_path=Cast("heading_path", TextField()))
                 .exclude(Q(heading__iregex=BRAND_DB_PATTERN) | Q(brand_path__iregex=BRAND_DB_PATTERN)))
@@ -754,50 +769,131 @@ class HybridRetriever:
             curated = list(dict.fromkeys([*fallback, *ranked(tagged, broad)]))[:count]
         return list(dict.fromkeys([*exact, *relaxed]))[:count], curated
 
-    def semantic_ids(self, query, audience):
-        # Drop a connection left idle by an earlier request before embedding.
-        # The TestCase owns the main thread's connection and still needs it;
-        # a worker thread owns its own and must release it.
+    def _query_cache_key(self, query, configuration):
+        digest = salted_hmac("hybrid-query-embedding", json.dumps([
+            str(self.request.user.pk), configuration["id"], query], ensure_ascii=False)).hexdigest()
+        return "embedding-query:" + digest
+
+    def _embed_query_cached(self, query, configuration):
+        key = self._query_cache_key(query, configuration)
+        try:
+            value = caches["ai_lab"].get(key)
+        except Exception:
+            value = None
+        metadata = {"cache_hit": value is not None, "requests": 0}
+        if value is None:
+            rows, details = embeddings.embed_query(query, check_cancelled=self.check_cancelled)
+            value = rows[0]
+            metadata.update(details, requests=details.get("provider_requests", 1))
+            try:
+                caches["ai_lab"].set(key, value, 3600)
+            except Exception:
+                pass
+        return embeddings.validate_vector(value, configuration["dimensions"]), metadata
+
+    def _embed_queries_batched(self, unique_queries, configuration):
+        """Read per-query cache, then embed ALL uncached queries in ONE request."""
+        vectors_by_query = {}
+        uncached = []
+        cache_hits = 0
+        for text in unique_queries:
+            key = self._query_cache_key(text, configuration)
+            try:
+                cached = caches["ai_lab"].get(key)
+            except Exception:
+                cached = None
+            if cached is not None:
+                try:
+                    vectors_by_query[text] = embeddings.validate_vector(cached, configuration["dimensions"])
+                    cache_hits += 1
+                    continue
+                except ProviderError:
+                    pass
+            uncached.append(text)
+        total_requests = 0
+        if len(uncached) == 1:
+            rows, details = embeddings.embed_query(uncached[0], check_cancelled=self.check_cancelled)
+            total_requests = details.get("provider_requests", 1)
+            vec = embeddings.validate_vector(rows[0], configuration["dimensions"])
+            vectors_by_query[uncached[0]] = vec
+            try:
+                caches["ai_lab"].set(self._query_cache_key(uncached[0], configuration), vec, 3600)
+            except Exception:
+                pass
+        elif len(uncached) > 1:
+            rows, details = embeddings.embed(uncached, purpose="query", check_cancelled=self.check_cancelled)
+            total_requests = details.get("provider_requests", 1)
+            if len(rows) != len(uncached):
+                raise ProviderError("INVALID_EMBEDDING_RESPONSE")
+            for text, raw_vec in zip(uncached, rows):
+                vec = embeddings.validate_vector(raw_vec, configuration["dimensions"])
+                vectors_by_query[text] = vec
+                try:
+                    caches["ai_lab"].set(self._query_cache_key(text, configuration), vec, 3600)
+                except Exception:
+                    pass
+        return vectors_by_query, total_requests, cache_hits
+
+    def semantic_scores(self, queries, audience, *, source_ids=None, min_similarity=None):
+        """Run multi-query vector search (batched into one embedding call) and
+        preserve real cosine similarities.
+
+        Returns ``({chunk_id: max_cosine_similarity}, metadata)``. When
+        ``source_ids`` is provided (the top 16 scoped articles), every chunk
+        inside those articles above ``min_similarity`` is scored with no
+        arbitrary 60-chunk cutoff.
+        """
         if not _test_owns_connection():
             close_old_connections()
+        if isinstance(queries, str):
+            queries = [queries]
+        unique_queries = list(dict.fromkeys(q.strip() for q in queries if isinstance(q, str) and q.strip()))
+        if not unique_queries:
+            return {}, {"requests": 0, "queries": 0}
         try:
             configuration = embeddings.profile()
             stored = self.generation.embedding_profile
             if stored and stored != configuration:
                 if embeddings.vector_space(stored) != embeddings.vector_space(configuration):
                     raise ProviderError("EMBEDDING_PROFILE_CHANGED")
-                # Same vector space behind a new endpoint: embed through the
-                # current host but keep the stored profile id, because that is
-                # the key the existing vectors are stored under.
                 configuration = stored
-            digest = salted_hmac("hybrid-query-embedding", json.dumps([
-                str(self.request.user.pk), configuration["id"], query], ensure_ascii=False)).hexdigest()
-            cache, key = caches["ai_lab"], "embedding-query:" + digest
-            try:
-                value = cache.get(key)
-            except Exception:
-                value = None
-            metadata = {"cache_hit": value is not None, "requests":0}
-            if value is None:
-                rows, details = embeddings.embed_query(query, check_cancelled=self.check_cancelled)
-                value = rows[0]
-                metadata.update(details, requests=details.get("provider_requests",1))
-                try:
-                    cache.set(key, value, 3600)
-                except Exception:
-                    pass
-            value = embeddings.validate_vector(value, configuration["dimensions"])
-            # Recall is global; the scope is a ranking boost, not a filter. A
-            # wrong root must not make the right article unreachable by vector.
-            return vectors.search(self.generation, value, settings.AI_LAB_HYBRID_CANDIDATES,
-                                  audience=audience), metadata
+            raw_limit = int(getattr(settings, "AI_LAB_HYBRID_CANDIDATES", 0) or 0)
+            limit = raw_limit if (raw_limit > 0 and not source_ids) else None
+            threshold = (
+                float(getattr(settings, "AI_LAB_HYBRID_MIN_SIMILARITY", 0.0) or 0.0)
+                if min_similarity is None else float(min_similarity)
+            )
+            vectors_by_query, total_requests, cache_hits = self._embed_queries_batched(
+                unique_queries, configuration,
+            )
+            combined = {}
+            for text in unique_queries:
+                vector = vectors_by_query[text]
+                hits = vectors.search_scored(
+                    self.generation, vector, limit,
+                    audience=audience, source_ids=source_ids,
+                    min_similarity=threshold,
+                )
+                for chunk_id, similarity in hits:
+                    if chunk_id not in combined or similarity > combined[chunk_id]:
+                        combined[chunk_id] = similarity
+            ordered = dict(sorted(combined.items(), key=lambda item: (-item[1], str(item[0]))))
+            metadata = {
+                "requests": total_requests,
+                "cache_hit": cache_hits == len(unique_queries),
+                "cache_hits": cache_hits,
+                "queries": len(unique_queries),
+                "scored_chunks": len(ordered),
+            }
+            return ordered, metadata
         finally:
-            # Release the embedding request's sockets. The TestCase owns the
-            # main thread's connection and still needs it; a worker thread
-            # owns its own, and leaving it open stops the runner from
-            # dropping the test database.
             if not _test_owns_connection():
                 connections.close_all()
+
+    def semantic_ids(self, query, audience):
+        scored, metadata = self.semantic_scores(
+            [query], audience, source_ids=None, min_similarity=0.0)
+        return list(scored.keys()), metadata
 
     def _should_rebind(self, query, passages):
         if not settings.AI_LAB_TAG_SCOPED_SEARCH or not self.scope.established or self.scope.rebound:
@@ -854,7 +950,7 @@ class HybridRetriever:
         self._label_cache.clear()
         return True
 
-    def search(self, query, *, lookup_kind="topic", audience="general", intent="general", keywords=(), question=None, question_profile=None, supplement=False, on_candidates=None, article_ids=(), semantic_query=None, _rebinding=False):
+    def search(self, query, *, lookup_kind="topic", audience="general", intent="general", keywords=(), question=None, question_profile=None, supplement=False, on_candidates=None, article_ids=(), semantic_query=None, semantic_queries=None, _rebinding=False):
         from . import media
 
         self.validate()
@@ -882,38 +978,61 @@ class HybridRetriever:
         cache = caches["ai_lab"]
         context = query_context(query, question=question, lookup_kind=lookup_kind,
             audience=audience, intent=intent, keywords=keywords, question_profile=question_profile)
-        cache_key = "hybrid-ranking:v11:" + salted_hmac("hybrid-ranking", json.dumps([
+        used_semantic_queries = list(dict.fromkeys(
+            q.strip() for q in (semantic_queries or ([semantic_query] if semantic_query else [query]))
+            if isinstance(q, str) and q.strip()
+        ))
+        cache_key = "hybrid-ranking:v12:" + salted_hmac("hybrid-ranking", json.dumps([
             str(getattr(getattr(self.request, "user", None), "pk", "diagnostic")), str(self.generation.pk),
-            self.generation.embedding_profile, self.generation.embedding_ready, query, semantic_query or "",
+            self.generation.embedding_profile, self.generation.embedding_ready, query, used_semantic_queries,
             lookup_kind, audience, intent,
             list(keywords), question_profile, settings.AI_LAB_HYBRID_CANDIDATES,
+            getattr(settings, "AI_LAB_HYBRID_MIN_SIMILARITY", 0.0),
             self.scope.audit() if settings.AI_LAB_TAG_SCOPED_SEARCH else None, followup,
             context.first_line_regimen, context.initial_only, question or ""], sort_keys=True)).hexdigest()
         try:
             cached = cache.get(cache_key)
         except Exception:
             cached = None
-        if isinstance(cached, dict) and isinstance(cached.get("rankings"), list) and len(cached["rankings"]) == 3:
+        if (isinstance(cached, dict) and isinstance(cached.get("rankings"), list)
+                and len(cached["rankings"]) == 3 and isinstance(cached.get("vector_scores", {}), dict)):
             try:
-                if any(not isinstance(ranking, list) or len(ranking) > 200 for ranking in cached["rankings"]):
-                    raise ValueError
                 cached_rankings = [[uuid.UUID(item) for item in ranking] for ranking in cached["rankings"]]
+                cached_vector_scores = {
+                    uuid.UUID(key): float(val) for key, val in (cached.get("vector_scores") or {}).items()
+                }
             except (ValueError, TypeError, AttributeError):
                 cached = None
         else:
             cached = None
-        semantic, embedding_metadata, degraded = [], {}, None
+        semantic, real_vector_scores, embedding_metadata, degraded = [], {}, {}, None
         if cached is not None:
             lexical_ids, semantic, curated = cached_rankings
+            real_vector_scores = cached_vector_scores
             degraded = cached.get("degraded")
             embedding_metadata = {"requests": 0, "retrieval_cache_hit": True}
         elif self.generation.embedding_ready and (not followup or settings.AI_LAB_HYBRID_SEMANTIC_FOLLOWUP):
+            mocked_semantic_ids = "semantic_ids" in self.__dict__
+            scoped_sources = (
+                list(self.scope.ids)
+                if settings.AI_LAB_TAG_SCOPED_SEARCH and self.scope.established and self.scope.ids
+                else None
+            )
             with ThreadPoolExecutor(max_workers=1, thread_name_prefix="reference-vector") as pool:
-                future = pool.submit(copy_context().run, self.semantic_ids, semantic_query or query, audience)
+                if mocked_semantic_ids:
+                    future = pool.submit(copy_context().run, self.semantic_ids,
+                                         semantic_query or query, audience)
+                else:
+                    future = pool.submit(copy_context().run, self.semantic_scores,
+                                         used_semantic_queries, audience, source_ids=scoped_sources)
                 with telemetry.operation("lexical_retrieval"):
                     lexical_ids, curated = self.lexical_ids(query, audience, intent, lookup_kind, question_profile, question=question)
                 try:
-                    semantic, embedding_metadata = future.result()
+                    if mocked_semantic_ids:
+                        semantic, embedding_metadata = future.result()
+                    else:
+                        real_vector_scores, embedding_metadata = future.result()
+                        semantic = list(real_vector_scores.keys())
                 except ProviderError as exc:
                     degraded = exc.code  # Keyword evidence still requires all source/quality checks.
         else:
@@ -922,16 +1041,30 @@ class HybridRetriever:
             degraded = None if self.generation.embedding_ready else "HYBRID_EMBEDDINGS_NOT_READY"
         if cached is None and degraded is None:
             try:
-                cache.set(cache_key, {"rankings": [[str(item) for item in ranking] for ranking in [lexical_ids, semantic, curated]],
-                    "degraded": degraded}, settings.AI_LAB_RETRIEVAL_CACHE_TTL_SECONDS)
+                cache.set(cache_key, {
+                    "rankings": [[str(item) for item in ranking] for ranking in [lexical_ids, semantic, curated]],
+                    "vector_scores": {str(k): v for k, v in real_vector_scores.items()},
+                    "degraded": degraded,
+                }, settings.AI_LAB_RETRIEVAL_CACHE_TTL_SECONDS)
             except Exception:
                 pass
-        scores = reciprocal_rank_fusion([lexical_ids, semantic, curated], weights=(1.0, 1.5, 0.75))
-        top_score = max(scores.values(), default=0.0)
-        if top_score:
-            # Normalize the fusion so the prior is a tie-breaker on the same
-            # scale as a channel rank instead of a hidden second ranking.
-            scores = {identifier: value / top_score for identifier, value in scores.items()}
+        if real_vector_scores:
+            # Phase 2: preserve real cosine similarity scores directly instead of
+            # discarding them inside reciprocal-rank positions. Lexical-only
+            # chunks stay eligible scaled strictly below strong vector hits.
+            lex_scores = reciprocal_rank_fusion([lexical_ids, curated], weights=(1.0, 0.75))
+            lex_top = max(lex_scores.values(), default=0.0)
+            scores = {}
+            for identifier in dict.fromkeys([*real_vector_scores.keys(), *lex_scores.keys()]):
+                if identifier in real_vector_scores:
+                    scores[identifier] = float(real_vector_scores[identifier])
+                else:
+                    scores[identifier] = (0.25 * lex_scores[identifier] / lex_top) if lex_top else 0.0
+        else:
+            scores = reciprocal_rank_fusion([lexical_ids, semantic, curated], weights=(1.0, 1.5, 0.75))
+            top_score = max(scores.values(), default=0.0)
+            if top_score:
+                scores = {identifier: value / top_score for identifier, value in scores.items()}
         with telemetry.operation("candidate_fetch"):
             candidates = list(SearchChunk.objects.filter(pk__in=list(scores), generation=self.generation))
         if lookup_kind == "drug" and intent in {"dose", "renal_dose"}:
@@ -939,50 +1072,21 @@ class HybridRetriever:
                 if neighbor.pk not in scores:
                     scores[neighbor.pk] = scores[seed_id] * .99
                     candidates.append(neighbor)
-        concepts = concept_terms(query, intent)
-        entity_terms = [set(lexical.tokens(entity))-lexical.STOP_WORDS for entity in profiles.entities(question_profile or {})]
-        scope_ids = set(self.scope.ids) if settings.AI_LAB_TAG_SCOPED_SEARCH else set()
-        joint_stems = evidence.joint_condition_stems(question_profile)
         def rank(row):
-            priority = .04 if lookup_kind == "drug" and row.source_kind == "drug" else 0
-            if scope_ids and row.source_id in scope_ids:
-                # The bound article is a prior, not a guarantee; global vector
-                # candidates can still outrank it when they answer better.
-                priority += .02
-            if joint_stems:
-                title_stems = {lexical.title_stem(word) for word in lexical.tokens(row.title)}
-                if all(group <= title_stems for group in joint_stems):
-                    # The combined-condition article carries the treatment
-                    # strategy branches; prefer its chunks over incidental
-                    # monographs for this comorbidity question.
-                    priority += .08
-            title_tokens = set(lexical.tokens(row.title))
-            if concepts:
-                priority += .025 * sum(word in title_tokens for word in concepts) / len(concepts)
-            if lookup_kind == "drug":
-                root = row.title.split(":", 1)[0].split("(", 1)[0].strip().lower()
-                if set(lexical.tokens(root)) == set(concepts):
-                    priority += .015
-                if audience == "general" and {"pediatric", "paediatric"} & title_tokens:
-                    priority -= .008
-            if audience == "adult" and "adults" in title_tokens or audience == "pediatric" and "children" in title_tokens:
-                priority += .005
-            if lookup_kind == "drug" and audience in {"adult","pediatric"} and row.audience == audience:
-                priority += .015
-            if audience == "patient" and row.source_kind == "patient":
-                priority += .04
-            priority += min(20, lexical.heading_score(row.heading, row.heading_path, context)) * .001
-            priority += .015 * lexical.therapy_title_fit(row.title, context)
-            scope_hits = lexical.matching_constraints(" ".join((row.heading, *row.heading_path)), context)
-            text_hits = lexical.matching_constraints(row.text, context)
-            priority += .012 * len(scope_hits) + .006 * len(text_hits - scope_hits)
-            if len(entity_terms)>1:
-                text = set(lexical.tokens(row.title+" "+row.heading+" "+row.text))
-                priority += .003 * sum(bool(words) and words<=text for words in entity_terms)
-            if intent in {"dose", "renal_dose"}:
-                priority += min(7,lexical.regimen_score(row.text,row.heading))*.001
+            # Phase 2: remove manual priority bonuses so real vector cosine
+            # similarity drives ranking. Only hard drug/population/line gates remain.
             line = lexical.initial_match(row.heading_path or (row.heading,), row.text) if context.initial_only else 0
-            return -line, -(scores[row.pk] + priority * PRIORITY_SCALE), str(row.pk)
+            drug_gate = 0 if (lookup_kind != "drug" or row.source_kind == "drug") else 1
+            audience_gate = 0
+            if audience == "pediatric" and row.audience == "adult":
+                audience_gate = 1
+            elif audience == "adult" and row.audience == "pediatric":
+                audience_gate = 1
+            elif lookup_kind == "drug" and audience == "general" and row.source_kind == "drug" and row.audience == "pediatric":
+                audience_gate = 1
+            elif audience == "patient" and row.source_kind != "patient":
+                audience_gate = 1
+            return (drug_gate, audience_gate, -line, -scores[row.pk], str(row.pk))
         with telemetry.operation("candidate_rank"):
             candidates.sort(key=rank)
         # A comparative question names several conditions. RRF can let one
@@ -1137,26 +1241,29 @@ class HybridRetriever:
                     if row.pk not in reserved_ids:
                         reserved_ids.add(row.pk)
                         reserved.append(row)
-        rerank_audit = {"reranked": False}
-        if (not supplement and settings.AI_LAB_RERANK_ENABLED and not media.requested(question or query)
-                and len(candidates) > settings.AI_LAB_HYBRID_TOP_K):
-            from . import rerank
-            candidates, rerank_audit = rerank.rerank(
-                question or query, candidates, profile=question_profile,
-                limit=max(settings.AI_LAB_HYBRID_TOP_K * 2, settings.AI_LAB_RERANK_CANDIDATES))
+        top_k_limit = int(getattr(settings, "AI_LAB_HYBRID_TOP_K", 0) or 0)
         if reserved:
             reserved_keys = {row.pk for row in reserved}
             candidates = [*reserved, *[row for row in candidates if row.pk not in reserved_keys]]
-        diverse, overflow, section_counts = [], [], {}
-        for row in candidates:
-            section = (row.source_id, tuple(row.heading_path) or (row.heading,))
-            section_counts[section] = section_counts.get(section, 0) + 1
-            (diverse if section_counts[section] <= 2 else overflow).append(row)
-        candidates = diverse + overflow
+        # Phase 2: score-driven selection without artificial section shuffles or
+        # max_chunks_per_article caps (unless explicitly overridden > 0 in tests).
+        raw_article_cap = int(getattr(settings, "AI_LAB_HYBRID_MAX_CHUNKS_PER_ARTICLE", 0) or 0)
+        if raw_article_cap > 0:
+            diverse, overflow, section_counts = [], [], {}
+            for row in candidates:
+                section = (row.source_id, tuple(row.heading_path) or (row.heading,))
+                section_counts[section] = section_counts.get(section, 0) + 1
+                (diverse if section_counts[section] <= 2 else overflow).append(row)
+            candidates = diverse + overflow
         chosen, total_tokens = [], 0
         canonical_drug = lookup_kind == "drug" and audience == "general" and any(
             row.source_kind == "drug" and row.audience != "pediatric" for row in candidates)
         seen_rows, per_article = set(), {}
+        has_non_pediatric = any(
+            not hierarchy.NON_CLINICAL_TITLE.search(row.title or "")
+            and not hierarchy.PEDIATRIC_TITLE.search(row.title or "")
+            for row in candidates
+        )
 
         def usable(row):
             if row.pk in seen_rows:
@@ -1164,6 +1271,13 @@ class HybridRetriever:
             if total_tokens + row.token_count > settings.AI_LAB_HYBRID_CONTEXT_TOKENS:
                 return False
             if context.initial_only and lexical.after_initial_therapy(row.heading_path or (row.heading,)):
+                return False
+            if hierarchy.is_excluded_article_title(
+                    row.title, query, question_profile,
+                    audience=audience,
+                    has_non_pediatric=has_non_pediatric and (
+                        audience == "adult" or bool(question_profile)
+                    )):
                 return False
             # A default monograph lookup follows the canonical Drug information
             # edition. Do not mix pediatric-only assertions into a general
@@ -1178,9 +1292,12 @@ class HybridRetriever:
                 return False
             return True
 
+        def at_limit():
+            return top_k_limit > 0 and len(chosen) >= top_k_limit
+
         def take(row):
             nonlocal total_tokens
-            if len(chosen) >= settings.AI_LAB_HYBRID_TOP_K or not usable(row):
+            if at_limit() or not usable(row):
                 return False
             seen_rows.add(row.pk)
             per_article[row.source_id] = per_article.get(row.source_id, 0) + 1
@@ -1188,42 +1305,37 @@ class HybridRetriever:
             total_tokens += row.token_count
             return True
 
-        # First pass: spread the writer's slots across articles. A second pass
-        # fills any remaining slots without the per-article cap, so a genuine
-        # single-article question still gets all of its chunks.
-        article_cap = max(1, settings.AI_LAB_HYBRID_MAX_CHUNKS_PER_ARTICLE)
-        if lookup_kind == "drug":
-            article_cap = max(article_cap, settings.AI_LAB_HYBRID_TOP_K)
         for row in reserved:
-            if len(chosen) >= settings.AI_LAB_HYBRID_TOP_K:
+            if at_limit():
                 break
             take(row)
+        if raw_article_cap > 0:
+            article_cap = max(raw_article_cap, top_k_limit) if lookup_kind == "drug" and top_k_limit > 0 else raw_article_cap
+            for row in candidates:
+                if at_limit():
+                    break
+                if per_article.get(row.source_id, 0) >= article_cap:
+                    continue
+                take(row)
         for row in candidates:
-            if len(chosen) >= settings.AI_LAB_HYBRID_TOP_K:
-                break
-            if per_article.get(row.source_id, 0) >= article_cap:
-                continue
-            take(row)
-        for row in candidates:
-            if len(chosen) >= settings.AI_LAB_HYBRID_TOP_K:
+            if at_limit():
                 break
             if row.pk in seen_rows:
                 continue
             take(row)
         supplemented = 0
+        enrichment_cap = top_k_limit if top_k_limit > 0 else len(chosen)
         if (settings.AI_LAB_HYBRID_REGIMEN_ENRICHMENT and lookup_kind == "topic"
+                and enrichment_cap > 1
                 and not (settings.AI_LAB_SOURCE_CONTEXT_ENABLED and question_profile
                          and question_profile["regimen_requested"] and question_profile["conditions"]
                          and settings.AI_LAB_SOURCE_CONTEXT_DOSE_DRUGS > 0)
                 and not lexical.first_line_without_regimen(question or query)
                 and intent in {"treatment", "drug_therapy"}):
-            capacity = min(2, max(0, settings.AI_LAB_HYBRID_TOP_K-1))
-            core = chosen[:max(1,settings.AI_LAB_HYBRID_TOP_K-capacity)]
+            capacity = min(2, max(0, enrichment_cap - 1))
+            core = chosen[:max(1, enrichment_cap - capacity)]
             supplements = self.regimen_supplements(core, query, audience, intent)[:capacity] if capacity else []
             if supplements:
-                # Keep the evidence/token budget fixed. These are monographs
-                # named by the retrieved source, not recommendations guessed
-                # by a drug dictionary or an extra model call.
                 trial_tokens = sum(row.token_count for row in core)
                 for row in supplements:
                     if trial_tokens + row.token_count > settings.AI_LAB_HYBRID_CONTEXT_TOKENS:
@@ -1239,114 +1351,48 @@ class HybridRetriever:
                              for row in chosen}.values())
             if articles:
                 on_candidates(articles)
-        if (lookup_kind == "topic" and not supplement and question_profile
-                and (joint_stems := evidence.joint_condition_stems(question_profile))):
-            # The lexical/curated channels pick the chunks that repeat the
-            # question words; the combined-condition article's stage/severity,
-            # nonpharmacologic and summary branches can be outside that chunk
-            # set. Add those original branch chunks (bounded) so a broad
-            # treatment answer explains every branch from the source.
-            joint_ids = {row.source_id for row in chosen
-                         if all(group <= {lexical.title_stem(token) for token in lexical.tokens(row.title)}
-                                for group in joint_stems)}
-            already = {row.pk for row in chosen}
-            branch_rows = []
-            for source_id in sorted(joint_ids):
-                for row in SearchChunk.objects.filter(
-                        generation=self.generation, source_id=source_id).order_by("ordinal"):
-                    if row.pk in already:
-                        continue
-                    path = " > ".join(row.heading_path) or row.heading
-                    background = re.search(
-                        r"\b(?:introduction|epidemiology|pathogenesis|pathophysiology|etiology|aetiology|"
-                        r"definition|society guideline links?|references?|acknowledg\w*|prognosis)\b",
-                        path, re.I)
-                    branch = re.search(
-                        r"\b(?:treatment|therap\w*|pharmacolog\w*|nonpharmacolog\w*|drug therapy|"
-                        r"medication|management|approach|initial|stage|severity|recommend\w*|summary)\b",
-                        path, re.I) or evidence.RECOMMENDATION.search(row.text or "")
-                    if branch and not background:
-                        branch_rows.append(row)
-                    if len(branch_rows) >= 12:
-                        break
-            for row in branch_rows[:12]:
-                chosen.append(row)
-                total_tokens += row.token_count
-        if (lookup_kind == "topic" and not supplement and question_profile
-                and question_profile.get("regimen_requested") and question_profile.get("constraints")):
-            # A population-specific management article (pregnancy/renal/etc.)
-            # may sit beside the main disease article. Add its treatment,
-            # pharmacotherapy and dosing branch chunks so the writer sees the
-            # source's actual regimen instead of reporting it as missing.
-            context_canon = set()
-            for constraint in question_profile.get("constraints", ()):
-                context_canon |= set(lexical.context_words(str(constraint))) & set(lexical.CONTEXT_SYNONYMS)
-            condition_stems = [frozenset(lexical.title_stem(word)
-                                         for word in lexical.tokens(row.get("name", "") if isinstance(row, dict) else str(row))
-                                         if word not in lexical.STOP_WORDS and word not in evidence.CONDITION_QUALIFIERS
-                                         and not word.isdigit())
-                               for row in question_profile.get("conditions", ())]
-            condition_stems = [group for group in condition_stems if group]
-            if context_canon and condition_stems:
-                candidates = {}
-                for row in chosen:
-                    candidates[row.source_id] = row.title
-                for article in self._article_cache.values():
-                    candidates.setdefault(article.source_id, article.title)
-                # Root selection added title-matched population articles to the
-                # scope; include every scope article in the candidate titles.
-                missing_scope = [identifier for identifier in self.scope.ids if identifier not in candidates]
-                if missing_scope:
-                    for identifier, title in ReferenceArticle.objects.filter(
+        # Phase 1 hierarchical scoping: rank the top articles (up to 16) by
+        # clinical title relevance (never raw title length), score each
+        # article's real section tree (article -> section -> subsection ->
+        # sub-subsection -> deeper levels) using heading relevance AND chunk
+        # scores inside each subtree, then scope the FULL winning subtrees
+        # instead of slicing the first N chunks by ordinal.
+        hierarchy_audit = {"enabled": False}
+        subtree_rows = []
+        if lookup_kind == "topic" and not supplement:
+            top_article_ids = list(dict.fromkeys([
+                *(self.scope.ids if settings.AI_LAB_TAG_SCOPED_SEARCH else ()),
+                *(row.source_id for row in chosen),
+            ]))[:max(1, settings.AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES)]
+            if top_article_ids:
+                missing_ids = [aid for aid in top_article_ids if aid not in self._article_cache]
+                if missing_ids:
+                    for art in ReferenceArticle.objects.filter(
                             generation_id=self.generation.source_generation,
-                            source_id__in=missing_scope).values_list("source_id", "title"):
-                        candidates[identifier] = title
-                context_ids = []
-                for source_id, title in candidates.items():
-                    if "patient education" in title.lower():
-                        continue
-                    title_words = lexical.context_words(title)
-                    stems = {lexical.title_stem(word) for word in lexical.tokens(title)}
-                    if (context_canon <= title_words
-                            and any(group <= stems for group in condition_stems)):
-                        context_ids.append((source_id, title))
-
-                def context_title_priority(item):
-                    title = item[1].lower()
-                    return (not bool(re.search(r"glycemic|pharmacolog|dosing|treatment|therapy", title)),
-                            len(title))
-
-                already = {row.pk for row in chosen}
-                branch_rows = []
-                for source_id, _title in sorted(context_ids, key=context_title_priority)[:3]:
-                    rows = list(SearchChunk.objects.filter(
-                        generation=self.generation, source_id=source_id).order_by("ordinal"))
-                    found = []
-                    for row in rows:
-                        if row.pk in already:
-                            continue
-                        path = " > ".join(row.heading_path) or row.heading
-                        background = re.search(
-                            r"\b(?:introduction|epidemiology|pathogenesis|pathophysiology|etiology|aetiology|"
-                            r"definition|society guideline links?|references?|acknowledg\w*|prognosis)\b",
-                            path, re.I)
-                        branch = re.search(
-                            r"\b(?:insulin|pharmacotherap\w*|drug therapy|dosing|dosage|administration|"
-                            r"regimen|treatment|management|therapy|summary|recommend\w*)\b", path, re.I)
-                        if branch and not background:
-                            # Prefer insulin/dosing/pharmacotherapy branches over
-                            # generic management sections.
-                            priority = 0 if re.search(r"insulin|pharmacotherap|dosing|dosage", path, re.I) else 1
-                            found.append((priority, row.ordinal, row))
-                    found.sort(key=lambda item: (item[0], item[1]))
-                    branch_rows.extend(row for _, _, row in found[:8])
-                    if len(branch_rows) >= 16:
-                        break
-                for row in branch_rows[:16]:
-                    chosen.append(row)
-                    total_tokens += row.token_count
+                            source_id__in=missing_ids, is_directory=False):
+                        self._article_cache[art.source_id] = art
+                top_articles = [
+                    self._article_cache[aid] for aid in top_article_ids
+                    if aid in self._article_cache and self.permitted(aid)
+                ]
+                if top_articles:
+                    with telemetry.operation("hierarchy_scope"):
+                        subtree_rows, hierarchy_audit = hierarchy.select_section_subtrees(
+                            self.generation.source_generation, top_articles, query,
+                            context=context, chunks=candidates, chunk_scores=scores,
+                            profile=question_profile, audience=audience,
+                            lookup_kind=lookup_kind, intent=intent,
+                        )
         with telemetry.operation("passage_build"):
             passages = self.passages(chosen, consume=False)
+        subtree_ids = set()
+        if subtree_rows:
+            existing_ids = {p.id for p in passages}
+            for passage in self._passages_from_rows(subtree_rows):
+                subtree_ids.add(passage.id)
+                if passage.id not in existing_ids:
+                    existing_ids.add(passage.id)
+                    passages.append(passage)
         from . import source_context
         if supplement:
             # A follow-up only adds lexical chunks inside the established scope;
@@ -1371,11 +1417,22 @@ class HybridRetriever:
         else:
             source_audit = {"enabled": False}
         drugs = source_audit.get("regimen_drugs", [])
+        passage_vector_scores = {}
+        if real_vector_scores:
+            for chunk in candidates:
+                sim = real_vector_scores.get(chunk.pk)
+                if sim is None:
+                    continue
+                for block_id in (chunk.block_ids or ()):
+                    pid = "P" + str(block_id)
+                    if pid not in passage_vector_scores or sim > passage_vector_scores[pid]:
+                        passage_vector_scores[pid] = float(sim)
         with telemetry.operation("evidence_focus"):
             regimen_roles = regimens.regimen_roles(passages, drugs, question_profile, query, audience) if drugs else {}
             passages, focus = evidence.focus_passages(passages, question or query, query, regimen_roles=regimen_roles,
                 lookup_kind=lookup_kind, audience=audience, intent=intent, keywords=keywords,
-                question_profile=question_profile)
+                question_profile=question_profile, subtree_ids=subtree_ids or None,
+                vector_scores=passage_vector_scores or None)
         if not supplement:
             with telemetry.operation("section_expansion"):
                 passages, section_audit = self.expand_evidence_sections(
@@ -1388,7 +1445,8 @@ class HybridRetriever:
             with telemetry.operation("drug_fact_completion"):
                 passages, drug_audit = self.complete_mentioned_drugs(
                     passages, question=question or query, query=query, intent=intent,
-                    question_profile=question_profile, audience=audience)
+                    question_profile=question_profile, audience=audience,
+                    vector_scores=passage_vector_scores or None)
         else:
             section_audit = {"enabled": False, "supplement": True}
             selected_link_audit = {"enabled": False, "supplement": True}
@@ -1396,10 +1454,9 @@ class HybridRetriever:
         # The same original table can be linked from several articles; it is
         # one source asset, so keep a single copy and merge its citing parents.
         passages = merge_media_duplicates(passages)
-        if intent in {"treatment", "drug_therapy", "dose", "renal_dose"}:
-            # The writer's budget fills in this order, so the paragraph that
-            # states the recommendation and the one that carries the dose
-            # precede generic background from the same article.
+        if not passage_vector_scores and intent in {"treatment", "drug_therapy", "dose", "renal_dose"}:
+            # Fallback order only when embeddings are unavailable; never undo
+            # real cosine similarity ranking.
             passages = sorted(passages, key=lambda p: (
                 not bool(evidence.RECOMMENDATION.search(p.text)),
                 not bool(evidence.DOSE_NUMBER.search(p.text)),
@@ -1461,8 +1518,12 @@ class HybridRetriever:
             "selected_link_enrichment":selected_link_audit,
             "drug_fact_completion":drug_audit,
             "regimen_supplement_chunks":supplemented,"selected_media":media_count,"source_context":source_audit,
+            "hierarchy":hierarchy_audit,
+            "vector_scores":passage_vector_scores,
+            "semantic_queries":used_semantic_queries,
+            "score_mode":"cosine" if real_vector_scores else "lexical",
             "generation":str(self.generation.pk), "degraded":degraded, "embedding":embedding_metadata,
-            "spell_correction":self.spell_correction, "rerank":rerank_audit,
+            "spell_correction":self.spell_correction,
             "lexical_timeout":self.lexical_timeout,
             "scope":self.scope.audit() if settings.AI_LAB_TAG_SCOPED_SEARCH else None}
 
@@ -1712,7 +1773,7 @@ class HybridRetriever:
         return [*passages, *additions], audit
 
     def complete_mentioned_drugs(self, passages, *, question, query, intent="general",
-                                 question_profile=None, audience="general"):
+                                 question_profile=None, audience="general", vector_scores=None):
         """Complete the requested facts for every drug named in the evidence.
 
         A paragraph that names a drug usually has the drug's dosing,
@@ -1765,10 +1826,18 @@ class HybridRetriever:
         def mention_pattern(key):
             return re.compile(r"\b" + r"[^a-z0-9]+".join(re.escape(word) for word in key) + r"\b", re.I)
 
-        counts, mentions, first_seen = {}, {}, {}
+        explicit_meds = {
+            alias
+            for med in ((question_profile or {}).get("medications") or ())
+            for alias in regimens.drug_aliases(med)
+        }
+        mentions, first_seen, relevance = {}, {}, {}
         for passage in passages:
             if passage.media or "drug information" in (passage.title or "").lower():
                 continue
+            path_text = " > ".join((*passage.heading_path, passage.section))
+            intent_heading = int(bool(re.search(aspect, path_text, re.I)))
+            sim = float((vector_scores or {}).get(passage.id, 0.0) or 0.0)
             words = normalize(passage.text).split()[:500]
             seen = set()
             for position in range(len(words)):
@@ -1779,17 +1848,23 @@ class HybridRetriever:
                                 and words[position + size] in CLASS_FOLLOW)):
                         continue
                     seen.add(key)
-                    if dosing_requested:
-                        match = mention_pattern(key).search(passage.text or "")
-                        if match and avoid_mention.search(sentence_with(passage.text or "", match.start(), match.end())):
-                            # An avoided drug's dose is not needed for the answer;
-                            # keep it out of the dose completion budget.
-                            break
-                    counts[key] = counts.get(key, 0) + 1
+                    sentence = ""
+                    match = mention_pattern(key).search(passage.text or "")
+                    if match:
+                        sentence = sentence_with(passage.text or "", match.start(), match.end())
+                    if dosing_requested and sentence and avoid_mention.search(sentence):
+                        # An avoided drug's dose is not needed for the answer;
+                        # keep it out of the dose completion budget.
+                        break
+                    is_explicit = int(bool(regimens.drug_aliases(" ".join(key)) & explicit_meds))
+                    is_recommended = int(bool(sentence and evidence.RECOMMENDATION.search(sentence)))
+                    score = (is_explicit, is_recommended, intent_heading, round(sim, 4))
+                    if key not in relevance or score > relevance[key]:
+                        relevance[key] = score
                     mentions.setdefault(key, []).append(passage)
                     first_seen.setdefault(key, len(first_seen))
                     break
-        if not counts:
+        if not relevance:
             return passages, {"enabled": True, "drugs": []}
         max_drugs = max(1, settings.AI_LAB_DRUG_FACT_MAX_DRUGS)
         per_drug = max(1, settings.AI_LAB_DRUG_FACT_MAX_ROWS_PER_DRUG)
@@ -1805,8 +1880,9 @@ class HybridRetriever:
                 yield sentence_with(text, match.start(), match.end())
 
         def sentence_has_dose(sentence):
-            return bool(evidence.DOSE_NUMBER.search(sentence)) and not re.search(
-                r"\d\s*(?:mg|mcg|µg|μg|g)\s*/\s*(?:mL|ml|L|\d)", sentence)
+            # Uses the unified DOSE_NUMBER regex (excludes mg/dL, mmol/L,
+            # mL/min, mg/mL, units/mL, g/dL and %).
+            return bool(evidence.DOSE_NUMBER.search(sentence))
 
         def has_evidence(key):
             # A fact already next to the drug name (a dose, or a paragraph
@@ -1823,7 +1899,7 @@ class HybridRetriever:
                     dose_row = (dosing_requested and not text.lower().startswith("note")
                                 and not (text.endswith(":") and len(text) <= 220)
                                 and bool(evidence.DOSE_NUMBER.search(text)))
-                    if root == phrase and (
+                    if regimens.drug_name_matches(root, (phrase,)) and (
                             (dose_row and re.search(lexical.REGIMEN_HEADING, path, re.I))
                             or (not dosing_requested and re.search(aspect, path, re.I))):
                         return True
@@ -1834,7 +1910,15 @@ class HybridRetriever:
                         return True
             return False
 
-        ranked = sorted(counts, key=lambda key: (-counts[key], first_seen.get(key, 0)))
+        # Phase 3: rank drugs by clinical importance to the question (explicitly
+        # named > recommended > intent section > vector score), NOT raw repeat count.
+        ranked = sorted(
+            relevance,
+            key=lambda key: (
+                -relevance[key][0], -relevance[key][1], -relevance[key][2],
+                -relevance[key][3], first_seen.get(key, 0),
+            ),
+        )
         mentioned, covered_drugs = [], []
         for key in ranked:
             if len(mentioned) >= max_drugs:

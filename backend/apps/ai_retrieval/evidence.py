@@ -23,7 +23,7 @@ GENERIC_CONDITION_WORDS = frozenset({
     "acute", "chronic", "severe", "mild", "disease", "disorder", "syndrome", "infection",
     "adult", "adults", "children", "child", "pediatric", "paediatric",
 })
-DOSE_NUMBER = re.compile(r"\d\s*(?:mg|mcg|µg|μg|micrograms?|milligrams?|grams?|g|mL|mEq|IU|units?)\b", re.I)
+DOSE_NUMBER = re.compile(lexical.DOSE_NUMBER_PATTERN, re.I)
 DURATION = re.compile(r"\bduration\b|\bcontinue (?:therapy|treatment)\b|\bfor (?:\d+|one|two|three|four|six|eight|twelve) (?:days?|weeks?|months?)\b", re.I)
 RESTRICTION = re.compile(r"\b(?:avoid|contraindicat\w*|restrict\w*|caution|must not|should not|do not|not recommended|unless|except)\b", re.I)
 QUALIFIER = re.compile(RESTRICTION.pattern + r"|\b(?:monitor\w*|maximum|titrate|titration)\b", re.I)
@@ -76,23 +76,29 @@ def condition_core_stems(question_profile):
     return result
 
 
-def joint_condition_stems(question_profile):
-    """Named conditions of a multi-condition treatment question (comorbidity
-    management, not a comparison or differential). Articles whose titles name
-    all of them are the primary sources for a combined answer."""
+def modifier_condition_stems(question_profile):
+    """Secondary/comorbid conditions treated as clinical modifiers, never primary
+    article overrides (e.g. hyperlipidemia in a pregnant diabetic patient)."""
     if not question_profile:
-        return []
-    objectives = set(question_profile.get("objectives") or ())
-    if question_profile.get("kind") in {"comparison", "drug_interaction"}:
-        return []
-    if objectives & {"diagnosis", "differential", "comparison", "emergency_care"}:
-        return []
-    if not objectives & {"treatment", "drug_therapy", "dose", "renal_dose"}:
         return []
     groups = condition_groups(question_profile)
     if len(groups) < 2:
         return []
-    return condition_core_stems(question_profile)
+    qualifiers = CONDITION_QUALIFIERS
+    result = []
+    for group in groups[1:]:
+        core = frozenset(lexical.title_stem(word) for word in group
+                         if word not in qualifiers and not word.isdigit())
+        if core:
+            result.append(core)
+    return result
+
+
+def joint_condition_stems(question_profile):
+    """Comorbid conditions are now treated as modifiers rather than forcing a
+    joint-condition article to displace the primary condition/population scope.
+    Retained returning ``[]`` so existing callers degrade safely."""
+    return []
 
 
 def joint_article_ids(passages, stems):
@@ -103,27 +109,28 @@ def joint_article_ids(passages, stems):
             if passage.article_id and all(group <= title_stems(passage) for group in stems)}
 
 
-def context_article_ids(passages, question_profile):
+def context_article_ids(passages, question_profile, *, query="", intent="general"):
     """Articles whose title names a named condition and the requested context
-    (pregnancy/renal/pediatric/…), excluding patient-education handouts."""
+    (pregnancy/renal/pediatric/…), excluding patient-education handouts and
+    unrequested acute-complication titles (e.g. DKA for general diabetes care)."""
     if not question_profile or not question_profile.get("constraints"):
         return set()
     from apps.ai_lab import lexical
+    from . import hierarchy, regimens
     canon = set()
     for constraint in question_profile.get("constraints", ()):
         canon |= set(lexical.context_words(str(constraint))) & set(lexical.CONTEXT_SYNONYMS)
-    condition_stems = []
-    for row in question_profile.get("conditions", ()):
-        name = row.get("name", "") if isinstance(row, dict) else str(row)
-        if isinstance(row, dict) and row.get("status") == "excluded":
-            continue
-        group = frozenset(lexical.title_stem(word) for word in lexical.tokens(name)
-                          if word not in lexical.STOP_WORDS and word not in CONDITION_QUALIFIERS
-                          and not word.isdigit())
-        if group:
-            condition_stems.append(group)
-    if not canon or not condition_stems:
+    conditions = [
+        str(row.get("name", "") if isinstance(row, dict) else row)
+        for row in question_profile.get("conditions", ())
+        if not (isinstance(row, dict) and row.get("status") == "excluded")
+    ]
+    conditions = [name for name in conditions if name.strip()]
+    if not canon or not conditions:
         return set()
+    effective_intent = intent if intent != "general" else (
+        (question_profile.get("objectives") or ["general"])[0]
+    )
     found = set()
     seen_titles = {}
     for passage in passages:
@@ -135,8 +142,10 @@ def context_article_ids(passages, question_profile):
         seen_titles[passage.article_id] = title
         if "patient education" in title.lower():
             continue
-        stems = title_stems(passage)
-        if canon <= lexical.context_words(title) and any(group <= stems for group in condition_stems):
+        if hierarchy.unwanted_title_penalty(title, query, question_profile, intent=effective_intent) > 0:
+            continue
+        if canon <= lexical.context_words(title) and any(
+                regimens.condition_matches(cond, title) for cond in conditions):
             found.add(passage.article_id)
     return found
 
@@ -216,7 +225,7 @@ def seed_passages(passages, question, query, *, lookup_kind="topic", audience="g
     context = lexical.search_context(question or query, [query], lookup_kind=lookup_kind,
         audience=audience, intent=intent, keywords=keywords, question_profile=question_profile)
     joint_ids = joint_article_ids(passages, joint_condition_stems(question_profile))
-    context_ids = context_article_ids(passages, question_profile)
+    context_ids = context_article_ids(passages, question_profile, query=query, intent=intent)
     rows = []
     for position, passage in enumerate(passages):
         if passage.media:
@@ -242,11 +251,13 @@ def seed_passages(passages, question, query, *, lookup_kind="topic", audience="g
     return chosen
 
 
-def focus_passages(passages, question, query, *, lookup_kind="topic", audience="general", intent="general", keywords=(), question_profile=None, regimen_roles=None):
+def focus_passages(passages, question, query, *, lookup_kind="topic", audience="general", intent="general", keywords=(), question_profile=None, regimen_roles=None, subtree_ids=None, vector_scores=None):
     """Rank relevance, retain required roles and prune whole original paragraphs.
 
-    The passage target is soft: required treatment details and attached source
-    qualifications may exceed it.
+    When real ``vector_scores`` ({passage.id: cosine_similarity}) are supplied,
+    ranking and selection are vector-driven without arbitrary count caps or
+    manual regex bonuses overriding semantic similarity. Winning hierarchical
+    ``subtree_ids`` and attached source qualifications are always preserved.
     No sentence, dose, negation, source label or anchor is rewritten.
     """
     before_tokens = sum(token_count(passage.text) for passage in passages)
@@ -256,6 +267,45 @@ def focus_passages(passages, question, query, *, lookup_kind="topic", audience="
                           "selected_text_tokens": before_tokens, "duplicate_passages": 0, "off_scope_passages": 0}
     context = lexical.search_context(question, [query], lookup_kind=lookup_kind,
         audience=audience, intent=intent, keywords=keywords, question_profile=question_profile)
+    # Vector-driven path (Phase 2): rank purely by real cosine similarity while
+    # respecting duplicates, initial_only, full winning subtrees, and context links.
+    if vector_scores and any(float(vector_scores.get(p.id, 0.0) or 0.0) > 0 for p in passages):
+        seen, duplicates, off_scope, kept = set(), 0, 0, []
+        for position, passage in enumerate(passages):
+            identity = _identity(passage)
+            if identity in seen:
+                duplicates += 1
+                continue
+            seen.add(identity)
+            if context.initial_only and lexical.after_initial_therapy(passage.heading_path or (passage.section,)):
+                off_scope += 1
+                continue
+            sim = float(vector_scores.get(passage.id, 0.0) or 0.0)
+            kept.append((sim, position, passage))
+        kept.sort(key=lambda row: (-row[0], row[1]))
+        min_sim = float(getattr(settings, "AI_LAB_HYBRID_MIN_SIMILARITY", 0.0) or 0.0)
+        best_sim = max((row[0] for row in kept), default=0.0)
+        # Relative threshold (Phase 5 item و-۲): keeps focus meaningful across
+        # embedding profiles/distributions instead of a flat 0.25 floor.
+        threshold = max(min_sim, best_sim * 0.7) if best_sim > 0.0 else min_sim
+        selected = set()
+        for sim, _pos, passage in kept:
+            if (subtree_ids and passage.id in subtree_ids) or passage.media:
+                selected.add(passage.id)
+            elif sim >= threshold or best_sim <= 0.0:
+                selected.add(passage.id)
+        if not selected and kept:
+            selected.add(kept[0][2].id)
+        focused = retain_with_context([row[2] for row in kept], selected)
+        after_tokens = sum(token_count(passage.text) for passage in focused)
+        return focused, {
+            "version": FOCUS_VERSION, "enabled": True, "mode": "vector",
+            "similarity_threshold": round(threshold, 4),
+            "input_passages": len(passages), "selected_passages": len(focused),
+            "target_passages": len(focused), "enumerative": lexical.enumerative(question, query, question_profile),
+            "input_text_tokens": before_tokens, "selected_text_tokens": after_tokens,
+            "duplicate_passages": duplicates, "off_scope_passages": off_scope,
+        }
     if "adverse_effects" in context.intents and re.search(r"\b(?:important|major|serious|significant)\b", query, re.I):
         context = replace(context, aspects=tuple(dict.fromkeys([*context.aspects, "important"])))
     therapy_intents = {"treatment", "drug_therapy", "dose", "renal_dose"}
@@ -275,7 +325,7 @@ def focus_passages(passages, question, query, *, lookup_kind="topic", audience="
     group_stems = condition_stems(groups)
     joint_stems = joint_condition_stems(question_profile)
     joint_ids = joint_article_ids(passages, joint_stems)
-    context_ids = context_article_ids(passages, question_profile)
+    context_ids = context_article_ids(passages, question_profile, query=query, intent=intent)
     diagnostic_only = bool({"diagnosis", "differential"} & specific) and not therapy
 
     rows, seen, duplicates, off_scope = [], set(), 0, 0
@@ -536,6 +586,12 @@ def focus_passages(passages, question, query, *, lookup_kind="topic", audience="
         # indication block) is part of the answer, not optional background: keep
         # the linked evidence of the selected paragraphs within a bounded cap.
         linked_cap = max(0, settings.AI_LAB_HYBRID_EVIDENCE_LINKED_PASSAGES)
+        if subtree_ids:
+            # Winning hierarchical section subtrees are intentionally scoped in
+            # full (all nested subsections and paragraphs); do not drop them here.
+            for passage, _, _, _ in rows:
+                if passage.id in subtree_ids:
+                    selected.add(passage.id)
         if linked_cap:
             parents = set(selected)
             linked = 0

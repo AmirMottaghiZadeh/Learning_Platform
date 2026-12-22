@@ -156,8 +156,6 @@ class Command(BaseCommand):
             "candidates": settings.AI_LAB_HYBRID_CANDIDATES,
             "context_tokens": settings.AI_LAB_HYBRID_CONTEXT_TOKENS,
             "max_search_rounds": settings.AI_LAB_HYBRID_MAX_SEARCH_ROUNDS,
-            "rerank_enabled": settings.AI_LAB_RERANK_ENABLED,
-            "rerank_candidates": settings.AI_LAB_RERANK_CANDIDATES,
             "verify_enabled": settings.AI_LAB_VERIFY_ENABLED,
             "verify_mode": settings.AI_LAB_VERIFY_MODE,
             "source_context_enabled": settings.AI_LAB_SOURCE_CONTEXT_ENABLED,
@@ -248,9 +246,9 @@ class Command(BaseCommand):
         return query, profile, arguments, retrieval_question
 
     def _plan(self, question):
-        """Mirror structured_agent.answer_scoped's planning step, without caching."""
+        """Mirror hybrid_agent.answer_hybrid's planning step, without caching."""
         from apps.ai_lab import lexical, monographs, persian, question_profile
-        from apps.ai_lab.structured_agent import PLAN_PROMPT
+        from apps.ai_lab.hybrid_agent import AGENT_PROMPT
         from apps.ai_lab.streaming import stream_chat
 
         history = []
@@ -258,7 +256,7 @@ class Command(BaseCommand):
         tool = {**hybrid_agent.SEARCH_TOOL, "function": {**hybrid_agent.SEARCH_TOOL["function"], "parameters": {
             **hybrid_agent.SEARCH_TOOL["function"]["parameters"], "required": ["query", "question_profile"]}}}
         with telemetry.operation("planning"):
-            plan, _ = stream_chat([{"role": "system", "content": PLAN_PROMPT},
+            plan, _ = stream_chat([{"role": "system", "content": AGENT_PROMPT},
                                    {"role": "user", "content": json.dumps({
                                        "question": question, "history": history,
                                        "recognized_entities": analysis.get("subjects", []),
@@ -502,7 +500,7 @@ class Command(BaseCommand):
                           f"tagged={audit.get('tagging_candidates')} -> chunks={audit.get('selected_chunks')} "
                           f"passages={audit.get('selected_passages')} tokens={audit.get('context_tokens')}")
         self.stdout.write(f"  embedding={audit.get('embedding')}; spell={audit.get('spell_correction')!r}; "
-                          f"rerank={audit.get('rerank')}")
+                          f"score_mode={audit.get('score_mode')}")
         for name, stats in sorted(operations.items(), key=lambda item: -item[1]["elapsed_ms"]):
             self.stdout.write(f"    stage {name:<18} {stats['elapsed_ms']:>9.1f} ms  x{stats['count']}"
                               f"{'  FAILED' if stats['failed'] else ''}")
@@ -568,7 +566,7 @@ class Command(BaseCommand):
                     "queries": part.get("queries"),
                     "searches": [{key: audit.get(key) for key in
                                   ("engine", "lexical_candidates", "semantic_candidates", "tagging_candidates",
-                                   "selected_passages", "context_tokens", "degraded", "embedding", "rerank")}
+                                   "selected_passages", "context_tokens", "degraded", "embedding", "score_mode")}
                                  for audit in (part.get("retrieval") or {}).get("searches", [])]})
         self.stdout.write(f"  wall {report['answer']['wall_ms']} ms; outcome={snapshot['outcome']}; error={error}")
         self.stdout.write(f"  provider requests={snapshot['provider_requests']}; "

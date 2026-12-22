@@ -10,11 +10,12 @@ from . import lexical, monographs, persian, question_profile, telemetry
 from .provider import ProviderError
 from .transport_pool import pooled
 from .streaming import stream_chat
-from apps.ai_retrieval import media
+from apps.ai_retrieval import evidence as retrieval_evidence, media, regimens
 from apps.ai_retrieval.chunking import token_count
 from apps.ai_retrieval.retrieval import HybridRetriever
 from apps.ai_retrieval.evidence import retain_with_context
 from apps.ai_retrieval.query_terms import question_key
+from apps.uptodate.search_catalog import normalize
 
 SEARCH_TOOL = {"type":"function","function":{"name":"search_references",
     "description":"Search ONLY indexed UpToDate paragraphs and, for media requests, tables/figure captions. Returns original source IDs and text. Use a focused English medical query.",
@@ -72,18 +73,26 @@ Keep the recommendation, its regimen and necessary restrictions; discard unrelat
 The newest tool result contains ALL current evidence. Earlier tool results are superseded; cite only the newest result's source IDs.
 When the question requests drug dosing or a complete regimen, find both the recommendation and the regimen of the SAME recommended drug:
 its dose, route, frequency, and source-stated duration, titration, maximum, monitoring and important restrictions.
+Always report exact doses, routes, schedules and titration documented in ANY supplied paragraph or linked monograph.
+If a supplied monograph documents a general adult dose and a special-population (e.g. pregnancy) dose is not separately quantified, report that adult dose clearly labeled as «دوز بزرگسالان در مونوگراف» AND explicitly state that the pregnancy/population-specific dose is not separately specified in the returned sources; NEVER claim "no dose is provided" while a monograph dose appears in the evidence. A general adult dose and a separate pregnancy recommendation do not establish a pregnancy-specific dose.
+When the question names secondary or comorbid conditions (e.g. hyperlipidemia alongside diabetes in pregnancy), prioritize the primary condition and target population first, and treat secondary conditions as modifiers strictly from what the returned sources state.
 A medication discovered in a returned source may be used in a complementary query to find its missing regimen/safety details.
 Tool evidence may include nearby source paragraphs, explicit section references, linked monographs and original tables.
 Read the available connected evidence before requesting another global search. linked_from describes a literal source relationship,
 not a treatment recommendation: respect the parent paragraph's preference, comparison, negation and population.
 Do not ask for a patient's exact age for a general reference lookup. Do not substitute another population or a later-line regimen.
 Stop requesting searches when evidence is sufficient. Never repeat the same query or continue cataloguing irrelevant articles.
-Then write ONE concise but clinically sufficient Persian answer. English generic drug names may appear in parentheses.
+Then write ONE concise but clinically sufficient Persian answer. Write every drug name consistently in Latin letters exactly as in the evidence (for example benazepril, amlodipine); never split a drug name between Persian and Latin characters and never insert bidi or control characters inside a word. If a Persian name is useful, put the full Latin name first and the Persian transliteration in parentheses.
 For a clinical scenario, answer the requested decision and show how the source applies to the stated case.
 For urgent prehospital questions, put immediate source-supported actions before background or routine drug dosing.
 Separate what is appropriate for a conscious/stable patient from what applies to the stated scenario.
 If critical observations are unknown, state source-supported conditional actions explicitly; do not assume arrest, normal breathing, safe swallowing or stable blood pressure.
 For diagnosis/differential, give source-supported possibilities and discriminating evaluation without presenting a tentative diagnosis as confirmed.
+When the question compares conditions or asks for a differential diagnosis, write a comprehensive answer, not a brief summary, and cover EVERY named condition. Organize it condition-by-condition with a clear Persian bold label for each named condition (or an explicit comparison section plus per-condition detail). For each condition give its characteristic clinical features and presentation, how it is distinguished from the other named conditions in the supplied evidence, and the relevant diagnostic findings, tests, or criteria. Cite each point with [P#], and do not merge all conditions into a few generic sentences or answer only the first condition.
+For a broad, general treatment or drug therapy question (how a condition is treated, drug therapy of a condition) when no specific stage/severity or patient details are given, DO NOT ask for more patient details and DO NOT reply that the answer cannot be determined. Assume the source's general population and explain EVERY clinically distinct branch the supplied evidence documents conditionally — for example by disease stage/severity, presence of kidney disease or albuminuria, comorbidities, special populations, and contraindications. Write each branch out rather than listing only general statements. Name every recommended drug or drug class the evidence gives and include its documented dose, route and schedule when evidence supplies them. Cover all relevant branches in the supplied batch, not just one.
+For a pregnancy, renal, pediatric or other special-population question, use the linked population-specific management paragraphs and monographs in the supplied evidence. Give their documented drug choice, dosing, route and schedule; never say a dose is not specified while a supplied paragraph or linked monograph documents it.
+For any substantive Persian answer, structure it hierarchically from general to specific: begin with a concise **نتیجهٔ کلی:** summary paragraph, then bold-labelled sections for the next level such as **گزینه‌های دارویی:**, **دوز و نحوه مصرف:** and **ملاحظات و محدودیت‌ها:**, and finally any exceptions or caveats. Use only **bold** labels (never Markdown # headings, tables or HTML). Keep each paragraph tied to its own [P#] citation(s).
+When the question asks for all, every, list or complete items (تمام، همه، فهرست، لیست), enumerate EVERY item the supplied evidence documents, grouped as the source groups them; never shorten with «...», «مانند» or skip items. Use every supplied paragraph of a listed section that contributes an item, and cite each item's paragraph.
 For interactions/drug-disease safety, explain the requested relationship and source-stated management/restrictions for those exact entities.
 Do not ask for extra demographics that do not prevent a reference answer. If a patient-specific dose depends on missing weight/renal data, report that limit and only the source-supported general regimen.
 Start a therapy answer with the actual recommended treatment and its line/preference, then the regimen and critical restrictions.
@@ -294,11 +303,209 @@ def _claims(text, passages):
     return result, uncited
 
 
+TREATMENT_PRESENT = re.compile(
+    r"\bwe (?:recommend|suggest|prefer|use)\b|\b(?:first|second)[- ]line\b|\btreatment of choice\b|"
+    r"\b(?:is|are) (?:recommended|indicated|used|preferred)\b|\b(?:options?|alternatives?) (?:are|include)\b|"
+    r"\b(?:can|should|may) be (?:used|given|started|treated)\b|\b(?:administer|initiate|prescribe)\b|"
+    r"\bpreferred\b|\bmedication of choice\b", re.I)
+
+FACET_FA = {
+    "treatment": "درمان", "drug_therapy": "دارودرمانی", "dose": "دوز", "renal_dose": "دوز کلیوی",
+    "pregnancy": "بارداری", "nonpregnant": "جمعیت غیرباردار", "contraindications": "منع مصرف",
+    "monitoring": "پایش", "diagnosis": "تشخیص", "differential": "تشخیص افتراقی",
+    "initial_treatment": "درمان خط اول", "general": "مرور کلی", "emergency_care": "اقدام اورژانسی",
+    "adverse_effects": "عوارض", "interaction": "تداخل", "prevention": "پیشگیری", "comparison": "مقایسه",
+}
+
+
+def missing_fa(missing):
+    return "، ".join(FACET_FA.get(name, name) for name in missing)
+
+
+def dose_line(text):
+    """A real drug dose with a route, interval or duration — never lab targets/concentrations."""
+    return bool(retrieval_evidence.DOSE_NUMBER.search(text)
+                and (regimens.INTERVAL.search(text) or regimens.ROUTE.search(text)
+                     or regimens.DURATION.search(text))
+                and not regimens.CONCENTRATION.search(text))
+
+
+def missing_facets(passages, profile, query="", *, drugs=(), audience="general", regimen_roles=None, question=""):
+    """Retrieval hints only. Presence is never clinical verification or sufficient=true."""
+    text = " ".join(p.text + " " + p.section for p in passages)
+    missing = []
+    for objective in profile["objectives"]:
+        pattern = lexical.INTENTS[objective][1] + "|" + lexical.INTENTS[objective][0]
+        if objective == "general" and profile["kind"] == "drug_question":
+            pattern += "|" + monographs.OVERVIEW_HEADINGS
+        if objective in {"treatment", "drug_therapy"}:
+            present = bool(TREATMENT_PRESENT.search(text))
+        elif objective in {"dose", "renal_dose"}:
+            present = bool(re.search(pattern, text, re.I) or dose_line(text))
+        else:
+            present = bool(re.search(pattern, text, re.I))
+        if not present:
+            missing.append(objective)
+    population = lexical.context_words(" ".join([query, *profile.get("constraints", [])])) & {"pregnancy", "nonpregnant"}
+    if population and not any(population <= lexical.context_words(" ".join((
+            p.title, p.section, *p.heading_path, p.text, *(label["quote"] for label in p.context)))) for p in passages):
+        missing.extend(sorted(population))
+    if profile["regimen_requested"] and question_profile.dose_required(profile, question=question, query=query):
+        names = drugs or profile.get("medications", ())
+        if regimen_roles is None:
+            regimen_roles = regimens.regimen_roles(passages, names, profile, query, audience)
+        covered = set().union(*regimen_roles.values())
+        if question_profile.broad_general_therapy(question, profile):
+            if names and not any(retrieval_evidence.DOSE_NUMBER.search(p.text or "") for p in passages):
+                missing.append("dose")
+        elif any((normalize(name), "amount") not in covered for name in (names or [""])):
+            missing.append("dose")
+    return list(dict.fromkeys(missing))
+
+
+def _is_background_or_xref(passage):
+    """True for introduction/reference/meta sections or standalone See cross-references."""
+    from apps.ai_retrieval import hierarchy
+    path_text = " > ".join(str(part) for part in (passage.heading_path or (passage.section,)) if part)
+    heading = passage.section or ""
+    if hierarchy.BACKGROUND_SECTION.search(path_text) and not hierarchy.DOSING_HIGH_PRIORITY.search(heading):
+        return True
+    if retrieval_evidence.CROSS_REFERENCE.match((passage.text or "").lstrip()):
+        return True
+    return False
+
+
+def ordered_evidence(passages, query, requirements, question="", *, question_profile=None,
+                     intent="general", lookup_kind="topic", audience="general", keywords=(),
+                     regimen_roles=None, vector_scores=None):
+    """Order retrieved passages inside the vector-driven pipeline (Phase 5).
+
+    1. Structural 2-layer sort: non-background/non-xref passages precede
+       introduction/reference/cross-reference passages (no manual bonuses).
+    2. Minimal dosing guarantee: when ``regimen_requested`` and ``regimen_roles``
+       supply drug amount rows, up to 2 best rows per drug (capped at
+       ``AI_LAB_SOURCE_CONTEXT_DOSE_DRUGS``) are admitted first.
+    3. Multi-condition round-robin: articles are ordered by best cosine
+       similarity with the top article for each primary/modifier condition
+       promoted to the front, then passages are interleaved round-robin across
+       articles (single-article questions collapse to pure descending cosine).
+    """
+    context = lexical.search_context(question or query, [query], question_profile=question_profile,
+        intent=intent, lookup_kind=lookup_kind, audience=audience, keywords=keywords)
+    if vector_scores and any(float(vector_scores.get(p.id, 0.0) or 0.0) > 0 for p in passages):
+        def item_key(pair):
+            index, passage = pair
+            path = passage.heading_path or (passage.section,)
+            initial = lexical.initial_match(path, passage.text) if context.initial_only else 0
+            sim = float(vector_scores.get(passage.id, 0.0) or 0.0)
+            is_linked_media = bool(passage.media and passage.relations)
+            return (-initial, -sim, not is_linked_media, index)
+
+        foreground, background = [], []
+        for pair in enumerate(passages):
+            (_background := background if _is_background_or_xref(pair[1]) else foreground).append(pair)
+        foreground.sort(key=item_key)
+        background.sort(key=item_key)
+
+        # Minimal dosing guarantee using real regimen_roles (Phase 5 item 4).
+        guaranteed = []
+        used_ids = set()
+        regimen_req = bool((question_profile or {}).get("regimen_requested"))
+        if regimen_req and regimen_roles:
+            dose_cap = max(1, int(getattr(settings, "AI_LAB_SOURCE_CONTEXT_DOSE_DRUGS", 10) or 10))
+            by_drug = {}
+            for _idx, passage in foreground:
+                for drug, part in (regimen_roles.get(passage.id) or ()):
+                    if part == "amount":
+                        by_drug.setdefault(drug, []).append(passage)
+            for drug in list(by_drug.keys())[:dose_cap]:
+                # Best dose_line rows first, then highest cosine similarity.
+                candidates_for_drug = sorted(
+                    by_drug[drug],
+                    key=lambda p: (not dose_line(p.text or ""), -float(vector_scores.get(p.id, 0.0) or 0.0)),
+                )
+                for p in candidates_for_drug[:2]:
+                    if p.id not in used_ids:
+                        guaranteed.append(p)
+                        used_ids.add(p.id)
+
+        # Group remaining foreground passages by article (each sorted best-first).
+        by_article = {}
+        article_titles = {}
+        article_best = {}
+        for idx, passage in foreground:
+            if passage.id in used_ids:
+                continue
+            aid = passage.article_id or passage.id
+            by_article.setdefault(aid, []).append((idx, passage))
+            article_titles.setdefault(aid, passage.title or "")
+            sim = float(vector_scores.get(passage.id, 0.0) or 0.0)
+            init = lexical.initial_match(passage.heading_path or (passage.section,), passage.text) if context.initial_only else 0
+            best_tuple = (init, sim)
+            if aid not in article_best or best_tuple > article_best[aid]:
+                article_best[aid] = best_tuple
+
+        base_order = sorted(by_article.keys(), key=lambda aid: (-article_best[aid][0], -article_best[aid][1], aid))
+
+        # Consume primary_and_modifier_conditions: guarantee the top matching
+        # article for each condition (primary + modifiers) enters the rotation
+        # without requiring a joint-condition article (Phase 5 item 2).
+        from . import question_profile as question_profile_mod
+        primary, modifiers = question_profile_mod.primary_and_modifier_conditions(question_profile)
+        all_conditions = [*primary, *modifiers]
+        promoted = []
+        if len(all_conditions) >= 2:
+            for cond in all_conditions:
+                for aid in base_order:
+                    if aid in promoted:
+                        continue
+                    if regimens.condition_matches(cond, article_titles.get(aid, "")):
+                        promoted.append(aid)
+                        break
+        article_order = [*promoted, *[aid for aid in base_order if aid not in promoted]]
+
+        # Round-robin across articles so one high-cosine article cannot starve others.
+        interleaved = []
+        depth = 0
+        while True:
+            added_any = False
+            for aid in article_order:
+                bucket = by_article[aid]
+                if depth < len(bucket):
+                    interleaved.append(bucket[depth][1])
+                    added_any = True
+            if not added_any:
+                break
+            depth += 1
+
+        tail = [passage for _, passage in background if passage.id not in used_ids]
+        return [*guaranteed, *interleaved, *tail]
+
+    needed = set(requirements)
+    def fallback_key(pair):
+        index, passage = pair
+        path = passage.heading_path or (passage.section,)
+        labels = " ".join(row["quote"] for row in passage.context)
+        roles = set()
+        for name, pattern in (("treatment_selection", retrieval_evidence.RECOMMENDATION),
+                              ("drug_regimen", retrieval_evidence.DOSE_NUMBER),
+                              ("important_restrictions", retrieval_evidence.QUALIFIER)):
+            if name in needed and pattern.search(passage.text):
+                roles.add(name)
+        scoped = lexical.matching_constraints(" ".join((*path, labels, passage.text)), context)
+        score = (lexical.heading_score(passage.section, path, context)
+                 + lexical.text_score(passage.text, context)
+                 + 8 * len(scoped) + 6 * len(roles))
+        initial = lexical.initial_match(path, passage.text) if context.initial_only else 0
+        return (-initial, int(_is_background_or_xref(passage)), -score, index)
+
+    return [passage for _, passage in sorted(enumerate(passages), key=fallback_key)]
+
+
 def clarification(sufficient, blocks, passages, missing=(), unsupported=0):
     if sufficient:
         return ""
     if blocks and missing:
-        from .structured_agent import missing_fa
         return "پاسخ تا حدی از منابع به دست آمد؛ دربارهٔ " + missing_fa(missing) + " شاهد کافی پیدا نشد."
     if blocks:
         return ""
@@ -414,34 +621,47 @@ def _admit_evidence(evidence, short_ids, passages, *, token_budget=None):
 @pooled
 def answer_hybrid(question, history, request, *, progress=lambda _:None,publish=lambda _:None,
                   observe=lambda _:None,on_event=lambda _:None,check_cancelled=lambda:None,retriever=None):
-    if settings.AI_LAB_TAG_SCOPED_SEARCH:
-        from .structured_agent import answer_scoped
-        return answer_scoped(question, history, request, progress=progress, publish=publish,
-            observe=observe, on_event=on_event, check_cancelled=check_cancelled, retriever=retriever)
+    # Phase 3: structured_agent.py has been removed. All searches route directly
+    # through the LLM-driven agent loop backed by Phase 1+2 hierarchical,
+    # multi-query, cosine-scored retrieval.
     return _answer_agent_loop(question, history, request, progress=progress, publish=publish,
         observe=observe, on_event=on_event, check_cancelled=check_cancelled, retriever=retriever)
 
 
 def _answer_agent_loop(question, history, request, *, progress=lambda _:None,publish=lambda _:None,
                   observe=lambda _:None,on_event=lambda _:None,check_cancelled=lambda:None,retriever=None):
-    """Legacy free agent loop: local evaluation and explicit rollback only.
-
-    Reached only with AI_LAB_TAG_SCOPED_SEARCH=False; production settings
-    refuse that combination unless AI_LAB_ALLOW_LEGACY_PIPELINE=True.
-    """
+    """Unified LLM-driven hybrid search loop backed by hierarchical cosine retrieval."""
     retriever = retriever or HybridRetriever(request, check_cancelled=check_cancelled)
     retriever.check_cancelled = check_cancelled
     stages, parts = [], []
     questions = question_profile.question_parts(question)
     for part_index, original in enumerate(questions):
         check_cancelled()
+        analysis = persian.analyze(original)
+        candidates = []
+        try:
+            with telemetry.operation("plan_candidates"):
+                rows = retriever.article_candidates(
+                    analysis.get("query", ""),
+                    limit=settings.AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES,
+                )
+            candidates = [row for row in rows if isinstance(row, dict)
+                          and isinstance(row.get("id"), str) and isinstance(row.get("title"), str)]
+        except Exception:
+            candidates = []
         observe({"type":"question","part_index":part_index,"question_fa":original})
+        initial_payload = {"question": original, "history": history}
+        if analysis.get("subjects"):
+            initial_payload["recognized_entities"] = analysis["subjects"]
+        if candidates:
+            initial_payload["candidate_articles"] = candidates
         messages=[{"role":"system","content":AGENT_PROMPT},
-                  {"role":"user","content":json.dumps({"question":original,"history":history},ensure_ascii=False)}]
+                  {"role":"user","content":json.dumps(initial_payload,ensure_ascii=False)}]
         evidence, queries, searches, used_tokens, raw_answer = {}, [], [], 0, ""
         evidence_tokens_sent = 0
         short_ids = {}
-        plan_key = _plan_key(original, history, request, retriever.generation)
+        plan_key = _plan_key(original, history, request, retriever.generation,
+                             analysis.get("query", ""), candidates)
         cached_plan = _cached_plan(plan_key)
         intent, audience, kind = "general","general","topic"
         bound_audience = None
@@ -469,8 +689,12 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                     if not queries:
                         tool = {**SEARCH_TOOL,"function":{**SEARCH_TOOL["function"],"parameters":{
                             **SEARCH_TOOL["function"]["parameters"],"required":["query","question_profile"]}}}
+                    call_max_tokens = (
+                        max(1200, settings.AI_LAB_WRITER_MAX_TOKENS)
+                        if stage == "answering" else 2400
+                    )
                     message, meta = stream_chat(messages,tools=[tool],tool_choice=choice,
-                        max_tokens=2400,on_delta=draft,
+                        max_tokens=call_max_tokens,on_delta=draft,
                         check_cancelled=check_cancelled)
                 stages.append({"stage":stage,**meta})
             calls = message.get("tool_calls",[])
@@ -493,8 +717,9 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                     arguments.update(query=name, lookup_kind="drug")
                 if profile is not None:
                     # The planner may write a Persian condition or drug name;
-                    # every downstream matcher reads English source text.
-                    profile = persian.normalize_profile(profile)
+                    # normalize to English source vocabulary and preserve
+                    # deterministic Persian lexicon contexts (pregnancy, renal, ...).
+                    profile = persian.enrich_profile(persian.normalize_profile(profile), analysis)
                     arguments["intent"] = profile["objectives"][0]
                     if set(profile["objectives"]) & {"emergency_care","diagnosis","differential"}:
                         arguments["lookup_kind"] = "topic"
@@ -523,16 +748,54 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                 max_rounds=len(queries)
             else:
                 queries.append(query); progress("retrieving")
+                semantic_queries = persian.clinical_queries(query, analysis, profile)
+                search_kwargs = {
+                    "question": persian.retrieval_question(original, analysis),
+                    "semantic_query": semantic_queries[0] if semantic_queries else query,
+                    "semantic_queries": semantic_queries,
+                    **({"question_profile": profile} if profile else {}),
+                    **arguments,
+                }
                 with telemetry.operation("retrieval"):
-                    passages,audit=retriever.search(query,question=original,
-                        **({"question_profile":profile} if profile else {}),**arguments)
+                    passages,audit=retriever.search(query, **search_kwargs)
                 searches.append(audit)
                 if explicit_media:
                     media_passages.extend(passage for passage in passages if passage.media)
                     originals = media.media_answer(original, media_passages)
                     if originals.get("status") == "answered":
                         break
-                fresh = _admit_evidence(evidence,short_ids,passages)
+                vector_scores = audit.get("vector_scores") or {}
+                regimen_drugs = list(dict.fromkeys(
+                    (audit.get("source_context") or {}).get("regimen_drugs", ())
+                    or (profile or {}).get("medications", ())
+                ))
+                roles = (
+                    regimens.regimen_roles(passages, regimen_drugs, profile, query, audience)
+                    if profile and profile.get("regimen_requested") else {}
+                )
+                ordered = ordered_evidence(
+                    passages, query, _requirements(original, intent, profile),
+                    original, question_profile=profile, intent=intent,
+                    lookup_kind=kind, audience=audience,
+                    keywords=arguments.get("keywords", ()),
+                    regimen_roles=roles or None,
+                    vector_scores=vector_scores,
+                )
+                # Subtract prompt + metadata overhead so total writer input stays
+                # inside AI_LAB_HYBRID_CONTEXT_TOKENS (Phase 4 item و-۶).
+                overhead = (
+                    token_count(AGENT_PROMPT)
+                    + token_count(json.dumps({
+                        "question": original, "history": history,
+                        "question_profile": profile,
+                        "requirements": _requirements(original, intent, profile),
+                    }, ensure_ascii=False))
+                    + 64
+                )
+                evidence_budget = settings.AI_LAB_HYBRID_CONTEXT_TOKENS - overhead
+                if evidence_budget <= 0:
+                    evidence_budget = 1200
+                fresh = _admit_evidence(evidence,short_ids,ordered,token_budget=evidence_budget)
                 used_tokens=token_count(json.dumps(_evidence_payload(list(evidence.values())),ensure_ascii=False))
                 audit["model_passages_after_search"] = len(evidence)
                 audit["model_context_tokens_after_search"] = used_tokens
@@ -592,7 +855,6 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
         used=list(dict.fromkeys(identifier for claim in kept for identifier in claim["source_ids"]))
         citations=[_citation(evidence[identifier]) for identifier in used]
         try:
-            from .structured_agent import missing_facets
             missing = missing_facets(list(evidence.values()), profile, original,
                 drugs=(profile or {}).get("medications", ()), audience=audience,
                 question=original) if profile else []
@@ -601,8 +863,7 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
         sufficient = bool(citations) and not missing
         if "drug_regimen" in requirements and (profile and profile["regimen_requested"]
                 or re.search(lexical.INTENTS["dose"][0], original, re.I)):
-            from apps.ai_retrieval.evidence import DOSE_NUMBER
-            sufficient = sufficient and any(DOSE_NUMBER.search(p.text) for p in evidence.values())
+            sufficient = sufficient and any(retrieval_evidence.DOSE_NUMBER.search(p.text) for p in evidence.values())
         if "requested_media" in requirements and not any(item.get("media") for item in citations):
             sufficient=False
         if citations:

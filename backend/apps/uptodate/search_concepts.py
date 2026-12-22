@@ -714,12 +714,51 @@ class ConceptLexicon:
                 if variant.endswith(suffix) and len(stem) >= 2 and stem in self.vocab:
                     return stem, "suffix"
         respelt = self._respell(token)
-        return respelt, "homophone" if respelt != token else ""
+        if respelt != token:
+            return respelt, "homophone"
+        transposed = self._transpose(token)
+        if transposed != token:
+            return transposed, "transposition"
+        prefixed = self._prefix_match(token)
+        if prefixed != token:
+            return prefixed, "prefix"
+        return token, ""
 
     def _respell(self, token):
         """The one known word that sounds the same as a misspelt unknown word."""
         same = self.folded.get(token.translate(_HOMOPHONES), set())
         return next(iter(same)) if len(same) == 1 else token
+
+    def _transpose(self, token):
+        """Repair one adjacent-letter swap in an unknown Persian word (e.g. باردرای -> بارداری).
+
+        Strictly limited to unique matches in ``self.vocab`` and length >= 5 so
+        medical substitution pairs (هیپو/هیپر، نورو/نفرو) are never altered.
+        """
+        if len(token) < 5:
+            return token
+        hits = set()
+        for idx in range(len(token) - 1):
+            if token[idx] == token[idx + 1]:
+                continue
+            swapped = token[:idx] + token[idx + 1] + token[idx] + token[idx + 2:]
+            if swapped in self.vocab:
+                hits.add(swapped)
+                if len(hits) > 1:
+                    return token
+        return next(iter(hits)) if len(hits) == 1 else token
+
+    def _prefix_match(self, token):
+        """Resolve an incomplete unknown Persian word when it uniquely prefixes one vocab word."""
+        if len(token) < 5:
+            return token
+        hits = set()
+        for word in self.vocab:
+            if len(word) > len(token) and word.startswith(token) and is_persian(word):
+                hits.add(word)
+                if len(hits) > 1:
+                    return token
+        return next(iter(hits)) if len(hits) == 1 else token
 
     def tag(self, query):
         tokens, seg_end, respelled = [], [], []
@@ -728,7 +767,7 @@ class ConceptLexicon:
             end = len(tokens) + len(words)
             for word in words:
                 token, how = self._stem(word)
-                if how == "homophone":
+                if how in {"homophone", "transposition", "prefix"}:
                     respelled.append((word, token))
                 tokens.append(token)
                 seg_end.append(end)

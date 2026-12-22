@@ -176,37 +176,35 @@ def broad_general_therapy(question, profile):
     return not (first_line_without_regimen(question) or _DOSE_WORD.search(question))
 
 
+def primary_and_modifier_conditions(profile):
+    """Split reported/possible conditions into (primary, modifiers).
+
+    Secondary comorbid conditions (e.g. hyperlipidemia in a pregnant patient
+    with type 2 diabetes) act as clinical modifiers instead of overriding the
+    primary condition and population scope.
+    """
+    active = [
+        row["name"] for row in (profile or {}).get("conditions", ()) or ()
+        if isinstance(row, dict) and row.get("status") != "excluded" and row.get("name")
+    ]
+    if not active:
+        return [], []
+    return [active[0]], active[1:]
+
+
 def dose_required(profile, question="", query=""):
     """Whether missing dose evidence should make an answer partial.
 
-    A broad 'how is this condition treated' question with several comorbid
-    conditions asks for treatment choices and their documented regimens, not
-    a dose line for every option its retrieved articles mention. A first-line
-    question without dosing words also does not demand a regimen for each
-    class. Explicit dose objectives, drug monographs, a named drug, a
-    qualifier (pregnancy/renal) and single-condition regimen questions stay
-    strict.
+    The number of conditions mentioned in the question MUST NOT suppress the
+    dosing requirement (Phase 3 fix). First-line questions without dosing words
+    still skip demanding a regimen; explicit dose objectives, drug questions,
+    named drugs, constraints and regimen requests remain strict.
     """
     if not profile or not profile.get("regimen_requested"):
         return False
     from .lexical import first_line_without_regimen
     if question and first_line_without_regimen(question):
         return False
-    goals = set(profile.get("objectives") or ())
-    if profile.get("kind") == "drug_question" or goals & {"dose", "renal_dose"}:
-        return True
-    conditions = [c for c in profile.get("conditions", ())
-                  if isinstance(c, dict) and c.get("status") != "excluded"]
-    # Judge dosing from the patient's own wording, not a planner paraphrase.
-    text = question or query or ""
-    # A question naming several conditions and not asking for a dose is a
-    # therapy-selection question; one missing dose line must not make it
-    # partial, even when a population qualifier is present.
-    if (question and len(conditions) >= 2 and not _DOSE_WORD.search(text)
-            and profile.get("kind") != "drug_question" and not goals & {"dose", "renal_dose"}):
-        return False
-    if profile.get("constraints") or profile.get("medications"):
-        return True
     return True
 
 

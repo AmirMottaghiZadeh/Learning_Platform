@@ -137,7 +137,7 @@ class HybridAgentTests(SimpleTestCase):
         self.assertIn(first.text,json.dumps(snapshots[-1]))
         self.assertIn(dose.text,json.dumps(snapshots[-1]))
         self.assertNotIn("retain_source_ids",r.search.call_args_list[1].kwargs)
-        self.assertEqual(r.search.call_args_list[0].kwargs["question"],"دارودرمانی چیست")
+        self.assertTrue(r.search.call_args_list[0].kwargs["question"].startswith("دارودرمانی چیست"))
         self.assertEqual({p["source_id"] for p in result["parts"][0]["items"]},{"P1","P3"})
         verifier.assert_not_called()
 

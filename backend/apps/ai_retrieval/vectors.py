@@ -143,39 +143,78 @@ def create_index(generation, profile):
                        f"WHERE generation_id='{generation.pk}'::uuid AND profile_id='{digest}'")
 
 
-def search(generation, vector, limit, *, audience="general", source_ids=None):
+def search_scored(generation, vector, limit=None, *, audience="general", source_ids=None, min_similarity=0.0):
+    """Return ``[(chunk_id, cosine_similarity), ...]`` sorted best first.
+
+    Cosine similarity is computed directly as ``1 - (embedding <=> query)`` so
+    downstream hierarchy scoring, focus and ordering keep real vector scores
+    instead of discarding them inside reciprocal-rank positions.
+    When ``source_ids`` is given and ``limit`` is None/0, every eligible chunk
+    in those articles above ``min_similarity`` is scored and returned.
+    """
     if source_ids is not None and not source_ids:
         return []
     configuration = _configuration(generation)
     if not generation.embedding_ready or not available():
         raise ProviderError("HYBRID_EMBEDDINGS_NOT_READY")
     value = json.dumps(embeddings.validate_vector(vector, configuration["dimensions"]))
-    # Fetch candidates from the active generation's partial HNSW index. Filter
-    # explicit populations before the final LIMIT; overfetch guards the join.
+    dims = configuration["dimensions"]
     excluded = "adult" if audience == "pediatric" else "pediatric" if audience == "adult" else ""
+    has_limit = bool(limit and int(limit) > 0)
+    min_sim = float(min_similarity or 0.0)
     with transaction.atomic(using=indexing.alias()):
         with connections[indexing.alias()].cursor() as cursor:
             if source_ids is not None:
-                # Rank the small, indexed article set exactly. Filtering a global
-                # HNSW scan down to a few articles can otherwise visit thousands
-                # of unrelated vectors (or return too few scoped matches).
-                cursor.execute(f"WITH scoped AS MATERIALIZED (SELECT v.chunk_id,v.embedding FROM {TABLE} v "
-                    "JOIN ai_retrieval_searchchunk c ON c.id=v.chunk_id "
-                    "WHERE v.generation_id=%s AND v.profile_id=%s AND c.generation_id=%s "
-                    "AND c.audience<>%s AND c.source_id=ANY(%s) "
-                    "AND c.heading !~* %s AND c.heading_path::text !~* %s) SELECT chunk_id FROM scoped "
-                    f"ORDER BY embedding::vector({configuration['dimensions']}) <=> %s::vector({configuration['dimensions']}) LIMIT %s",
-                    [generation.pk,configuration["id"],generation.pk,excluded,list(source_ids),
-                     BRAND_DB_PATTERN,BRAND_DB_PATTERN,value,limit])
+                sql = (
+                    f"WITH scoped AS MATERIALIZED ("
+                    f"SELECT v.chunk_id, (1.0 - (v.embedding::vector({dims}) <=> %s::vector({dims}))) AS similarity "
+                    f"FROM {TABLE} v "
+                    f"JOIN ai_retrieval_searchchunk c ON c.id=v.chunk_id "
+                    f"WHERE v.generation_id=%s AND v.profile_id=%s AND c.generation_id=%s "
+                    f"AND c.audience<>%s AND c.source_id=ANY(%s) "
+                    f"AND c.heading !~* %s AND c.heading_path::text !~* %s) "
+                    f"SELECT chunk_id, similarity FROM scoped "
+                )
+                params = [
+                    value,
+                    generation.pk, configuration["id"], generation.pk,
+                    excluded, list(source_ids), BRAND_DB_PATTERN, BRAND_DB_PATTERN,
+                ]
+                if min_sim > 0.0:
+                    sql += "WHERE similarity >= %s "
+                    params.append(min_sim)
+                sql += "ORDER BY similarity DESC, chunk_id ASC"
+                if has_limit:
+                    sql += " LIMIT %s"
+                    params.append(int(limit))
+                cursor.execute(sql, params)
             else:
+                effective_limit = int(limit) if has_limit else 200
                 cursor.execute("SET LOCAL hnsw.ef_search = 120")
                 cursor.execute("SELECT extversion FROM pg_extension WHERE extname='vector'")
                 version = tuple(int(v) for v in cursor.fetchone()[0].split(".")[:2])
                 if version >= (0, 8):
                     cursor.execute("SET LOCAL hnsw.iterative_scan = 'strict_order'")
-                cursor.execute(f"SELECT v.chunk_id FROM {TABLE} v JOIN ai_retrieval_searchchunk c ON c.id=v.chunk_id "
-                           "WHERE v.generation_id=%s AND v.profile_id=%s AND c.audience<>%s "
-                           "AND c.heading !~* %s AND c.heading_path::text !~* %s "
-                           f"ORDER BY v.embedding::vector({configuration['dimensions']}) <=> %s::vector({configuration['dimensions']}) LIMIT %s",
-                           [generation.pk, configuration["id"], excluded, BRAND_DB_PATTERN, BRAND_DB_PATTERN, value, limit])
-            return [row[0] for row in cursor.fetchall()]
+                sql = (
+                    f"SELECT v.chunk_id, (1.0 - (v.embedding::vector({dims}) <=> %s::vector({dims}))) AS similarity "
+                    f"FROM {TABLE} v JOIN ai_retrieval_searchchunk c ON c.id=v.chunk_id "
+                    f"WHERE v.generation_id=%s AND v.profile_id=%s AND c.audience<>%s "
+                    f"AND c.heading !~* %s AND c.heading_path::text !~* %s "
+                )
+                params = [
+                    value,
+                    generation.pk, configuration["id"], excluded,
+                    BRAND_DB_PATTERN, BRAND_DB_PATTERN,
+                ]
+                if min_sim > 0.0:
+                    sql += f"AND (1.0 - (v.embedding::vector({dims}) <=> %s::vector({dims}))) >= %s "
+                    params.extend([value, min_sim])
+                sql += f"ORDER BY v.embedding::vector({dims}) <=> %s::vector({dims}) ASC LIMIT %s"
+                params.extend([value, effective_limit])
+                cursor.execute(sql, params)
+            return [(row[0], float(row[1])) for row in cursor.fetchall()]
+
+
+def search(generation, vector, limit, *, audience="general", source_ids=None):
+    return [chunk_id for chunk_id, _score in search_scored(
+        generation, vector, limit, audience=audience, source_ids=source_ids)]

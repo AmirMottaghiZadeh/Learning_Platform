@@ -10,7 +10,9 @@ from apps.uptodate.text import plain_title
 
 FORMAT_VERSION = 1
 MAX_RELATED_TOPICS = 8
-DOSE_TEXT = re.compile(r"\b\d+(?:\.\d+)?\s*(?:mg|mcg|g|units?|mL|mEq)\b", re.I)
+from . import lexical
+
+DOSE_TEXT = re.compile(lexical.DOSE_NUMBER_PATTERN, re.I)
 
 
 def keeps_short_dose(text, title, heading):

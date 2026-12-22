@@ -27,7 +27,7 @@ ROUTE_LABEL = re.compile(r"^(?:oral|intravenous|intramuscular|subcutaneous|topic
 # indexer's 40-character floor, so it carries no retrieval_number. It is still
 # the most specific evidence the source holds for an indication, and it is only
 # read when a source link leads into that monograph -- never by free-text search.
-DOSE_TEXT = re.compile(r"\b\d+(?:\.\d+)?\s*(?:mg|mcg|microgram|g|gram|units?|mL|mEq|%)\b", re.I)
+DOSE_TEXT = re.compile(lexical.DOSE_NUMBER_PATTERN, re.I)
 DOSING_HEADING = re.compile(r"dosing|dosage", re.I)
 # A catalog root inside a longer clinical phrase is not a drug mention:
 # "calcitonin gene-related peptide" is not calcitonin, "dopamine antagonists"
@@ -388,8 +388,9 @@ class SourceContext:
             parent_text = parent.text or ""
             mention = ""
             if label:
-                match = re.search(r"\b" + r"[^a-z0-9]+".join(re.escape(word) for word in normalize(label).split()) + r"\b",
-                                  parent_text, re.I)
+                aliases = sorted(regimens.drug_aliases(label), key=len, reverse=True)
+                alias_pattern = "|".join(r"[^a-z0-9]+".join(re.escape(word) for word in alias.split()) for alias in aliases if alias)
+                match = re.search(r"\b(?:" + alias_pattern + r")\b", parent_text, re.I) if alias_pattern else None
                 if match:
                     left = max(parent_text.rfind(mark, 0, match.start()) for mark in ".!?\n")
                     ends = [pos for pos in (parent_text.find(mark, match.end()) for mark in ".!?\n") if pos >= 0]
@@ -556,14 +557,14 @@ class SourceContext:
     def complete_regimens(self, catalog, limit):
         parents, priorities = {}, {}
         indications = [normalize(c["name"]) for c in self.profile["conditions"] if c["status"] != "excluded"]
-        population = lexical.scope_words(" ".join((self.query, *self.profile["constraints"]))) & {"pregnancy", "nonpregnant"}
+        population = lexical.context_words(" ".join((self.query, *self.profile["constraints"]))) & {"pregnancy", "nonpregnant"}
         for passage in self.result.values():
             if passage.media or "drug information" in passage.title.lower():
                 continue
             names = dict.fromkeys(regimens.treatment_drugs(passage, catalog, CLASS_FOLLOW))
             if not names:
                 continue
-            scoped = lexical.scope_words(" ".join((passage.title, *passage.heading_path, passage.text)))
+            scoped = lexical.context_words(" ".join((passage.title, *passage.heading_path, passage.text)))
             for name in names:
                 priority = (population == {"pregnancy"} and regimens.uses_adult_regimen(passage, " ".join(name), indications),
                             bool(population and population <= scoped), bool(evidence.RECOMMENDATION.search(passage.text)))

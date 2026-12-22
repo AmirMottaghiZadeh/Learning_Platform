@@ -6,12 +6,13 @@ from django.test import SimpleTestCase, override_settings
 from apps.accounts import sms
 from apps.ai_lab import loadtest, provider, streaming, verify
 from apps.ai_lab import hybrid_agent, question_profile
-from apps.ai_retrieval import embeddings, rerank
+from apps.ai_retrieval import embeddings
 
 
 class FakeUser:
     def __init__(self, username):
         self.username = username
+        self.pk = username
 
     def get_username(self):
         return self.username
@@ -44,32 +45,54 @@ class ActivationTests(SimpleTestCase):
 
 
 class ReplyShapeTests(SimpleTestCase):
-    def test_rerank_returns_every_offered_label(self):
-        data, _meta = loadtest.chat_reply(rerank.PROMPT, {"candidates": [{"id": "c1"}, {"id": "c2"}]})
-        self.assertEqual(data, {"order": ["c1", "c2"]})
-
     def test_verification_returns_one_verdict_per_claim(self):
         data, _meta = loadtest.chat_reply(
             verify.VERIFY_PROMPT, {"claims": [{"id": 1, "claim": "a"}, {"id": 2, "claim": "b"}]})
         self.assertEqual([row["verdict"] for row in data["verdicts"]], ["supported", "supported"])
 
     def test_the_plan_tool_call_passes_the_production_validators(self):
-        from apps.ai_lab import structured_agent
-        messages = [{"role": "system", "content": structured_agent.PLAN_PROMPT},
+        messages = [{"role": "system", "content": hybrid_agent.AGENT_PROMPT},
                     {"role": "user", "content": '{"question": "دوز آسپرین در بارداری چیست؟"}'}]
-        message, _meta = loadtest.stream_reply(messages)
+        message, _meta = loadtest.stream_reply(messages, tools=[hybrid_agent.SEARCH_TOOL])
         arguments = hybrid_agent._arguments(message["tool_calls"][0])
         self.assertEqual(arguments["query"], "دوز آسپرین در بارداری چیست؟")
         self.assertEqual(question_profile.validate(arguments["question_profile"])["kind"], "general")
 
     def test_the_writer_cites_a_real_evidence_id(self):
-        from apps.ai_lab import structured_agent
         deltas = []
-        messages = [{"role": "system", "content": structured_agent.ANSWER_PROMPT},
-                    {"role": "user", "content": '{"evidence": {"sources": [{"id": "P4"}]}}'}]
-        message, _meta = loadtest.stream_reply(messages, on_delta=deltas.append)
+        messages = [{"role": "system", "content": hybrid_agent.AGENT_PROMPT},
+                    {"role": "tool", "tool_call_id": "call_loadtest",
+                     "content": '{"sources": [{"id": "P4"}]}'}]
+        message, _meta = loadtest.stream_reply(
+            messages, tools=[hybrid_agent.SEARCH_TOOL], on_delta=deltas.append)
         self.assertIn("[P4]", message["content"])
+        self.assertNotIn("tool_calls", message)
         self.assertEqual("".join(deltas), message["content"])
+
+    def test_answer_hybrid_completes_under_fake_provider_with_tools_present(self):
+        from apps.ai_lab.retrieval import Passage
+        p = Passage(
+            "P1", "10", "Reference", "Treatment",
+            "We recommend Fixturemed in adults.",
+            {"screen": "uptodateArticle", "params": {"id": "10", "sectionId": "S1", "searchAnchor": "a1"}},
+            "a" * 64, heading_path=("Treatment",),
+        )
+        retriever = SimpleNamespace(
+            generation=SimpleNamespace(pk="gen1", embedding_ready=False),
+            check_cancelled=lambda: None,
+            article_candidates=lambda q, limit=16: [{"id": "10", "title": "Reference"}],
+            validate=lambda fresh=False: None,
+            search=lambda query, **kwargs: ([p], {"engine": "lexical", "score_mode": "lexical"}),
+        )
+        with override_settings(LOADTEST_FAKE_PROVIDER=True, LOADTEST_USER_PREFIX="loadtest_",
+                               AI_LAB_HYBRID_MAX_SEARCH_ROUNDS=2):
+            with loadtest.fake_for(request_for("loadtest_1")):
+                result = hybrid_agent.answer_hybrid(
+                    "درمان چیست؟", [], request_for("loadtest_1"), retriever=retriever,
+                )
+        part = result["parts"][0]
+        self.assertEqual(part["status"], "answered")
+        self.assertTrue(part["items"])
 
     def test_an_unknown_prompt_fails_loudly(self):
         with self.assertRaises(provider.ProviderError) as caught:
@@ -82,8 +105,8 @@ class ReplyShapeTests(SimpleTestCase):
 class ProviderInterceptionTests(SimpleTestCase):
     def test_chat_and_stream_use_the_fake_inside_the_context(self):
         with loadtest.fake_for(request_for("loadtest_1")):
-            data, _meta = provider.chat("luna", rerank.PROMPT, {"candidates": [{"id": "c1"}]})
-            self.assertEqual(data["order"], ["c1"])
+            data, _meta = provider.chat("luna", verify.VERIFY_PROMPT, {"claims": [{"id": 1, "claim": "a"}]})
+            self.assertEqual(data["verdicts"][0]["verdict"], "supported")
             with self.assertRaises(provider.ProviderError):
                 streaming.stream_chat([{"role": "system", "content": "unknown prompt"},
                                        {"role": "user", "content": "{}"}])

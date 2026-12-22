@@ -81,22 +81,16 @@ class HybridRetrievalTests(TestCase):
         self.assertTrue(seen)
         self.assertTrue(all(set(item) == {"id", "title"} for item in seen[0]))
 
-    @override_settings(AI_LAB_HYBRID_TOP_K=1, AI_LAB_RERANK_ENABLED=True)
-    def test_a_supplement_search_skips_rerank_and_media(self):
-        def fake_rerank(question, rows, *, limit, **_):
-            return rows[:limit], {"reranked": False}
-
-        with patch("apps.ai_retrieval.rerank.rerank", side_effect=fake_rerank) as reranked, \
-                patch("apps.ai_retrieval.media.search", return_value=[]) as media_search:
+    @override_settings(AI_LAB_HYBRID_TOP_K=1)
+    def test_a_supplement_search_skips_media(self):
+        with patch("apps.ai_retrieval.media.search", return_value=[]) as media_search:
             _, audit = self.retriever().search("nocturnal enuresis", intent="dose")
-        reranked.assert_called()
         media_search.assert_called()
         self.assertFalse(audit["supplement"])
+        self.assertNotIn("rerank", audit)
 
-        with patch("apps.ai_retrieval.rerank.rerank") as supplement_rerank, \
-                patch("apps.ai_retrieval.media.search") as supplement_media:
+        with patch("apps.ai_retrieval.media.search") as supplement_media:
             passages, audit = self.retriever().search("nocturnal enuresis", intent="dose", supplement=True)
-        supplement_rerank.assert_not_called()
         supplement_media.assert_not_called()
         self.assertTrue(audit["supplement"])
         self.assertTrue(passages)

@@ -56,16 +56,12 @@ def _pause():
 
 
 def _kind(system):
-    from apps.ai_retrieval import media, rerank
-    from . import resource_lookup, structured_agent, verify
-    if system == rerank.PROMPT:
-        return "rerank"
+    from apps.ai_retrieval import media
+    from . import hybrid_agent, resource_lookup, verify
     if system == verify.VERIFY_PROMPT:
         return "verify"
-    if system == structured_agent.PLAN_PROMPT:
+    if system == hybrid_agent.AGENT_PROMPT:
         return "plan"
-    if system == structured_agent.ANSWER_PROMPT:
-        return "answer"
     if system == resource_lookup.PLAN:
         return "resource_plan"
     if system == resource_lookup.SELECT:
@@ -95,10 +91,7 @@ def chat_reply(system, payload):
     started = time.monotonic()
     _pause()
     kind = _kind(system)
-    if kind == "rerank":
-        data = {"order": [candidate.get("id") for candidate in payload.get("candidates", [])
-                          if isinstance(candidate, dict) and candidate.get("id")]}
-    elif kind == "verify":
+    if kind == "verify":
         claims = payload.get("claims") or []
         data = {"verdicts": [{"id": claim.get("id", index + 1), "verdict": "supported",
                               "reason": "load test"} for index, claim in enumerate(claims)]}
@@ -121,7 +114,8 @@ def stream_reply(messages, *, tools=(), on_delta=lambda _: None, response_format
     system = messages[0].get("content", "") if messages else ""
     payload = _payload(messages)
     kind = _kind(system)
-    if kind == "plan":
+    has_tool_result = any(isinstance(msg, dict) and msg.get("role") == "tool" for msg in messages)
+    if kind == "plan" and tools and not has_tool_result:
         question = str(payload.get("question") or "").strip()
         query = question if 2 <= len(question) <= 240 else "load test question"
         arguments = {
@@ -134,6 +128,24 @@ def stream_reply(messages, *, tools=(), on_delta=lambda _: None, response_format
             "id": "call_loadtest", "type": "function",
             "function": {"name": "search_references", "arguments": json.dumps(arguments, ensure_ascii=False)},
         }]}
+    elif kind == "plan":
+        sources = []
+        for msg in reversed(messages):
+            if msg.get("role") == "tool":
+                try:
+                    sources = json.loads(msg.get("content") or "{}").get("sources") or []
+                except (TypeError, ValueError):
+                    sources = []
+                break
+        if not sources:
+            sources = (payload.get("evidence") or {}).get("sources") or []
+        identifiers = [row.get("id") for row in sources if isinstance(row, dict) and row.get("id")]
+        text = "این پاسخ آزمایشی برای سنجش بار سرور است."
+        if identifiers:
+            text += f" بر پایهٔ منبع [{identifiers[0]}]."
+        for offset in range(0, len(text), 40):
+            on_delta(text[offset:offset + 40])
+        message = {"role": "assistant", "content": text}
     elif kind == "answer":
         sources = (payload.get("evidence") or {}).get("sources") or []
         identifiers = [row.get("id") for row in sources if isinstance(row, dict) and row.get("id")]

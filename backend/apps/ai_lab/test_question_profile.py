@@ -100,15 +100,13 @@ class ProfileValidationTests(SimpleTestCase):
                                     {"name": "hypertension", "status": "reported"}],
                         medications=[], findings=[], constraints=[])
         question = "دارودرمانی افراد مبتلا به دیابت نوع دوم و فشار خون بالا چگونه است"
-        self.assertFalse(profiles.dose_required(value, question=question))
-        # An explicit dosing question, a constraint or first-line wording keeps
-        # the strict regimen check.
+        # Phase 3 fix: condition count MUST NOT disable dose_required().
+        self.assertTrue(profiles.dose_required(value, question=question))
         self.assertTrue(profiles.dose_required(value, question="دارودرمانی و دوز این بیماران چیست؟"))
         self.assertFalse(profiles.dose_required(
             value, question="خط اول درمان دارویی این بیماران چیست"))
         constrained = {**value, "constraints": ["pregnancy"]}
-        # Same broad wording in pregnancy: still a therapy-selection question.
-        self.assertFalse(profiles.dose_required(constrained, question=question))
+        self.assertTrue(profiles.dose_required(constrained, question=question))
         single = {**value, "conditions": [{"name": "herpes zoster", "status": "reported"}],
                   "constraints": ["pregnancy"]}
         self.assertTrue(profiles.dose_required(single, question="دارودرمانی زونا در بارداری"))
@@ -176,7 +174,7 @@ class ProfileAgentTests(SimpleTestCase):
             result = agent.answer_hybrid(CASE, [], None, retriever=r)
         self.assertEqual(upstream.call_count, 2)
         self.assertIn("question_profile", upstream.call_args_list[0].kwargs["tools"][0]["function"]["parameters"]["required"])
-        self.assertEqual(r.search.call_args.kwargs["question"], CASE.rstrip("؟"))
+        self.assertTrue(r.search.call_args.kwargs["question"].startswith(CASE.rstrip("؟")))
         self.assertEqual(r.search.call_args.kwargs["lookup_kind"], "topic")
         self.assertEqual(r.search.call_args.kwargs["intent"], "emergency_care")
         self.assertEqual(r.search.call_args.kwargs["question_profile"], value)

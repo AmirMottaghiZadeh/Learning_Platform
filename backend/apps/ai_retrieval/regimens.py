@@ -8,7 +8,12 @@ from .chunking import source_metadata
 
 
 ROUTE = re.compile(r"\b(?:oral(?:ly)?|intravenous(?:ly)?|intramuscular(?:ly)?|subcutaneous(?:ly)?|topical(?:ly)?|inhaled|rectal|intranasal|IV|IM|PO|SC)\b", re.I)
-INTERVAL = re.compile(r"\b(?:daily|weekly|monthly|once|twice|(?:three|four|\d+) times (?:a |per )?(?:day|week)|every\s+\d+|single dose|at bedtime|as needed|q\d+h|bid|tid|qid)\b", re.I)
+INTERVAL = re.compile(
+    r"\b(?:daily|weekly|monthly|once|twice|(?:three|four|\d+) times (?:a |per )?(?:day|week)|"
+    r"every\s+\d+|single dose|at bedtime|as needed|q\d+h|bid|tid|qid|"
+    r"per\s*(?:day|week|dose|hour)|/\s*(?:day|wk|dose|hr?|kg\s*/\s*day|kg\s+per\s+day))\b",
+    re.I,
+)
 DURATION = re.compile(r"\b(?:(?:for\s+|duration(?: of (?:therapy|treatment))?\s*:\s*)(?:\d+(?:\s*(?:to|[-–])\s*\d+)?|one|two|three|four|five|six|seven|ten)\s+(?:days?|weeks?|months?)|single dose|one.time dose|until\b|indefinitely|lifelong)\b", re.I)
 PARTS = frozenset(("amount", "route", "interval", "duration"))
 REGIMEN_CUE = re.compile(lexical.REGIMEN_HEADING + r"|\b(?:initial|titration|daily|once|twice|every|oral|intravenous)\b", re.I)
@@ -24,18 +29,94 @@ STANDARD_ADULT_DOSE = re.compile(
     re.I)
 
 
+def drug_aliases(name):
+    """Canonical normalized aliases for a drug name, including simple singular/plural."""
+    cleaned = normalize(name or "")
+    if not cleaned:
+        return set()
+    aliases = {cleaned}
+    parts = cleaned.split()
+    if len(parts) == 1 and len(parts[0]) >= 5:
+        if parts[0].endswith("s") and not parts[0].endswith("ss"):
+            aliases.add(parts[0][:-1])
+        else:
+            aliases.add(parts[0] + "s")
+    return aliases
+
+
+def drug_name_matches(title_root, drug_names):
+    """True when a monograph root matches any drug name across singular/plural forms."""
+    root_forms = drug_aliases(title_root)
+    if not root_forms:
+        return False
+    for name in drug_names:
+        if root_forms & drug_aliases(name):
+            return True
+    return False
+
+
+def condition_matches(condition, scope_text):
+    """Flexible condition matcher (token-order-independent stems + qualifier guards).
+
+    Handles UpToDate indication formatting such as "Diabetes mellitus, type 2:"
+    or "Diabetes mellitus (type 2):" against queries like "type 2 diabetes",
+    while refusing conflicting subtypes (e.g. type 1 vs type 2, diabetes
+    insipidus vs diabetes mellitus).
+    """
+    cond_norm = normalize(condition or "")
+    scope_norm = normalize(scope_text or "")
+    if not cond_norm or not scope_norm:
+        return False
+    if f" {cond_norm} " in f" {scope_norm} ":
+        return True
+    cond_tokens = [t for t in lexical.tokens(cond_norm) if t not in lexical.STOP_WORDS]
+    if not cond_tokens:
+        return False
+    scope_tokens = lexical.tokens(scope_norm)
+    scope_stems = {lexical.title_stem(t) for t in scope_tokens}
+    cond_stems = {lexical.title_stem(t) for t in cond_tokens}
+
+    # Guard against conflicting explicit subtypes/modifiers.
+    for mod in ("insipidus",):
+        if mod in scope_norm and mod not in cond_norm:
+            return False
+    cond_types = set(re.findall(r"\btype\s+([1-4])\b", cond_norm))
+    scope_types = set(re.findall(r"\btype\s+([1-4])\b", scope_norm))
+    if cond_types and scope_types and not (cond_types & scope_types):
+        return False
+    cond_stages = set(re.findall(r"\bstage\s+([1-5])\b", cond_norm))
+    scope_stages = set(re.findall(r"\bstage\s+([1-5])\b", scope_norm))
+    if cond_stages and scope_stages and not (cond_stages & scope_stages):
+        return False
+
+    # 1) Token-order-independent stem match ("type 2 diabetes" <-> "diabetes mellitus, type 2").
+    if cond_stems <= scope_stems:
+        return True
+    # 2) Core stem match when the source omits a subtype qualifier (e.g.
+    #    "Diabetes mellitus, pregestational:" or "Diabetes in pregnancy:" for "type 2 diabetes").
+    qualifiers = {"type", "types", "stage", "stages", "grade", "grades", "class", "level", "step"}
+    core_stems = {lexical.title_stem(t) for t in cond_tokens if t not in qualifiers and not t.isdigit()}
+    if core_stems and core_stems < cond_stems and core_stems <= scope_stems:
+        return True
+    return False
+
+
 def uses_adult_regimen(parent, drug, indications):
     heading = " ".join((parent.title, parent.section, *parent.heading_path))
+    aliases = sorted(drug_aliases(drug), key=len, reverse=True)
+    if not aliases:
+        return False
+    drug_pattern = "(?:" + "|".join(re.escape(alias) for alias in aliases) + ")"
     for sentence in re.split(r"(?<=[.;!?])\s+|\n", parent.text):
         bridge = STANDARD_ADULT_DOSE.search(sentence)
         if not bridge or EXCLUDED.search(sentence) or re.search(r"\b(?:not|never|uncertain|unclear|whether)\b", sentence, re.I):
             continue
         prefix = normalize(sentence[:bridge.start()])
-        if not re.search(r"(?:^| )" + re.escape(drug) + r"(?: (?:at|using|with|in|the|its))*$", prefix):
+        if not re.search(r"(?:^| )" + drug_pattern + r"(?: (?:at|using|with|in|the|its))*$", prefix):
             continue
         text = " " + normalize(heading + " " + sentence) + " "
-        if ("pregnancy" in lexical.scope_words(text)
-                and any(" " + condition + " " in text for condition in indications)):
+        if ("pregnancy" in lexical.context_words(text)
+                and any(condition_matches(condition, text) for condition in indications)):
             return True
     return False
 
@@ -80,8 +161,8 @@ def regimen_roles(passages, drugs, profile, query="", audience="general", *, sou
         return {}
     names = {normalize(name) for name in drugs} or {""}
     conditions = [normalize(c["name"]) for c in profile.get("conditions", ()) if c["status"] != "excluded"]
-    population = lexical.scope_words(" ".join((query, *profile.get("constraints", ())))) & {"pregnancy", "nonpregnant"}
-    groups = [lexical.scope_words(term) for term in profile.get("constraints", ())]
+    population = lexical.context_words(" ".join((query, *profile.get("constraints", ())))) & {"pregnancy", "nonpregnant"}
+    groups = [lexical.context_words(term) for term in profile.get("constraints", ())]
     eligibility = [group for group in groups if group & {
         "renal", "hepatic", "dialysis", "immunocompromised", "immunocompetent", "severe", "mild", "lactation",
         "breastfeeding", "trimester", "neonates", "infants"}]
@@ -106,10 +187,10 @@ def regimen_roles(passages, drugs, profile, query="", audience="general", *, sou
         for clause in re.split(r"(?<=[.;!?])\s+|\n", p.text):
             scope = " ".join((heading, clause))
             normalized = " " + normalize(scope) + " "
-            if conditions and not any(" " + c + " " in normalized for c in conditions):
+            if conditions and not any(condition_matches(c, normalized) for c in conditions):
                 continue
             if population or eligibility:
-                words = lexical.scope_words(scope)
+                words = lexical.context_words(scope)
                 stated = words & {"pregnancy", "nonpregnant"}
                 if population and stated != population:
                     # A recommendation alone cannot qualify a general adult dose.
@@ -125,7 +206,13 @@ def regimen_roles(passages, drugs, profile, query="", audience="general", *, sou
                     continue
             targets = names
             if names != {""}:
-                targets = {root} & names if root else {name for name in names if " " + name + " " in normalized}
+                if root:
+                    targets = {name for name in names if drug_aliases(root) & drug_aliases(name)}
+                else:
+                    targets = {
+                        name for name in names
+                        if any(f" {alias} " in normalized for alias in drug_aliases(name))
+                    }
             # A comparison or a shared list is not attribution of a number to each drug.
             if len(targets) != 1 or EXCLUDED.search(clause):
                 continue

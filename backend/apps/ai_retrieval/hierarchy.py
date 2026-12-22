@@ -1,0 +1,536 @@
+"""Hierarchical article -> section subtree -> full paragraph retrieval.
+
+First rank articles by title relevance (without raw title length beating a
+primary management chapter), then score each article's real section tree
+(article title -> section -> subsection -> sub-subsection -> deeper levels)
+using both heading relevance and the scores of chunks inside each subtree.
+Winning section subtrees are scoped in full (all nested descendants and
+eligible paragraphs), never sliced to the first N chunks by ordinal.
+"""
+from collections import defaultdict
+import re
+
+from django.db.models import Q
+
+from apps.ai_lab import lexical
+from apps.ai_lab.models import ReferenceParagraph, ReferenceSection
+from apps.ai_lab.section_tree import expand_sections
+from . import regimens
+
+
+# Specific complications or non-primary document types. When the user did NOT
+# ask for one of these terms, an article whose title centres on it must rank
+# below primary management/treatment/pharmacotherapy chapters even if its title
+# is shorter (e.g. "Diabetic ketoacidosis in pregnancy" vs "Preexisting
+# (pregestational) diabetes mellitus: Obstetric issues and pregnancy management").
+SPECIFIC_SYNDROME_TERMS = (
+    "ketoacidosis", "dka", "hyperosmolar", "hypoglycemia", "hypoglycaemia",
+    "retinopathy", "neuropathy", "nephropathy", "gastroparesis", "ulcer", "foot",
+    "amputation", "cataract", "glaucoma", "screening", "contraception",
+    "preconception", "prepregnancy", "counseling", "counselling", "prevention",
+    "epidemiology", "pathogenesis", "pathophysiology", "genetics", "etiology",
+    "aetiology", "prognosis", "complication", "complications", "editorial",
+    "guideline", "guidelines", "beyond the basics",
+)
+NON_CLINICAL_TITLE = re.compile(
+    r"\b(?:patient education|information for patients|beyond the basics|"
+    r"society guideline|practice guideline|editorial|erratum|correction)\b", re.I)
+PRIMARY_THERAPY_TITLE = re.compile(
+    r"\b(?:management|treatment|pharmacotherap\w*|pharmacologic\w*|drug therapy|"
+    r"medications?|glycemic|glucose|insulin|dosing|dosage|regimens?|therap\w*|"
+    r"pregnancy management|obstetric issues)\b", re.I)
+BACKGROUND_SECTION = re.compile(
+    r"\b(?:introduction|epidemiology|pathogenesis|pathophysiology|etiology|"
+    r"aetiology|definition|society guideline links?|references?|"
+    r"acknowledg\w*|prognosis|brand names?|information for patients|"
+    r"patient education)\b", re.I)
+DOSING_SECTION = re.compile(
+    r"\b(?:insulin|pharmacotherap\w*|pharmacologic\w*|drug therapy|medication|"
+    r"dosing|dosage|administration|regimens?|treatment|management|therapy|"
+    r"glycemic|glucose|oral (?:agents?|hypoglycemic|antihyperglycemic)|"
+    r"noninsulin|summary(?: and recommendations)?|recommendations?)\b", re.I)
+DOSING_HIGH_PRIORITY = re.compile(
+    r"\b(?:insulin|pharmacotherap\w*|drug therapy|dosing|dosage|"
+    r"administration|regimens?|noninsulin|oral (?:agents?|hypoglycemic|antihyperglycemic))\b", re.I)
+SUBTREE_DOSING_PATH = re.compile(r"\bdos(?:e|es|ing|age)\b(?!\s+forms?)", re.I)
+
+
+def _requested_terms(query, profile=None):
+    parts = [query or ""]
+    if isinstance(profile, dict):
+        parts.append(str(profile.get("focus") or ""))
+        for row in profile.get("conditions", ()) or ():
+            parts.append(row.get("name", "") if isinstance(row, dict) else str(row))
+        for item in profile.get("medications", ()) or ():
+            parts.append(str(item))
+        for item in profile.get("constraints", ()) or ():
+            parts.append(str(item))
+    return set(lexical.tokens(" ".join(parts)))
+
+
+def _requested_stems(query, profile=None):
+    return {lexical.title_stem(token) for token in _requested_terms(query, profile)
+            if token not in lexical.STOP_WORDS}
+
+
+def unwanted_title_penalty(title, query="", profile=None, *, intent="general"):
+    """Penalty for complication/handout titles the user did not ask about.
+
+    Returns 0 when the title matches the requested scope cleanly, and a
+    positive integer when it focuses on an unrequested acute complication,
+    screening/contraception topic or patient handout.
+    """
+    lowered = (title or "").lower()
+    asked_words = _requested_terms(query, profile)
+    asked_stems = {lexical.title_stem(word) for word in asked_words if word not in lexical.STOP_WORDS}
+    penalty = 0
+    if NON_CLINICAL_TITLE.search(lowered) and "patient" not in asked_words:
+        penalty += 12
+    title_words = set(lexical.tokens(lowered))
+    title_stems = {lexical.title_stem(word) for word in title_words}
+    therapy_intent = intent in {"treatment", "drug_therapy", "dose", "renal_dose"}
+    for term in SPECIFIC_SYNDROME_TERMS:
+        if " " in term:
+            if term in lowered and term not in (query or "").lower():
+                penalty += 8
+            continue
+        stem = lexical.title_stem(term)
+        if stem in title_stems and stem not in asked_stems:
+            # Prevention/screening asked explicitly keep no penalty; otherwise
+            # push side-topics behind the primary management chapter.
+            if term in {"prevention", "screening"} and term in (profile or {}).get("objectives", ()):
+                continue
+            penalty += 10 if term in {"ketoacidosis", "dka", "hyperosmolar", "hypoglycemia",
+                                      "hypoglycaemia", "retinopathy", "neuropathy", "nephropathy",
+                                      "gastroparesis", "ulcer", "foot", "amputation"} else 6
+    if therapy_intent and re.search(r"\b(?:diagnosis|diagnostic|epidemiology|pathogenesis)\b", lowered):
+        if not PRIMARY_THERAPY_TITLE.search(lowered):
+            penalty += 4
+    return penalty
+
+
+def article_title_score(title, query, *, context=None, profile=None, audience="general",
+                        lookup_kind="topic", intent="general", concepts=()):
+    """Numeric relevance score for an article title (higher is better).
+
+    Raw title length is deliberately NOT a primary factor so a descriptive
+    management article beats a short complication title.
+    """
+    lowered = (title or "").lower()
+    title_words = set(lexical.tokens(lowered))
+    title_stems = {lexical.title_stem(word) for word in title_words}
+    score = 0.0
+
+    # Flexible condition matching (token-order-independent + plural/singular).
+    conditions = [
+        row.get("name", "") if isinstance(row, dict) else str(row)
+        for row in (profile or {}).get("conditions", ()) or ()
+        if not (isinstance(row, dict) and row.get("status") == "excluded")
+    ]
+    for cond in conditions:
+        if regimens.condition_matches(cond, lowered):
+            score += 24.0
+        else:
+            cond_stems = {lexical.title_stem(w) for w in lexical.tokens(cond) if w not in lexical.STOP_WORDS}
+            if cond_stems:
+                score += 10.0 * len(cond_stems & title_stems) / len(cond_stems)
+
+    # Context/population alignment using context_words (pregestational/antenatal/
+    # obstetric/maternal <-> pregnancy).
+    if context is not None:
+        matched_constraints = lexical.matching_constraints(lowered, context)
+        score += 18.0 * len(matched_constraints)
+        score += lexical.heading_score(title, [title], context)
+        score += 12.0 * lexical.therapy_title_fit(title, context)
+        if context.constraints and conditions and matched_constraints:
+            if any(regimens.condition_matches(cond, lowered) for cond in conditions):
+                score += 16.0
+
+    concept_set = set(concepts) or _requested_stems(query, profile)
+    if concept_set:
+        concept_stems = {lexical.title_stem(word) for word in concept_set}
+        score += 8.0 * len(title_stems & concept_stems) / max(1, min(len(concept_stems), 6))
+
+    # Therapy / management affinity when asking about treatment or dosing.
+    if intent in {"treatment", "drug_therapy", "dose", "renal_dose"}:
+        if PRIMARY_THERAPY_TITLE.search(lowered):
+            score += 14.0
+        if re.search(r"\b(?:glycemic|insulin|pharmacotherap\w*|drug therapy|dosing|dosage)\b", lowered):
+            score += 10.0
+        if "pregnancy management" in lowered or "obstetric issues" in lowered:
+            score += 10.0
+
+    # Drug monograph edition match.
+    is_drug = "drug information" in lowered
+    if lookup_kind == "drug" and is_drug:
+        score += 25.0
+    if audience == "pediatric":
+        score += 10.0 if title_words & {"pediatric", "paediatric", "children", "infant", "neonate"} else -10.0
+    elif audience == "adult" and (title_words & {"pediatric", "paediatric", "children", "infant", "neonate"}):
+        score -= 15.0
+
+    score -= unwanted_title_penalty(title, query, profile, intent=intent)
+    return score
+
+
+def rank_articles(articles, query, *, context=None, profile=None, audience="general",
+                  lookup_kind="topic", intent="general", preferred=(), limit=16):
+    """Rank article objects by clinical title relevance and return up to ``limit``."""
+    preferred = set(preferred)
+    concepts = _requested_stems(query, profile)
+
+    def sort_key(article):
+        score = article_title_score(
+            article.title, query, context=context, profile=profile,
+            audience=audience, lookup_kind=lookup_kind, intent=intent, concepts=concepts,
+        )
+        return (
+            article.source_id not in preferred,
+            -round(score, 4),
+            len(article.title),
+            article.source_id,
+        )
+
+    ranked = sorted(articles, key=sort_key)
+    return ranked[:max(1, limit)] if limit else ranked
+
+
+def build_section_tree(sections):
+    """Return (by_id, children_by_parent, roots) for an article's sections.
+
+    Uses stored ``parent_id`` when ``hierarchy_known`` is True, and falls back
+    to ``heading_path`` prefix nesting for legacy/incomplete snapshots so the
+    real hierarchy (article -> section -> subsection -> sub-subsection -> ...)
+    is always preserved.
+    """
+    ordered = sorted(sections, key=lambda s: s.ordinal)
+    by_id = {section.pk: section for section in ordered}
+    children = defaultdict(list)
+    roots = []
+    path_owner = {}
+    for section in ordered:
+        parent_id = section.parent_id if (section.hierarchy_known and section.parent_id in by_id) else None
+        if parent_id is None:
+            path = tuple(section.heading_path or ([section.heading] if section.heading else []))
+            for depth in range(len(path) - 1, 0, -1):
+                prefix = path[:depth]
+                if prefix in path_owner and path_owner[prefix] != section.pk:
+                    parent_id = path_owner[prefix]
+                    break
+            if path:
+                path_owner[path] = section.pk
+        if parent_id is not None:
+            children[parent_id].append(section.pk)
+        else:
+            roots.append(section.pk)
+    return by_id, children, roots
+
+
+def _descendant_ids(root_id, children):
+    result, pending, seen = [], [root_id], {root_id}
+    while pending:
+        current = pending.pop()
+        result.append(current)
+        for child_id in children.get(current, ()):
+            if child_id not in seen:
+                seen.add(child_id)
+                pending.append(child_id)
+    return result
+
+
+def _section_path_text(section):
+    path = section.heading_path or ([section.heading] if section.heading else [])
+    return " > ".join(str(part) for part in path if part)
+
+
+def _prune_covered_roots(scored_roots, children):
+    """Keep the highest-scoring non-overlapping roots (ancestor covers descendant)."""
+    kept = []
+    covered = set()
+    for score, section_id in scored_roots:
+        if section_id in covered:
+            continue
+        kept.append((score, section_id))
+        covered.update(_descendant_ids(section_id, children))
+    return kept
+
+
+def _chunk_scores_by_section(sections, paragraphs_to_section, chunks, chunk_scores):
+    """Map section_id -> list of chunk relevance scores inside that section."""
+    per_section = defaultdict(list)
+    if not chunks:
+        return per_section
+    path_to_ids = defaultdict(list)
+    for section in sections:
+        path = tuple(section.heading_path or ([section.heading] if section.heading else []))
+        path_to_ids[path].append(section.pk)
+    for chunk in chunks:
+        score = float((chunk_scores or {}).get(chunk.pk, 0.0))
+        if score <= 0:
+            continue
+        matched = set()
+        for block_id in (getattr(chunk, "block_ids", None) or ()):
+            sid = paragraphs_to_section.get(block_id)
+            if sid is not None:
+                matched.add(sid)
+        if not matched:
+            path = tuple(getattr(chunk, "heading_path", None) or ([getattr(chunk, "heading", "")] if getattr(chunk, "heading", "") else []))
+            matched.update(path_to_ids.get(path, ()))
+        for sid in matched:
+            per_section[sid].append(score)
+    return per_section
+
+
+def score_article_sections(article, sections, query, *, context, chunks=(),
+                           chunk_scores=None, paragraphs_to_section=None,
+                           profile=None, audience="general", lookup_kind="topic",
+                           intent="general"):
+    """Score every section node of an article together with its subtree chunks."""
+    if not sections:
+        return [], {}, {}
+    by_id, children, _roots = build_section_tree(sections)
+    article_score = article_title_score(
+        article.title, query, context=context, profile=profile,
+        audience=audience, lookup_kind=lookup_kind, intent=intent,
+    )
+    therapy_intent = intent in {"treatment", "drug_therapy", "dose", "renal_dose"} or bool(
+        (profile or {}).get("regimen_requested"))
+    direct_scores = {}
+    section_chunk_map = _chunk_scores_by_section(
+        sections, paragraphs_to_section or {}, chunks, chunk_scores,
+    )
+    for section in sections:
+        path_text = _section_path_text(section)
+        heading = section.heading or ""
+        path_tuple = tuple(section.heading_path or ([heading] if heading else []))
+        if therapy_intent and BACKGROUND_SECTION.search(path_text) and not DOSING_HIGH_PRIORITY.search(heading):
+            direct_scores[section.pk] = -100.0
+            continue
+        score = lexical.heading_score(heading, path_tuple, context)
+        score += 12.0 * len(lexical.matching_constraints(path_text, context))
+        if therapy_intent:
+            if DOSING_HIGH_PRIORITY.search(heading):
+                score += 18.0
+            elif DOSING_HIGH_PRIORITY.search(path_text):
+                score += 10.0
+            elif DOSING_SECTION.search(path_text):
+                score += 6.0
+        # Incorporate actual chunk scores from inside this section.
+        c_scores = section_chunk_map.get(section.pk)
+        if c_scores:
+            top = sorted(c_scores, reverse=True)
+            best = top[0]
+            top_avg = sum(top[:3]) / min(3, len(top))
+            # Scale normalized/RRF scores cleanly onto the section score axis.
+            score += 20.0 * best + 10.0 * top_avg
+        direct_scores[section.pk] = score
+
+    # Bubble subtree chunk/child strength upward so a parent section (e.g.
+    # "Pharmacotherapy") reflects strong dosing/insulin subsections beneath it.
+    subtree_scores = {}
+    for section in sections:
+        desc = _descendant_ids(section.pk, children)
+        own = direct_scores.get(section.pk, 0.0)
+        if own <= -50.0:
+            subtree_scores[section.pk] = own
+            continue
+        best_child = max((direct_scores.get(cid, 0.0) for cid in desc[1:]), default=0.0)
+        # Prefer a focused subsection when its own heading is at least as
+        # strong as the ancestor; let an ancestor win only when multiple
+        # strong subsections live directly under it.
+        strong_children = sum(1 for cid in children.get(section.pk, ()) if direct_scores.get(cid, 0.0) >= 8.0)
+        combined = own + 0.35 * max(0.0, best_child) + (4.0 if strong_children >= 2 else 0.0)
+        # Add attenuated article title relevance so primary articles outrank
+        # tangential ones without burying a direct section match.
+        subtree_scores[section.pk] = combined + 0.35 * article_score
+
+    ranked = sorted(
+        ((subtree_scores[s.pk], s.ordinal, s.pk) for s in sections if subtree_scores[s.pk] > 0),
+        key=lambda item: (-item[0], item[1]),
+    )
+    return [(score, sid) for score, _ord, sid in ranked], by_id, children
+
+
+PEDIATRIC_TITLE = re.compile(r"\b(?:pediatric|paediatric|children|child|infants?|neonat\w*)\b", re.I)
+
+
+def is_excluded_article_title(title, query="", profile=None, *, audience="general", has_non_pediatric=True):
+    """True when an article should be excluded from clinical subtree selection.
+
+    - Patient education / non-clinical handouts are always excluded unless the
+      user explicitly asked for patient education / guidelines (audience=patient
+      or "patient" in requested terms).
+    - Pediatric-titled articles are excluded for adult audience, and for general
+      audience when the question did not ask about children and at least one
+      non-pediatric clinical article exists.
+    """
+    lowered = (title or "").lower()
+    asked = _requested_terms(query, profile)
+    if NON_CLINICAL_TITLE.search(lowered):
+        if audience != "patient" and "patient" not in asked and "guideline" not in asked and "guidelines" not in asked:
+            return True
+    if PEDIATRIC_TITLE.search(lowered):
+        ped_asked = audience == "pediatric" or bool(asked & {"pediatric", "paediatric", "children", "child", "infant", "infants", "neonate", "neonates", "neonatal", "adolescent", "adolescents"})
+        if not ped_asked and (audience == "adult" or has_non_pediatric):
+            return True
+    return False
+
+
+def select_section_subtrees(generation_id, articles, query, *, context,
+                            chunks=(), chunk_scores=None, profile=None,
+                            audience="general", lookup_kind="topic", intent="general",
+                            max_subtrees_per_article=4, max_total_subtrees=12,
+                            exclude_paragraph_ids=()):
+    """Select winning section subtrees across the top articles and load ALL their paragraphs.
+
+    Returns ``(rows, audit)`` where ``rows`` are ``ReferenceParagraph`` instances
+    (with ``article`` and ``section`` selected), ordered by article priority and
+    source order ``(section.ordinal, ordinal)``. No arbitrary "first 8 chunks"
+    cap is applied inside a winning section subtree.
+    """
+    if not articles:
+        return [], {"enabled": True, "articles": 0, "subtrees": 0, "paragraphs": 0, "selected": []}
+
+    # Exclude non-clinical handouts (patient education, etc.) and irrelevant
+    # pediatric-titled articles before scoring subtrees (Phase 5 item و-۴).
+    clinical_articles = [
+        article for article in articles
+        if not is_excluded_article_title(
+            article.title, query, profile, audience=audience, has_non_pediatric=False
+        )
+    ]
+    has_non_pediatric = any(not PEDIATRIC_TITLE.search(article.title or "") for article in clinical_articles)
+    filtered_articles = [
+        article for article in clinical_articles
+        if not is_excluded_article_title(
+            article.title, query, profile, audience=audience, has_non_pediatric=has_non_pediatric
+        )
+    ]
+    if not filtered_articles:
+        return [], {"enabled": True, "articles": 0, "subtrees": 0, "paragraphs": 0, "selected": []}
+
+    ranked_articles = rank_articles(
+        filtered_articles, query, context=context, profile=profile,
+        audience=audience, lookup_kind=lookup_kind, intent=intent,
+        limit=len(filtered_articles),
+    )
+    # Index chunks per article once so we never re-scan unrelated articles.
+    chunks_by_article = defaultdict(list)
+    chunk_block_ids = set()
+    for chunk in chunks:
+        chunks_by_article[chunk.source_id].append(chunk)
+        for bid in (getattr(chunk, "block_ids", None) or ()):
+            chunk_block_ids.add(bid)
+
+    paragraphs_to_section = {}
+    if chunk_block_ids:
+        for pk, sid in ReferenceParagraph.objects.filter(pk__in=list(chunk_block_ids)).values_list("pk", "section_id"):
+            paragraphs_to_section[pk] = sid
+
+    all_sections = defaultdict(list)
+    article_pks = [article.pk for article in ranked_articles]
+    for section in ReferenceSection.objects.filter(article_id__in=article_pks).order_by("article_id", "ordinal"):
+        all_sections[section.article_id].append(section)
+
+    therapy_intent = intent in {"treatment", "drug_therapy", "dose", "renal_dose"} or bool(
+        (profile or {}).get("regimen_requested"))
+    chosen_entries = []
+    article_trees = {}
+    for article in ranked_articles:
+        sections = all_sections.get(article.pk, [])
+        if not sections:
+            continue
+        scored, by_id, children = score_article_sections(
+            article, sections, query, context=context,
+            chunks=chunks_by_article.get(article.source_id, ()),
+            chunk_scores=chunk_scores,
+            paragraphs_to_section=paragraphs_to_section,
+            profile=profile, audience=audience,
+            lookup_kind=lookup_kind, intent=intent,
+        )
+        if not scored:
+            continue
+        # Only take genuinely relevant subtrees (above threshold vs article's best).
+        top_score = scored[0][0]
+        floor = max(4.0, top_score * 0.45)
+        eligible = [(score, sid) for score, sid in scored if score >= floor]
+        non_overlapping = _prune_covered_roots(eligible, children)[:max(1, max_subtrees_per_article)]
+        if not non_overlapping:
+            continue
+        article_trees[article.pk] = (article, sections, by_id, children)
+        for score, sid in non_overlapping:
+            chosen_entries.append((score, article.pk, sid))
+
+    chosen_entries.sort(key=lambda item: -item[0])
+    chosen_entries = chosen_entries[:max(1, max_total_subtrees)]
+    if not chosen_entries:
+        return [], {"enabled": True, "articles": len(ranked_articles), "subtrees": 0, "paragraphs": 0, "selected": []}
+
+    # Expand every winning root to its FULL subtree (all nested sub-subsections
+    # and deeper levels) and load ALL eligible paragraphs without ordinal slicing.
+    selected_section_ids = set()
+    section_score_map = {}
+    audit_items = []
+    for score, article_pk, root_id in chosen_entries:
+        article, sections, by_id, _children = article_trees[article_pk]
+        subtree_ids = expand_sections(sections, {root_id})
+        for sid in subtree_ids:
+            sec = by_id.get(sid)
+            if sec is None:
+                continue
+            path_text = _section_path_text(sec)
+            if therapy_intent and BACKGROUND_SECTION.search(path_text) and not DOSING_HIGH_PRIORITY.search(sec.heading or ""):
+                continue
+            selected_section_ids.add(sid)
+            if sid not in section_score_map or score > section_score_map[sid]:
+                section_score_map[sid] = score
+        root_sec = by_id[root_id]
+        audit_items.append({
+            "article_id": article.source_id,
+            "title": article.title,
+            "section": root_sec.heading,
+            "path": list(root_sec.heading_path or ([root_sec.heading] if root_sec.heading else [])),
+            "subtree_sections": len(subtree_ids),
+            "score": round(score, 3),
+        })
+
+    if not selected_section_ids:
+        return [], {"enabled": True, "articles": len(ranked_articles), "subtrees": 0, "paragraphs": 0, "selected": []}
+
+    # Keep short dose lines / labels inside dosing sections or drug monographs.
+    dosing_short_ids = {
+        sid for article_pk, (article, _sections, by_id, _children) in article_trees.items()
+        for sid in selected_section_ids
+        if sid in by_id and (
+            "drug information" in (article.title or "").lower()
+            or SUBTREE_DOSING_PATH.search(_section_path_text(by_id[sid]))
+            or DOSING_HIGH_PRIORITY.search(_section_path_text(by_id[sid]))
+        )
+    }
+    qs = ReferenceParagraph.objects.filter(
+        section_id__in=list(selected_section_ids),
+    ).filter(
+        Q(retrieval_number__isnull=False)
+        | Q(section_id__in=list(dosing_short_ids), exclusion_reason="too_short")
+    )
+    if exclude_paragraph_ids:
+        qs = qs.exclude(pk__in=list(exclude_paragraph_ids))
+    rows = list(qs.select_related("article", "section").order_by("article_id", "section__ordinal", "ordinal"))
+
+    # Preserve winning article/subtree order while keeping every paragraph inside
+    # a subtree in exact source order.
+    article_rank = {article.pk: idx for idx, article in enumerate(ranked_articles)}
+    rows.sort(key=lambda row: (
+        -round(section_score_map.get(row.section_id, 0.0), 2),
+        article_rank.get(row.article_id, 999),
+        row.section.ordinal,
+        row.ordinal,
+    ))
+    return rows, {
+        "enabled": True,
+        "articles": len(ranked_articles),
+        "subtrees": len(audit_items),
+        "subtree_sections": len(selected_section_ids),
+        "paragraphs": len(rows),
+        "selected": audit_items,
+    }

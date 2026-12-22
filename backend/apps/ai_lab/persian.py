@@ -504,6 +504,111 @@ def clinical_query(query, analysis, profile=None):
     return " ".join(words)
 
 
+def clinical_queries(query, analysis, profile=None, *, max_queries=4):
+    """Build structured multi-queries for distinct aspects of a question.
+
+    Replaces a single flat bag-of-words embedding string with focused natural
+    queries: (1) core condition + context, (2) treatment/pharmacotherapy/dosing
+    when requested, (3) per-drug dosing/management queries for named drugs, and
+    (4) distinct secondary clinical objectives (monitoring, contraindications,
+    adverse effects, diagnosis, comparison).
+    """
+    profile = profile or {}
+    conditions = [
+        str(row.get("name", "") if isinstance(row, dict) else row).strip()
+        for row in (profile.get("conditions") or ())
+        if not (isinstance(row, dict) and row.get("status") == "excluded")
+        and str(row.get("name", "") if isinstance(row, dict) else row).strip()
+    ]
+    if not conditions:
+        conditions = [
+            row["en"].strip() for row in (analysis or {}).get("subjects", ())
+            if row.get("en") and row.get("kind") in {"condition", "symptom"}
+        ]
+    medications = [
+        str(name).strip() for name in (profile.get("medications") or ())
+        if isinstance(name, str) and name.strip()
+    ]
+    if not medications:
+        medications = [
+            row["en"].strip() for row in (analysis or {}).get("subjects", ())
+            if row.get("en") and row.get("kind") == "drug"
+        ]
+    from . import lexical
+    constraints = []
+    for item in (profile.get("constraints") or ()):
+        if isinstance(item, str) and item.strip() and lexical.context_categories(item):
+            label = " ".join(sorted(lexical.scope_words(item)))
+            if label and label not in constraints:
+                constraints.append(label)
+    for item in [*(analysis or {}).get("contexts", ()), *(analysis or {}).get("population", ())]:
+        if isinstance(item, str) and item.strip() and item.strip() in _POPULATIONS:
+            if item.strip() not in constraints:
+                constraints.append(item.strip())
+
+    objectives = [obj for obj in (profile.get("objectives") or ()) if isinstance(obj, str)]
+    context_phrase = (" in " + " ".join(constraints[:2])) if constraints else ""
+    primary_subject = ", ".join(conditions[:2] or medications[:2])
+    queries = []
+    seen_sets = []
+    _connectors = frozenset({"in", "of", "for", "with", "and", "or", "the", "a", "an", "during", "to"})
+
+    def add(text):
+        cleaned = " ".join(str(text or "").split()).strip()
+        if not cleaned or cleaned.casefold() in {q.casefold() for q in queries}:
+            return
+        word_set = frozenset(
+            w.strip(".,;:()[]").casefold() for w in cleaned.split()
+            if w.strip(".,;:()[]").casefold() not in _connectors
+        )
+        # Skip near-identical queries whose content-word set already exists.
+        if word_set and any(word_set == existing for existing in seen_sets):
+            return
+        queries.append(cleaned)
+        if word_set:
+            seen_sets.append(word_set)
+
+    # 1) Core natural query (planner's concept query + primary condition/context).
+    base = clinical_query(query, analysis, profile)
+    if primary_subject:
+        main_aspect = objectives[0].replace("_", " ") if objectives and objectives[0] != "general" else ""
+        if main_aspect:
+            add(f"{primary_subject} {main_aspect}{context_phrase}")
+        else:
+            add(f"{primary_subject}{context_phrase}")
+    add(base)
+
+    # 2) Dedicated dosing/pharmacotherapy query when treatment or regimen is asked.
+    regimen = bool(profile.get("regimen_requested")) or bool(
+        {"treatment", "drug_therapy", "dose", "renal_dose"} & set(objectives)
+    )
+    if regimen and primary_subject:
+        add(f"{primary_subject}{context_phrase} pharmacotherapy dosing regimen titration")
+
+    # 3) Per-medication focused query (up to 2 named drugs).
+    for med in medications[:2]:
+        if conditions:
+            add(f"{med} dosing administration in {conditions[0]}{context_phrase}")
+        else:
+            add(f"{med} dosing administration{context_phrase}")
+
+    # 4) Distinct secondary clinical objective query.
+    secondary_hints = {
+        "monitoring": "monitoring follow-up targets",
+        "contraindications": "contraindications precautions drugs to avoid",
+        "adverse_effects": "adverse effects safety warnings",
+        "interaction": "drug interactions management",
+        "diagnosis": "diagnosis evaluation criteria",
+        "differential": "differential diagnosis distinguishing features",
+        "comparison": "comparison preferred selection",
+    }
+    for obj in objectives[1:]:
+        if obj in secondary_hints and primary_subject:
+            add(f"{primary_subject}{context_phrase} {secondary_hints[obj]}")
+
+    return queries[:max(1, max_queries)]
+
+
 def entity_terms(question, profile=None, analysis=None):
     """English entity labels for a profile the planner wrote in Persian."""
     analysis = analysis or analyze(question)

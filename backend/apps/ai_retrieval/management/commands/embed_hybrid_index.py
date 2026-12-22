@@ -145,14 +145,17 @@ class Command(BaseCommand):
                 generation.pending_embedding_inputs = [row.input_hash for _, unique in admitted for row in unique]
                 generation.save(update_fields=["embedding_tokens_reserved", "embedding_requests_used", "pending_embedding_inputs"])
                 stage = "embedding"
-                futures = {}
+                futures, consumed = {}, set()
 
                 def consume(future):
                     nonlocal paid_inputs
+                    if future in consumed:
+                        return
                     remaining, unique = futures[future]
                     values, metadata = future.result()
                     by_hash = dict(zip((row.input_hash for row in unique), values))
                     store(remaining, [by_hash[row.input_hash] for row in remaining])
+                    consumed.add(future)
                     paid_inputs += len(unique)
                     self.stdout.write(json.dumps({"paid_inputs":paid_inputs, "reused_inputs":reused_inputs,
                         "cumulative_tokens_reserved":generation.embedding_tokens_reserved,

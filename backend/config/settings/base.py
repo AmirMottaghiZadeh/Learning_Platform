@@ -802,12 +802,11 @@ AI_LAB_EMBEDDING_REVISION = config("AI_LAB_EMBEDDING_REVISION", default="1")
 AI_LAB_EMBEDDING_CACHE_TTL_SECONDS = config("AI_LAB_EMBEDDING_CACHE_TTL_SECONDS", default=3600, cast=int)
 AI_LAB_EMBEDDING_TIMEOUT_SECONDS = config("AI_LAB_EMBEDDING_TIMEOUT_SECONDS", default=30, cast=int)
 AI_LAB_EMBEDDING_PRICE_PER_MILLION = config("AI_LAB_EMBEDDING_PRICE_PER_MILLION", default="")
-AI_LAB_HYBRID_TOP_K = config("AI_LAB_HYBRID_TOP_K", default=12, cast=int)
-AI_LAB_HYBRID_CANDIDATES = config("AI_LAB_HYBRID_CANDIDATES", default=60, cast=int)
-# How many chunks one article may take before other articles fill the remaining
-# slots. Without this cap the lexical/curated channels let four hypertension
-# chapters occupy every slot and bury a global semantic hit for the asked topic.
-AI_LAB_HYBRID_MAX_CHUNKS_PER_ARTICLE = config("AI_LAB_HYBRID_MAX_CHUNKS_PER_ARTICLE", default=4, cast=int)
+AI_LAB_HYBRID_TOP_K = config("AI_LAB_HYBRID_TOP_K", default=0, cast=int)
+AI_LAB_HYBRID_CANDIDATES = config("AI_LAB_HYBRID_CANDIDATES", default=0, cast=int)
+AI_LAB_HYBRID_MIN_SIMILARITY = config("AI_LAB_HYBRID_MIN_SIMILARITY", default=0.25, cast=float)
+# Score-driven selection replaces artificial per-article chunk caps (0 = disabled).
+AI_LAB_HYBRID_MAX_CHUNKS_PER_ARTICLE = config("AI_LAB_HYBRID_MAX_CHUNKS_PER_ARTICLE", default=0, cast=int)
 # A single FTS rank must never consume the search deadline. On timeout the
 # lexical channel keeps its exact matches and semantic/curated fill the rest.
 AI_LAB_LEXICAL_STATEMENT_TIMEOUT_MS = config("AI_LAB_LEXICAL_STATEMENT_TIMEOUT_MS", default=8000, cast=int)
@@ -822,13 +821,10 @@ AI_LAB_HYBRID_CONTEXT_TOKENS = config("AI_LAB_HYBRID_CONTEXT_TOKENS", default=80
 # The writer needs enough room for a complete multi-condition or multi-aspect
 # answer; the evidence budget is separate and still bounded above.
 AI_LAB_WRITER_MAX_TOKENS = config("AI_LAB_WRITER_MAX_TOKENS", default=4096, cast=int)
-AI_LAB_HYBRID_MAX_SEARCH_ROUNDS = config("AI_LAB_HYBRID_MAX_SEARCH_ROUNDS", default=3, cast=int)
+AI_LAB_HYBRID_MAX_SEARCH_ROUNDS = config("AI_LAB_HYBRID_MAX_SEARCH_ROUNDS", default=1, cast=int)
 # Semantic recall is not a first-query luxury: a follow-up can be the only
 # place the right article is reachable when tag/alias matching is weak.
 AI_LAB_HYBRID_SEMANTIC_FOLLOWUP = config("AI_LAB_HYBRID_SEMANTIC_FOLLOWUP", default=False, cast=bool)
-# One compact LLM rerank over the bounded candidate set; never a second search.
-AI_LAB_RERANK_ENABLED = config("AI_LAB_RERANK_ENABLED", default=True, cast=bool)
-AI_LAB_RERANK_CANDIDATES = config("AI_LAB_RERANK_CANDIDATES", default=24, cast=int)
 # Roots are selected once from tagging; only an initial miss may use corpus search.
 AI_LAB_TAG_SCOPED_SEARCH = config("AI_LAB_TAG_SCOPED_SEARCH", default=True, cast=bool)
 AI_LAB_INITIAL_SEARCH_FALLBACK = config("AI_LAB_INITIAL_SEARCH_FALLBACK", default=True, cast=bool)
@@ -842,7 +838,7 @@ AI_LAB_SOURCE_CONTEXT_START_ARTICLES = config("AI_LAB_SOURCE_CONTEXT_START_ARTIC
 # The question's article shortlist: the union of alias tags, global lexical
 # hits and title matches. Scope is a ranking prior and the expansion start
 # point, never a hard filter on the first search.
-AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES = config("AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES", default=12, cast=int)
+AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES = config("AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES", default=16, cast=int)
 # How many of the best-ranked articles get neighbour and link expansion. It is
 # larger than the old three roots so a correct article ranked fourth still has
 # its own dose paragraph read.

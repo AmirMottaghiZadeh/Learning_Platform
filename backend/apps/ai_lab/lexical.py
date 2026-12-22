@@ -17,8 +17,20 @@ MAX_RANKED_PASSAGES = 18
 MAX_PASSAGE_CHARACTERS = 24000
 MAX_REGIMEN_HITS = 24
 REGIMEN_HEADING = r"dos(?:e|es|ing|age)|administration|regimen|application|frequency|duration"
-REGIMEN_NUMBER = r"\d\s*(?:mg|mcg|µg|μg|micrograms?|milligrams?|grams?|mL|units?|%)"
-REGIMEN_SCHEDULE = r"\b(?:once|twice|three times|four times) (?:a |per )?(?:daily|day|week)|\bevery \d+ hours?\b|\b(?:oral|topical|intravenous|intramuscular)\b"
+# Exact drug-dose pattern: excludes lab targets (mg/dL, g/dL, mmol/L),
+# renal rates (mL/min, mL/min/1.73 m2), concentrations (mg/mL, units/mL, g/L)
+# and percentages (HbA1c %, TIR %), while allowing weight-based dosing
+# (units/kg/day, units/kg per day, mg/kg/dose).
+DOSE_NUMBER_PATTERN = (
+    r"\b\d+(?:\.\d+)?\s*(?:mg|mcg|µg|μg|micrograms?|milligrams?|grams?|g|mL|mEq|IU|units?)\b"
+    r"(?!\s*/\s*(?:dL|L|mL|min|1\.73|mm\^?3)\b)"
+)
+REGIMEN_NUMBER = DOSE_NUMBER_PATTERN
+REGIMEN_SCHEDULE = (
+    r"\b(?:once|twice|three times|four times) (?:a |per )?(?:daily|day|week)|"
+    r"\bevery \d+ hours?\b|\b(?:per\s*(?:day|week|dose)|/\s*(?:day|wk|dose|kg\s*/\s*day|kg\s+per\s+day))\b|"
+    r"\b(?:oral|topical|intravenous|intramuscular|subcutaneous)\b"
+)
 INITIAL_THERAPY = r"\b(?:first[- ‐‑–]line|initial (?:treatment|therapy|management|choice|pharmacotherap\w*|(?:drug|medication) selection)|(?:DMARD|treatment|therapy)[- ‐‑–]na[iï]ve|treatment of choice)\b"
 LATER_THERAPY = r"\b(?:(?:second|third|fourth|later)[- ‐‑–]line|subsequent (?:therapy|treatment)|refractory|(?:treatment|drug)[- ‐‑–]resistant|inadequate response|(?:failure|failed) (?:of |to |with )?(?:first[- ‐‑–]line|initial|prior|previous|treatment|therapy))\b"
 STOP_WORDS = frozenset("a an and are as at be by for from in is it of on or the to with what which how information drug patient adult children treatment management".split())
@@ -147,7 +159,7 @@ def context_categories(text):
 def therapy_title_fit(title, context):
     if not context.therapy_entities:
         return 0.0
-    terms = scope_words(title)
+    terms = context_words(title)
     if not any(group <= terms for group in context.therapy_entities):
         return 0.0
     requested = set(context.terms).union(*context.therapy_entities, *context.constraints)
@@ -228,16 +240,16 @@ def search_context(question, queries=(), *, lookup_kind="topic", audience="gener
     broad = lookup_kind == "topic" and bool({"treatment", "drug_therapy"} & set(detected)) and not specific_scope
     if question_profile and not question_profile["regimen_requested"]:
         broad = False
-    groups = [scope_words(term) for term in (question_profile or {}).get("constraints", [])]
+    groups = [context_words(term) for term in (question_profile or {}).get("constraints", [])]
     # The planner may express the population in its query instead of a separate constraint.
-    population = scope_words(" ".join(queries)) & {"pregnancy", "nonpregnant"}
+    population = context_words(" ".join(queries)) & {"pregnancy", "nonpregnant"}
     groups.extend(frozenset([word]) for word in sorted(population))
     constraints = tuple(dict.fromkeys(group for group in groups if group))
     therapy_entities = ()
     if (question_profile and lookup_kind == "topic" and {"drug_therapy", "treatment"} & set(detected)
             and question_profile["kind"] in {"disease_question", "clinical_scenario"}):
         therapy_entities = tuple(group for condition in question_profile.get("conditions", [])
-                                 if condition["status"] == "reported" and (group := scope_words(condition["name"])))
+                                 if condition["status"] == "reported" and (group := context_words(condition["name"])))
     return SearchContext(tuple(detected), terms, tuple(concepts), aspects, lookup_kind, audience, broad, first_line,
                          first_line and initial_treatment_only(question), constraints, therapy_entities)
 

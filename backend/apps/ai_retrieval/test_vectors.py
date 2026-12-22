@@ -99,10 +99,13 @@ class NativeVectorTests(TransactionTestCase):
 
     def test_interrupt_keeps_the_requests_already_in_flight(self):
         calls, lock = [], threading.Lock()
+        all_started = threading.Barrier(3, timeout=5)
         def embed_or_interrupt(texts):
             with lock:
                 calls.append(texts)
                 nth = len(calls)
+            # Ensure all 3 requests are truly in flight before interrupting #2.
+            all_started.wait()
             if nth == 2:
                 raise KeyboardInterrupt
             return [[1, 0, 0] for _ in texts], {}
