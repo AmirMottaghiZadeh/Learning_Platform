@@ -203,7 +203,57 @@ def _requirements(question, intent, profile=None):
     return result
 
 
+_BIDI_CONTROLS = dict.fromkeys(map(ord, "\u2066\u2067\u2068\u2069\u202a\u202b\u202c\u202d\u202e\u200e\u200f\u061c"), None)
+_FA_LATIN = str.maketrans({
+    "a": "ا", "b": "ب", "c": "ک", "d": "د", "e": "ه", "f": "ف", "g": "گ", "h": "ه", "i": "ی",
+    "j": "ج", "k": "ک", "l": "ل", "m": "م", "n": "ن", "o": "و", "p": "پ", "q": "ک", "r": "ر",
+    "s": "س", "t": "ت", "u": "و", "v": "و", "w": "و", "x": "کس", "y": "ی", "z": "ز",
+})
+_PERSIAN_RE = __import__("re").compile(r"[\u0600-\u06ff]")
+_LATIN_RE = __import__("re").compile(r"[A-Za-z]")
+
+
+def _repair_mixed_token(token):
+    """Repair a drug name split between Persian and Latin letters.
+
+    The writer occasionally emits «بنazeپریل» for benazepril. Transliterate
+    the Latin fragment into Persian, try the lexicon, and fall back to the
+    Latin drug name when the Persian reading resolves; otherwise keep the
+    token (without the bidi controls).
+    """
+    if not (_PERSIAN_RE.search(token) and _LATIN_RE.search(token)):
+        return token
+    from . import persian
+    pieces = []
+    for index, ch in enumerate(token):
+        if _LATIN_RE.fullmatch(ch):
+            # A final Latin e/i is usually a silent Persian vowel (aze → از).
+            if index == len(token) - 1 and ch.lower() in "ei":
+                continue
+            pieces.append(ch.lower().translate(_FA_LATIN))
+        else:
+            pieces.append(ch)
+    candidate = "".join(pieces)
+    labels = persian.english_terms(candidate)
+    return labels[0] if labels else token
+
+
+def sanitize_answer_text(text):
+    """Remove directional isolate/control marks and repair mixed-script drug names."""
+    if not isinstance(text, str):
+        return ""
+    clean = text.translate(_BIDI_CONTROLS)
+    def repair_word(match):
+        word = match.group(0)
+        if not (_PERSIAN_RE.search(word) and _LATIN_RE.search(word)):
+            return word
+        # Keep hyphenated combination drugs separable.
+        return "-".join(_repair_mixed_token(part) if part else part for part in word.split("-"))
+    return __import__("re").sub(r"\S+", lambda m: repair_word(m) if (_PERSIAN_RE.search(m.group(0)) and _LATIN_RE.search(m.group(0)) and not re.search(r"[،؛:،.!؟?()]", m.group(0))) else m.group(0), clean)
+
+
 def _claims(text, passages):
+    text = sanitize_answer_text(text)
     known = {p.id:p for p in passages}
     citation = re.compile(r"(?:\[(?:P\d+[\s,،;؛]*)+\]\s*)+([.!?؟])?")
     result, uncited = [], False

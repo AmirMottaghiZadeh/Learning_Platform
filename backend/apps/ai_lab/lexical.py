@@ -112,11 +112,27 @@ class SearchContext:
     therapy_entities: tuple = ()
 
 
+CONTEXT_SYNONYMS = {
+    "pregnancy": ("pregnancy", "pregnant", "pregestational", "gestational", "antenatal", "obstetric",
+                  "maternal", "preconception", "conception"),
+    "renal": ("renal", "kidney", "nephro", "dialysis"),
+    "pediatric": ("pediatric", "paediatric", "children", "child", "infant", "neonate", "adolescent"),
+    "lactation": ("lactation", "breastfeeding", "nursing"),
+}
+_CONTEXT_ALIASES = {alias: canonical for canonical, aliases in CONTEXT_SYNONYMS.items() for alias in aliases}
+
+
 def scope_words(text):
     """Comparable retrieval words for an explicit qualifier, never clinical evidence."""
     text = re.sub(r"\b(?:non[- ]?|not )pregnant\b", "nonpregnant", text, flags=re.I)
     text = re.sub(r"\bpregnan(?:t|cy|cies)\b", "pregnancy", text, flags=re.I)
     return frozenset(latin_tokens(text)) - STOP_WORDS - {"during", "patients", "women", "route"}
+
+
+def context_words(text):
+    """Scope words plus the source's population synonyms (pregestational/antenatal → pregnancy)."""
+    words = scope_words(text)
+    return frozenset(words | {_CONTEXT_ALIASES[word] for word in words if word in _CONTEXT_ALIASES})
 
 
 def therapy_title_fit(title, context):
@@ -133,7 +149,7 @@ def therapy_title_fit(title, context):
 def matching_constraints(text, context):
     if not context.constraints:
         return frozenset()
-    words = scope_words(text)
+    words = context_words(text)
     return frozenset(group for group in context.constraints if group <= words)
 
 

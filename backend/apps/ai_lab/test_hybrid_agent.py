@@ -181,6 +181,11 @@ class HybridAgentTests(SimpleTestCase):
         # not rebuild and tokenize the payload for every remaining candidate.
         self.assertLessEqual(payload.call_count, 3)
 
+    def test_answer_sanitizer_removes_bidi_marks_and_repairs_mixed_drug_names(self):
+        self.assertEqual(agent.sanitize_answer_text("بن\u2066aze\u2069پریل"),
+                         "benazepril")
+        self.assertEqual(agent.sanitize_answer_text("متن فارسی سالم"), "متن فارسی سالم")
+
     def test_citation_formatting_drops_uncited_writer_text(self):
         sources = [reference(1)]
         blocks, uncited = agent._claims("عنوان پاسخ\n\nمتن مدل. [P1]\n\nمدت مصرف در منبع نیامده است.", sources)

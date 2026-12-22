@@ -58,6 +58,9 @@ named conditions in the supplied evidence, and the relevant diagnostic findings,
 specific differentiating details the supplied paragraphs provide, cite each point with [P#], and do not merge
 all conditions into a few generic sentences or answer only the first condition.
 For a broad, general treatment or drug therapy question (how a condition is treated, drug therapy of a condition) when no specific stage/severity or patient details are given, DO NOT ask for more patient details and DO NOT reply that the answer cannot be determined. Assume the source's general population and explain EVERY clinically distinct branch the supplied evidence documents conditionally — for example by disease stage/severity, presence of kidney disease or albuminuria, comorbidities, special populations, and contraindications. Write each branch out ("for stage 1 ...; for stage 2 ...") rather than listing only general statements. Name every recommended drug or drug class the evidence gives and include its documented dose, route and schedule when evidence supplies them. Cover all relevant branches in the supplied batch, not just one.
+For a pregnancy, renal, pediatric or other special-population question, use the linked population-specific management paragraphs and monographs in the supplied evidence. Give their documented drug choice, dosing, route and schedule; never say a dose is not specified while a supplied paragraph or linked monograph documents it.
+For any substantive Persian answer, structure it hierarchically from general to specific: begin with a concise **نتیجهٔ کلی:** summary paragraph, then bold-labelled sections for the next level such as **گزینههای دارویی:**, **دوز و نحوه مصرف:** and **ملاحظات و محدودیتها:**, and finally any exceptions or caveats. Use only **bold** labels (never Markdown # headings, tables or HTML). Keep each paragraph tied to its own [P#] citation(s).
+Write every drug name consistently in Latin letters exactly as in the evidence (for example benazepril, amlodipine); never split a drug name between Persian and Latin characters and never insert bidi or control characters inside a word. If a Persian name is useful, put the full Latin name first and the Persian transliteration in parentheses.
 When the question asks for all, every, list or complete items (تمام، همه، فهرست، لیست), enumerate EVERY item the
 supplied evidence documents, grouped as the source groups them; never shorten with «...», «مانند» or skip items.
 Use every supplied paragraph of a listed section that contributes an item, and cite each item's paragraph.
@@ -186,6 +189,7 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
     group_stems = evidence.condition_stems(groups) if len(groups) > 1 else []
     joint_stems = evidence.joint_condition_stems(question_profile)
     joint_ids = evidence.joint_article_ids(passages, joint_stems)
+    context_ids = evidence.context_article_ids(passages, question_profile)
     passage_conditions = {}
     if group_stems:
         for passage in passages:
@@ -211,6 +215,14 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
                  + lexical.text_score(labels, context) + 8 * len(scoped)
                  + 6 * lexical.therapy_title_fit(passage.title, context)
                  + (16 if passage.article_id in joint_ids else 0))
+        if context_ids:
+            if passage.article_id in context_ids:
+                score += 18
+            else:
+                score -= 14
+                if re.search(r"\b(?:pediatric|paediatric|children|child|adolescent|infant|neonate)\b",
+                             passage.title or "", re.I):
+                    score -= 18
         if diagnostic_only:
             section_path = " ".join((passage.title, *path))
             if evidence.DIAGNOSIS_TEXT.search(section_path) or evidence.DIAGNOSIS_TEXT.search(passage.text or ""):
@@ -287,6 +299,10 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
                                        for row in rows if row[0].article_id in joint_ids}))) if joint_ids else 0
     joint_taken = 0
     joint_branch_counts = {}
+    context_cap = min(12, max(8, 2 * len({tuple(row[0].heading_path) or (row[0].section,)
+                                         for row in rows if row[0].article_id in context_ids}))) if context_ids else 0
+    context_taken = 0
+    context_branch_counts = {}
 
     def joint_priority(passage, index):
         if joint_taken >= joint_cap or passage.article_id not in joint_ids:
@@ -306,9 +322,33 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
             return 1
         return 2
 
+    def context_priority(passage, index):
+        if context_taken >= context_cap or passage.article_id not in context_ids:
+            return 0
+        branch = tuple(passage.heading_path) or (passage.section,)
+        if context_branch_counts.get(branch, 0) >= 2:
+            return 0
+        path = " > ".join(passage.heading_path or (passage.section,))
+        if re.search(r"insulin|pharmacotherap|dosing|dosage", path, re.I):
+            score = 4
+        elif re.search(r"summary|recommend|delivery", path, re.I):
+            score = 3
+        elif re.search(r"treatment|therapy|management", path, re.I):
+            score = 2
+        else:
+            score = 1
+        title = (passage.title or "").lower()
+        # During-pregnancy management outranks prepregnancy counseling when
+        # the question asks about pregnant patients.
+        if (re.search(r"antenatal|pregnancy management|gestational|obstetric|glycemic", title)
+                and not re.search(r"prepregnancy|preconception|counseling|contraception", title)):
+            score += 5
+        return score
+
     while rows:
         position = max(range(len(rows)), key=lambda i: (
             joint_priority(rows[i][0], i),
+            context_priority(rows[i][0], i),
             rows[i][1],
             bool(remaining and "treatment_selection" in rows[i][3] - covered),
             any(part == "amount" for _, part in remaining.get(rows[i][0].id, set()) - drug_covered),
@@ -320,6 +360,10 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
             joint_taken += 1
             branch = tuple(passage.heading_path) or (passage.section,)
             joint_branch_counts[branch] = joint_branch_counts.get(branch, 0) + 1
+        if passage.article_id in context_ids and context_taken < context_cap:
+            context_taken += 1
+            branch = tuple(passage.heading_path) or (passage.section,)
+            context_branch_counts[branch] = context_branch_counts.get(branch, 0) + 1
         covered.update(roles)
         passage_group_indices = passage_conditions.get(passage.id, set())
         covered_conditions.update(passage_group_indices)
@@ -563,14 +607,15 @@ def answer_scoped(question, history, request, *, progress, publish, observe, on_
         progress("answering");on_event({"type":"answer_reset","part_index":0})
         def draft(text):
             telemetry.mark("first_answer_delta_ms")
-            on_event({"type":"answer_delta","part_index":0,"text":text})
+            on_event({"type":"answer_delta","part_index":0,
+                      "text":agent.sanitize_answer_text(text)})
         with telemetry.operation("answering"):
             message,meta=stream_chat([{"role":"system","content":ANSWER_PROMPT},
                 {"role":"user","content":json.dumps({**common,"evidence":agent._evidence_payload(selected)},ensure_ascii=False)}],
                 tool_choice="none",max_tokens=max(1200, settings.AI_LAB_WRITER_MAX_TOKENS),on_delta=draft,check_cancelled=check_cancelled)
         stages.append({"stage":"answering",**meta})
         if message.get("tool_calls"):raise ProviderError("UNEXPECTED_SEARCH_TOOL")
-        raw=message.get("content") or ""
+        raw=agent.sanitize_answer_text(message.get("content") or "")
         claims,uncited=agent._claims(raw,selected)
         if claims and not re.search(r"[\u0600-\u06ff]",raw):raise ProviderError("INVALID_MODEL_OUTPUT")
     else:

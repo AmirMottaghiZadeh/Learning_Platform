@@ -180,14 +180,18 @@ def dose_required(profile, question="", query=""):
     goals = set(profile.get("objectives") or ())
     if profile.get("kind") == "drug_question" or goals & {"dose", "renal_dose"}:
         return True
-    if profile.get("constraints") or profile.get("medications"):
-        return True
     conditions = [c for c in profile.get("conditions", ())
                   if isinstance(c, dict) and c.get("status") != "excluded"]
     # Judge dosing from the patient's own wording, not a planner paraphrase.
     text = question or query or ""
-    if len(conditions) >= 2 and not _DOSE_WORD.search(text):
+    # A question naming several conditions and not asking for a dose is a
+    # therapy-selection question; one missing dose line must not make it
+    # partial, even when a population qualifier is present.
+    if (question and len(conditions) >= 2 and not _DOSE_WORD.search(text)
+            and profile.get("kind") != "drug_question" and not goals & {"dose", "renal_dose"}):
         return False
+    if profile.get("constraints") or profile.get("medications"):
+        return True
     return True
 
 

@@ -123,6 +123,12 @@ def drug_name_catalog(source_generation):
         root = tuple(normalize(title.split(":",1)[0].split("(",1)[0]).split())
         if root and len(root) <= 6:
             names.setdefault(root, []).append((identifier,title))
+    # Source prose often says "insulin" while the monograph is titled
+    # "Insulins: Drug information"; expose the singular alias for a one-word
+    # plural monograph name so treatment-drug detection finds it.
+    for root, rows in list(names.items()):
+        if len(root) == 1 and len(root[0]) >= 5 and root[0].endswith("s"):
+            names.setdefault((root[0][:-1],), rows)
     return names
 
 
@@ -198,11 +204,23 @@ class HybridRetriever:
             set(concepts) | set(context.aspects) | {token for entity in entities for token in entity})}
         entity_stems = [frozenset(_title_stem(token) for token in entity) for entity in entities]
         joint_stems = evidence.joint_condition_stems(profile)
+        context_canon = set()
+        for constraint in (profile or {}).get("constraints", ()):
+            context_canon |= set(lexical.context_words(str(constraint))) & set(lexical.CONTEXT_SYNONYMS)
+        context_condition_stems = [frozenset(lexical.title_stem(word)
+                                             for word in lexical.tokens(row.get("name", "") if isinstance(row, dict) else str(row))
+                                             if word not in lexical.STOP_WORDS and word not in evidence.CONDITION_QUALIFIERS
+                                             and not word.isdigit())
+                                   for row in (profile or {}).get("conditions", ())]
+        context_condition_stems = [group for group in context_condition_stems if group]
 
         def rank(article):
             words = set(lexical.tokens(article.title))
             title_stems = {_title_stem(token) for token in words}
             joint_match = bool(joint_stems) and all(group <= title_stems for group in joint_stems)
+            context_match = (bool(context_canon and context_condition_stems)
+                             and context_canon <= lexical.context_words(article.title)
+                             and any(group <= title_stems for group in context_condition_stems))
             drug = "drug information" in article.title.lower()
             pediatric = bool(words & {"pediatric", "paediatric", "children"})
             exact_drug = set(lexical.tokens(monographs._monograph_root(article.title.split(":", 1)[0]))) == concepts
@@ -219,6 +237,7 @@ class HybridRetriever:
                 audience == "pediatric" and not pediatric,
                 (audience == "adult" or (lookup_kind == "drug" and audience == "general")) and pediatric,
                 article.source_id not in preferred,
+                not context_match,
                 not joint_match,
                 -max(overlap, default=0), -max(stem_overlap, default=0),
                 -sum(overlap) - sum(stem_overlap),
@@ -262,6 +281,10 @@ class HybridRetriever:
                     return True
                 if joint_stems and all(group <= title_stems for group in joint_stems):
                     return True
+                if (context_canon and context_condition_stems
+                        and context_canon <= lexical.context_words(article.title)
+                        and any(group <= title_stems for group in context_condition_stems)):
+                    return True
                 return lexical.heading_score(article.title, [article.title], context) > 0
             relevant_rows = [row for row in rows if relevant(row)]
             if relevant_rows:
@@ -282,6 +305,21 @@ class HybridRetriever:
         # "hemorrhagic stroke"), which is how a scope ended up searching only
         # the ordinary hypertension chapter.
         by_id = {article.source_id: article for article in rows}
+        # A population/context-specific article whose title names the condition
+        # and the requested context (pregnancy/renal/…) is a primary source;
+        # take it before alias-group roots can fill the whole scope.
+        if context_canon and context_condition_stems:
+            context_rows = sorted(
+                (article for article in rows
+                 if context_canon <= lexical.context_words(article.title)
+                 and any(group <= {_title_stem(token) for token in lexical.tokens(article.title)}
+                         for group in context_condition_stems)
+                 and "patient education" not in article.title.lower()
+                 and re.search(r"management|treatment|therap|pharmacolog|dosing|dosage|glycemic|glucose|medication",
+                               article.title, re.I)),
+                key=rank)
+            for article in context_rows:
+                take(article)
         # For a comorbid-condition treatment question, the article whose title
         # names every condition is the primary source for the combined answer.
         if joint_stems:
@@ -433,6 +471,32 @@ class HybridRetriever:
                         self.scope.bind([identifier])
                         return
         catalog = self.catalog_ids(query, audience, intent, lookup_kind, profile)
+        # A population/context qualifier (pregnancy, renal, pediatric, …) often
+        # lives in a dedicated management article whose title does not repeat
+        # the question's exact alias. Add title-metadata candidates matching
+        # both the named condition and the context synonym (bounded; no body scan).
+        if profile and profile.get("constraints") and intent in {"treatment", "drug_therapy", "dose", "renal_dose"}:
+            context_canon = set()
+            for constraint in profile.get("constraints", ()):
+                context_canon |= set(lexical.context_words(str(constraint))) & set(lexical.CONTEXT_SYNONYMS)
+            condition_terms = []
+            for row in profile.get("conditions", ()):
+                name = row.get("name", "") if isinstance(row, dict) else str(row)
+                if isinstance(row, dict) and row.get("status") == "excluded":
+                    continue
+                condition_terms.extend(word for word in lexical.tokens(name) if len(word) >= 4
+                                       and word not in lexical.STOP_WORDS)
+            if context_canon and condition_terms:
+                context_filter = reduce(operator.or_, (
+                    Q(title__icontains=alias) for canonical in context_canon
+                    for alias in lexical.CONTEXT_SYNONYMS.get(canonical, ())), Q(pk__in=[]))
+                condition_filter = reduce(operator.or_, (
+                    Q(title__icontains=word) for word in list(dict.fromkeys(condition_terms))[:4]), Q(pk__in=[]))
+                extra = list(ReferenceArticle.objects.filter(
+                    context_filter & condition_filter, generation_id=self.generation.source_generation,
+                    is_directory=False).values_list("source_id", flat=True)[:30])
+                if extra:
+                    catalog = list(dict.fromkeys([*extra, *catalog]))
         # No exact alias is still a fallback scope, even when the global
         # shortlist finds the article: the rebind rule keys off this flag.
         fallback = not catalog and settings.AI_LAB_INITIAL_SEARCH_FALLBACK
@@ -1208,6 +1272,79 @@ class HybridRetriever:
             for row in branch_rows[:12]:
                 chosen.append(row)
                 total_tokens += row.token_count
+        if (lookup_kind == "topic" and not supplement and question_profile
+                and question_profile.get("regimen_requested") and question_profile.get("constraints")):
+            # A population-specific management article (pregnancy/renal/etc.)
+            # may sit beside the main disease article. Add its treatment,
+            # pharmacotherapy and dosing branch chunks so the writer sees the
+            # source's actual regimen instead of reporting it as missing.
+            context_canon = set()
+            for constraint in question_profile.get("constraints", ()):
+                context_canon |= set(lexical.context_words(str(constraint))) & set(lexical.CONTEXT_SYNONYMS)
+            condition_stems = [frozenset(lexical.title_stem(word)
+                                         for word in lexical.tokens(row.get("name", "") if isinstance(row, dict) else str(row))
+                                         if word not in lexical.STOP_WORDS and word not in evidence.CONDITION_QUALIFIERS
+                                         and not word.isdigit())
+                               for row in question_profile.get("conditions", ())]
+            condition_stems = [group for group in condition_stems if group]
+            if context_canon and condition_stems:
+                candidates = {}
+                for row in chosen:
+                    candidates[row.source_id] = row.title
+                for article in self._article_cache.values():
+                    candidates.setdefault(article.source_id, article.title)
+                # Root selection added title-matched population articles to the
+                # scope; include every scope article in the candidate titles.
+                missing_scope = [identifier for identifier in self.scope.ids if identifier not in candidates]
+                if missing_scope:
+                    for identifier, title in ReferenceArticle.objects.filter(
+                            generation_id=self.generation.source_generation,
+                            source_id__in=missing_scope).values_list("source_id", "title"):
+                        candidates[identifier] = title
+                context_ids = []
+                for source_id, title in candidates.items():
+                    if "patient education" in title.lower():
+                        continue
+                    title_words = lexical.context_words(title)
+                    stems = {lexical.title_stem(word) for word in lexical.tokens(title)}
+                    if (context_canon <= title_words
+                            and any(group <= stems for group in condition_stems)):
+                        context_ids.append((source_id, title))
+
+                def context_title_priority(item):
+                    title = item[1].lower()
+                    return (not bool(re.search(r"glycemic|pharmacolog|dosing|treatment|therapy", title)),
+                            len(title))
+
+                already = {row.pk for row in chosen}
+                branch_rows = []
+                for source_id, _title in sorted(context_ids, key=context_title_priority)[:3]:
+                    rows = list(SearchChunk.objects.filter(
+                        generation=self.generation, source_id=source_id).order_by("ordinal"))
+                    found = []
+                    for row in rows:
+                        if row.pk in already:
+                            continue
+                        path = " > ".join(row.heading_path) or row.heading
+                        background = re.search(
+                            r"\b(?:introduction|epidemiology|pathogenesis|pathophysiology|etiology|aetiology|"
+                            r"definition|society guideline links?|references?|acknowledg\w*|prognosis)\b",
+                            path, re.I)
+                        branch = re.search(
+                            r"\b(?:insulin|pharmacotherap\w*|drug therapy|dosing|dosage|administration|"
+                            r"regimen|treatment|management|therapy|summary|recommend\w*)\b", path, re.I)
+                        if branch and not background:
+                            # Prefer insulin/dosing/pharmacotherapy branches over
+                            # generic management sections.
+                            priority = 0 if re.search(r"insulin|pharmacotherap|dosing|dosage", path, re.I) else 1
+                            found.append((priority, row.ordinal, row))
+                    found.sort(key=lambda item: (item[0], item[1]))
+                    branch_rows.extend(row for _, _, row in found[:8])
+                    if len(branch_rows) >= 16:
+                        break
+                for row in branch_rows[:16]:
+                    chosen.append(row)
+                    total_tokens += row.token_count
         with telemetry.operation("passage_build"):
             passages = self.passages(chosen, consume=False)
         from . import source_context

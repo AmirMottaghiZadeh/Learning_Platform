@@ -107,7 +107,11 @@ class ProfileValidationTests(SimpleTestCase):
         self.assertFalse(profiles.dose_required(
             value, question="خط اول درمان دارویی این بیماران چیست"))
         constrained = {**value, "constraints": ["pregnancy"]}
-        self.assertTrue(profiles.dose_required(constrained, question=question))
+        # Same broad wording in pregnancy: still a therapy-selection question.
+        self.assertFalse(profiles.dose_required(constrained, question=question))
+        single = {**value, "conditions": [{"name": "herpes zoster", "status": "reported"}],
+                  "constraints": ["pregnancy"]}
+        self.assertTrue(profiles.dose_required(single, question="دارودرمانی زونا در بارداری"))
 
     def test_an_explicit_non_regimen_treatment_question_is_not_forced_into_dosing(self):
         # A nonpharmacologic or surgical treatment question is a treatment

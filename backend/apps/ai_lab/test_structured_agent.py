@@ -305,6 +305,18 @@ class StructuredAgentTests(SimpleTestCase):
                 self.assertEqual(part["items"][0]["title"], p.title)
                 self.assertEqual(model.call_count, 2)
 
+    def test_context_management_article_is_recognised_for_pregnancy(self):
+        from apps.ai_retrieval import evidence
+        value = profile(kind="disease_question", objectives=["drug_therapy"], regimen_requested=True,
+                        conditions=[{"name": "type 2 diabetes", "status": "reported"},
+                                    {"name": "hyperlipidemia", "status": "reported"}],
+                        medications=[], findings=[], constraints=["pregnancy"])
+        prenatal = replace(reference(10), article_id="4802",
+                           title="Preexisting (pregestational) diabetes mellitus: Antenatal glycemic management")
+        handout = replace(reference(11), article_id="15731",
+                          title="Patient education: Care during pregnancy for people with type 1 or type 2 diabetes")
+        self.assertEqual(evidence.context_article_ids([prenatal, handout], value), {"4802"})
+
     def test_joint_conditions_ignore_stage_and_use_combined_article(self):
         from apps.ai_retrieval import evidence
         value = profile(kind="disease_question", objectives=["drug_therapy"], regimen_requested=True,

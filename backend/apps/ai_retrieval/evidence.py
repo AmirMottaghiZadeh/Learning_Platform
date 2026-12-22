@@ -103,6 +103,44 @@ def joint_article_ids(passages, stems):
             if passage.article_id and all(group <= title_stems(passage) for group in stems)}
 
 
+def context_article_ids(passages, question_profile):
+    """Articles whose title names a named condition and the requested context
+    (pregnancy/renal/pediatric/…), excluding patient-education handouts."""
+    if not question_profile or not question_profile.get("constraints"):
+        return set()
+    from apps.ai_lab import lexical
+    canon = set()
+    for constraint in question_profile.get("constraints", ()):
+        canon |= set(lexical.context_words(str(constraint))) & set(lexical.CONTEXT_SYNONYMS)
+    condition_stems = []
+    for row in question_profile.get("conditions", ()):
+        name = row.get("name", "") if isinstance(row, dict) else str(row)
+        if isinstance(row, dict) and row.get("status") == "excluded":
+            continue
+        group = frozenset(lexical.title_stem(word) for word in lexical.tokens(name)
+                          if word not in lexical.STOP_WORDS and word not in CONDITION_QUALIFIERS
+                          and not word.isdigit())
+        if group:
+            condition_stems.append(group)
+    if not canon or not condition_stems:
+        return set()
+    found = set()
+    seen_titles = {}
+    for passage in passages:
+        if not passage.article_id:
+            continue
+        title = passage.title or ""
+        if passage.article_id in seen_titles:
+            continue
+        seen_titles[passage.article_id] = title
+        if "patient education" in title.lower():
+            continue
+        stems = title_stems(passage)
+        if canon <= lexical.context_words(title) and any(group <= stems for group in condition_stems):
+            found.add(passage.article_id)
+    return found
+
+
 def passage_stems(passage):
     return {lexical.title_stem(word) for word in lexical.tokens(" ".join((
         passage.title, passage.section, *passage.heading_path, passage.text)))}
@@ -178,6 +216,7 @@ def seed_passages(passages, question, query, *, lookup_kind="topic", audience="g
     context = lexical.search_context(question or query, [query], lookup_kind=lookup_kind,
         audience=audience, intent=intent, keywords=keywords, question_profile=question_profile)
     joint_ids = joint_article_ids(passages, joint_condition_stems(question_profile))
+    context_ids = context_article_ids(passages, question_profile)
     rows = []
     for position, passage in enumerate(passages):
         if passage.media:
@@ -187,7 +226,8 @@ def seed_passages(passages, question, query, *, lookup_kind="topic", audience="g
                  + 12 * len(lexical.matching_constraints(
                      " ".join((" > ".join(passage.heading_path) or passage.section, passage.text)), context))
                  + 6 * lexical.therapy_title_fit(passage.title, context)
-                 + (18 if passage.article_id in joint_ids else 0))
+                 + (18 if passage.article_id in joint_ids else 0)
+                 + (18 if passage.article_id in context_ids else 0))
         rows.append((score, position, passage))
     rows.sort(key=lambda row: (-row[0], row[1]))
     per_section, chosen = {}, []
@@ -235,6 +275,7 @@ def focus_passages(passages, question, query, *, lookup_kind="topic", audience="
     group_stems = condition_stems(groups)
     joint_stems = joint_condition_stems(question_profile)
     joint_ids = joint_article_ids(passages, joint_stems)
+    context_ids = context_article_ids(passages, question_profile)
     diagnostic_only = bool({"diagnosis", "differential"} & specific) and not therapy
 
     rows, seen, duplicates, off_scope = [], set(), 0, 0
@@ -292,7 +333,8 @@ def focus_passages(passages, question, query, *, lookup_kind="topic", audience="
         score = (lexical.heading_score(passage.section, passage.heading_path, context)
                  + 2 * lexical.text_score(passage.text, context) + 4 * len(roles)
                  + 4 * lexical.text_score(" ".join(label["quote"] for label in passage.context[-2:]), context)
-                 + aspect_bonus - penalty + (18 if passage.article_id in joint_ids else 0))
+                 + aspect_bonus - penalty + (18 if passage.article_id in joint_ids else 0)
+                 + (18 if passage.article_id in context_ids else 0))
         labels = " ".join(label["quote"] for label in passage.context[-2:])
         scope = lexical.matching_constraints(" ".join((path, labels, passage.text)), context)
         score += 12 * len(scope) + 6 * lexical.therapy_title_fit(passage.title, context)
@@ -328,6 +370,26 @@ def focus_passages(passages, question, query, *, lookup_kind="topic", audience="
                 selected.add(passage.id)
                 joint_chosen += 1
                 if joint_chosen >= joint_limit:
+                    break
+        if context_ids and therapy:
+            branch_counts = {}
+            context_limit = min(maximum, max(6, target))
+            context_chosen = 0
+            for passage, _, roles, _ in rows:
+                if passage.article_id not in context_ids or passage.media:
+                    continue
+                branch = tuple(passage.heading_path) or (passage.section,)
+                path = " > ".join(branch)
+                if (branch_counts.get(branch, 0) >= 2
+                        or (re.search(r"\b(?:introduction|epidemiology|pathogenesis|pathophysiology|"
+                                      r"etiology|aetiology|definition|society guideline|references?|"
+                                      r"acknowledg\w*|prognosis|complication)\b", path, re.I)
+                            and not roles)):
+                    continue
+                branch_counts[branch] = branch_counts.get(branch, 0) + 1
+                selected.add(passage.id)
+                context_chosen += 1
+                if context_chosen >= context_limit:
                     break
         # A retrieved article's own best paragraph is evidence even when the
         # lexical score underrates a synonym-titled source ("Drugs used for
