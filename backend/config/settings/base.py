@@ -842,6 +842,10 @@ AI_LAB_SOURCE_CONTEXT_START_ARTICLES = config("AI_LAB_SOURCE_CONTEXT_START_ARTIC
 # hits and title matches. Scope is a ranking prior and the expansion start
 # point, never a hard filter on the first search.
 AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES = config("AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES", default=16, cast=int)
+# P0: the union of articles fed to the hierarchical subtree selector. The
+# correct article may not be in the literal shortlist, so title scoring sees
+# a wider set (scope roots + top candidate chunks + chosen articles).
+AI_LAB_HIERARCHY_ARTICLES = config("AI_LAB_HIERARCHY_ARTICLES", default=48, cast=int)
 # How many of the best-ranked articles get neighbour and link expansion. It is
 # larger than the old three roots so a correct article ranked fourth still has
 # its own dose paragraph read.

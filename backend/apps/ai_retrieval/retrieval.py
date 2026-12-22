@@ -147,6 +147,40 @@ def article_title_catalog(source_generation):
                  ).values_list("source_id", "title"))
 
 
+def inherit_subtree_scores(passages, subtree_ids, passage_vector_scores, *, article_scores=None):
+    """Give hierarchy-loaded subtree paragraphs an inherited similarity score.
+
+    A paragraph loaded because it belongs to a winning section subtree often
+    has no chunk hit of its own. Without a score it enters ordering as 0 and
+    lands behind every scored paragraph. Inherit the best cosine score of the
+    same section (or a fraction of the article's best). ``article_scores``
+    carries the best candidate cosine per article, so an article discovered
+    only by the hierarchy (its chunks were outside ``chosen``) still gets a
+    grounded inherited score. Mutates and returns ``passage_vector_scores``.
+    """
+    if not subtree_ids or not (passage_vector_scores or article_scores):
+        return passage_vector_scores
+    section_best, article_best = {}, {
+        article_id: float(score) for article_id, score in (article_scores or {}).items()
+    }
+    for passage in passages:
+        sim = passage_vector_scores.get(passage.id)
+        if sim is None:
+            continue
+        key = (passage.article_id, tuple(passage.heading_path or ()) or (passage.section,))
+        section_best[key] = max(section_best.get(key, 0.0), sim)
+        article_best[passage.article_id] = max(article_best.get(passage.article_id, 0.0), sim)
+    for passage in passages:
+        if passage.id not in subtree_ids or passage.id in passage_vector_scores or passage.media:
+            continue
+        key = (passage.article_id, tuple(passage.heading_path or ()) or (passage.section,))
+        base = section_best.get(key)
+        inherited = base * 0.98 if base is not None else article_best.get(passage.article_id, 0.0) * 0.85
+        if inherited > 0:
+            passage_vector_scores[passage.id] = inherited
+    return passage_vector_scores
+
+
 class HybridRetriever:
     def __init__(self, request, *, generation=None, check_cancelled=lambda:None):
         self.request, self.consumed = request, set()
@@ -1414,10 +1448,25 @@ class HybridRetriever:
         hierarchy_audit = {"enabled": False}
         subtree_rows = []
         if lookup_kind == "topic" and not supplement:
+            # P0: select section subtrees over the real union of articles, not
+            # only the articles that already produced chosen chunks. Scope roots
+            # and top lexical/vector candidate articles are added before the
+            # hierarchy runs, and the wider cap lets title scoring discover the
+            # correct article even when its chunks were outside ``chosen``.
+            hierarchy_limit = max(1, int(
+                getattr(settings, "AI_LAB_HIERARCHY_ARTICLES", 48)
+                or settings.AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES))
+            candidate_article_ids = []
+            for row in candidates:
+                if row.source_id not in candidate_article_ids:
+                    candidate_article_ids.append(row.source_id)
+                if len(candidate_article_ids) >= hierarchy_limit:
+                    break
             top_article_ids = list(dict.fromkeys([
-                *(self.scope.ids if settings.AI_LAB_TAG_SCOPED_SEARCH else ()),
                 *(row.source_id for row in chosen),
-            ]))[:max(1, settings.AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES)]
+                *(self.scope.ids if settings.AI_LAB_TAG_SCOPED_SEARCH else ()),
+                *candidate_article_ids,
+            ]))[:hierarchy_limit]
             if top_article_ids:
                 missing_ids = [aid for aid in top_article_ids if aid not in self._article_cache]
                 if missing_ids:
@@ -1472,17 +1521,37 @@ class HybridRetriever:
             source_audit = {"enabled": False}
         drugs = source_audit.get("regimen_drugs", [])
         passage_vector_scores = {}
+        article_candidate_best = {}
         if real_vector_scores:
             for chunk in candidates:
                 sim = real_vector_scores.get(chunk.pk)
                 if sim is None:
                     continue
+                sim = float(sim)
+                article_candidate_best[chunk.source_id] = max(
+                    article_candidate_best.get(chunk.source_id, 0.0), sim,
+                )
                 for block_id in (chunk.block_ids or ()):
                     pid = "P" + str(block_id)
                     if pid not in passage_vector_scores or sim > passage_vector_scores[pid]:
-                        passage_vector_scores[pid] = float(sim)
+                        passage_vector_scores[pid] = sim
+        if subtree_ids and real_vector_scores:
+            # P0: paragraphs loaded by the winning section subtree often have no
+            # chunk hit of their own. Without an inherited score they enter
+            # ordered_evidence with sim=0 and are pushed behind every scored
+            # paragraph (then cut by the token budget).
+            inherit_subtree_scores(
+                passages, subtree_ids, passage_vector_scores,
+                article_scores=article_candidate_best,
+            )
         with telemetry.operation("evidence_focus"):
-            regimen_roles = regimens.regimen_roles(passages, drugs, question_profile, query, audience) if drugs else {}
+            # Regimen roles are computed from the retrieved context too: a
+            # treatment question names no drug, yet the recommended agents'
+            # dosing rows must still be guaranteed for the writer.
+            regimen_roles = (
+                regimens.regimen_roles(passages, drugs, question_profile, query, audience)
+                if (question_profile and question_profile.get("regimen_requested")) else {}
+            )
             passages, focus = evidence.focus_passages(passages, question or query, query, regimen_roles=regimen_roles,
                 lookup_kind=lookup_kind, audience=audience, intent=intent, keywords=keywords,
                 question_profile=question_profile, subtree_ids=subtree_ids or None,

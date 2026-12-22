@@ -14,7 +14,6 @@ from django.db.models import Q
 
 from apps.ai_lab import lexical
 from apps.ai_lab.models import ReferenceParagraph, ReferenceSection
-from apps.ai_lab.section_tree import expand_sections
 from . import regimens
 
 
@@ -472,8 +471,12 @@ def select_section_subtrees(generation_id, articles, query, *, context,
     section_score_map = {}
     audit_items = []
     for score, article_pk, root_id in chosen_entries:
-        article, sections, by_id, _children = article_trees[article_pk]
-        subtree_ids = expand_sections(sections, {root_id})
+        article, sections, by_id, children = article_trees[article_pk]
+        # P0: expand from the reconstructed section tree (``children`` built by
+        # build_section_tree, including its heading_path fallback when stored
+        # parent_id/hierarchy_known is incomplete). Expanding via raw
+        # section.parent_id dropped every nested subsection on legacy snapshots.
+        subtree_ids = set(_descendant_ids(root_id, children))
         for sid in subtree_ids:
             sec = by_id.get(sid)
             if sec is None:

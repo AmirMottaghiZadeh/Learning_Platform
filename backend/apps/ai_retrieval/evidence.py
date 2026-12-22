@@ -284,16 +284,55 @@ def focus_passages(passages, question, query, *, lookup_kind="topic", audience="
             kept.append((sim, position, passage))
         kept.sort(key=lambda row: (-row[0], row[1]))
         min_sim = float(getattr(settings, "AI_LAB_HYBRID_MIN_SIMILARITY", 0.0) or 0.0)
-        best_sim = max((row[0] for row in kept), default=0.0)
-        # Relative threshold (Phase 5 item و-۲): keeps focus meaningful across
-        # embedding profiles/distributions instead of a flat 0.25 floor.
-        threshold = max(min_sim, best_sim * 0.7) if best_sim > 0.0 else min_sim
+        # P0: the relative threshold is per article, not one global best. A
+        # high-similarity monograph paragraph used to raise the threshold for
+        # every other article and delete the correct article's treatment
+        # paragraphs. Each article is compared to its own best.
+        article_best = {}
+        for sim, _pos, passage in kept:
+            aid = passage.article_id or passage.id
+            article_best[aid] = max(article_best.get(aid, 0.0), sim)
+        therapy = (intent in {"treatment", "drug_therapy", "dose", "renal_dose"}
+                   or bool(question_profile and question_profile.get("regimen_requested")))
         selected = set()
         for sim, _pos, passage in kept:
+            aid = passage.article_id or passage.id
+            reference = article_best.get(aid, 0.0)
+            threshold_i = max(min_sim, reference * 0.7) if reference > 0.0 else min_sim
+            roles = set()
+            if therapy:
+                if RECOMMENDATION.search(passage.text or ""):
+                    roles.add("recommendation")
+                if DOSE_NUMBER.search(passage.text or "") or re.search(
+                        lexical.REGIMEN_HEADING, " > ".join(passage.heading_path or (passage.section,)), re.I):
+                    roles.add("regimen")
+                if RESTRICTION.search(passage.text or ""):
+                    roles.add("restriction")
+                if re.search(r"\bmonitor\w*\b", passage.text or "", re.I):
+                    roles.add("monitoring")
+                if DURATION.search(passage.text or ""):
+                    roles.add("duration")
+                if re.search(r"\b(?:target|goal)\b.*\d", passage.text or "", re.I):
+                    roles.add("treatment_goal")
             if (subtree_ids and passage.id in subtree_ids) or passage.media:
                 selected.add(passage.id)
-            elif sim >= threshold or best_sim <= 0.0:
+            elif sim >= threshold_i or (therapy and roles and sim >= max(min_sim, reference * 0.5)):
+                # Required treatment roles stay even when a nearby paragraph
+                # (or another article) has a higher cosine similarity.
                 selected.add(passage.id)
+        # Keep the two best paragraphs of every article (above the explicit
+        # minimum similarity) so a correct article is represented fairly.
+        per_article = {}
+        for sim, _pos, passage in kept:
+            if sim < min_sim:
+                continue
+            per_article.setdefault(passage.article_id or passage.id, []).append(passage.id)
+        for identifiers in per_article.values():
+            selected.update(identifiers[:2])
+        threshold = min(
+            (max(min_sim, article_best.get(aid, 0.0) * 0.7) for aid in article_best),
+            default=min_sim,
+        ) if article_best else min_sim
         if not selected and kept:
             selected.add(kept[0][2].id)
         focused = retain_with_context([row[2] for row in kept], selected)
@@ -301,6 +340,7 @@ def focus_passages(passages, question, query, *, lookup_kind="topic", audience="
         return focused, {
             "version": FOCUS_VERSION, "enabled": True, "mode": "vector",
             "similarity_threshold": round(threshold, 4),
+            "per_article_threshold": True,
             "input_passages": len(passages), "selected_passages": len(focused),
             "target_passages": len(focused), "enumerative": lexical.enumerative(question, query, question_profile),
             "input_text_tokens": before_tokens, "selected_text_tokens": after_tokens,

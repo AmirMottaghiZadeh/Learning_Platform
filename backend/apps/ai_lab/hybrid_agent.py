@@ -469,6 +469,31 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
                         guaranteed.append(p)
                         used_ids.add(p.id)
 
+        # P0: requirements guarantee in the vector path too. The fallback path
+        # already reserved recommendation/regimen/restriction witnesses; the
+        # vector path ignored them and the token budget could drop exactly the
+        # paragraph answering a requested aspect.
+        needed_requirements = set(requirements) if question_profile is not None else set()
+        requirement_patterns = (
+            ("treatment_selection", retrieval_evidence.RECOMMENDATION),
+            ("drug_regimen", retrieval_evidence.DOSE_NUMBER),
+            ("important_restrictions", retrieval_evidence.QUALIFIER),
+        )
+        for name, pattern in requirement_patterns:
+            if name not in needed_requirements:
+                continue
+            matched = [
+                passage for _idx, passage in foreground
+                if passage.id not in used_ids and pattern.search(passage.text or "")
+            ]
+            if not matched:
+                continue
+            matched.sort(key=lambda p: -float(vector_scores.get(p.id, 0.0) or 0.0))
+            for p in matched[:2 if name == "treatment_selection" else 1]:
+                if p.id not in used_ids:
+                    guaranteed.append(p)
+                    used_ids.add(p.id)
+
         # Group remaining foreground passages by article (each sorted best-first).
         by_article = {}
         article_titles = {}
