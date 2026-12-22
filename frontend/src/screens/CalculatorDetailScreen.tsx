@@ -18,6 +18,9 @@ import { useNav } from "@/store/nav";
 import { useBackInterceptor } from "@/navigation/back";
 import { useTheme } from "@/theme/ThemeProvider";
 import { spacing } from "@/theme/tokens";
+import { SubscriptionRequired } from "@/components/SubscriptionRequired";
+import { LoadFailed } from "@/components/LoadFailed";
+import { isSubscriptionRequired } from "@/utils/subscription";
 import {
   CalculatorAnswers,
   ComputedResult,
@@ -82,13 +85,21 @@ export function CalculatorDetailScreen() {
     }
   });
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, error: queryError, refetch } = useQuery({
     queryKey: ["calculator", slug],
     queryFn: () => calculatorsApi.detail(slug),
     enabled: !!slug,
   });
 
-  if (isLoading || !data) return <LoadingState />;
+  if (isLoading) return <LoadingState />;
+  if (isError || !data) {
+    return (
+      <Screen contentStyle={{ maxWidth: 790, gap: spacing.md }}>
+        <ScreenChrome title={t("calculatorScreenTitle")} onBack={goBack} />
+        {isSubscriptionRequired(queryError) ? <SubscriptionRequired /> : <LoadFailed message={t("loadFailed")} onRetry={() => void refetch()} />}
+      </Screen>
+    );
+  }
 
   const unsupported = hasUnsupportedQuestions(data.questions);
   const modelInfo = classifyCalculator(data);

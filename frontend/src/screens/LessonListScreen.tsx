@@ -15,6 +15,8 @@ import { useLang } from "@/i18n/LanguageProvider";
 import { useNav } from "@/store/nav";
 import { useTheme } from "@/theme/ThemeProvider";
 import { TourTarget, useTour } from "@/tour/TourContext";
+import { SubscriptionRequired } from "@/components/SubscriptionRequired";
+import { isSubscriptionRequired } from "@/utils/subscription";
 
 type ListItem =
   | { kind: "group"; group: AtcGroup; count: number; first: boolean }
@@ -60,7 +62,7 @@ export function LessonListScreen() {
   const code = String(useNav((s) => s.params.code ?? ""));
   const fromPlan = useNav((s) => s.params.studyPlan === true);
 
-  const { data, isLoading, isError } = useQuery({
+  const { data, isLoading, isError, error } = useQuery({
     queryKey: ["chapter", code],
     queryFn: () => lessonsApi.chapter(code),
     enabled: !!code,
@@ -87,7 +89,11 @@ export function LessonListScreen() {
           </View>
         </View>
 
-        {isLoading ? null : isError || !data ? (
+        {isLoading ? null : isSubscriptionRequired(error) ? (
+          <View style={{ marginTop: 16 }}>
+            <SubscriptionRequired />
+          </View>
+        ) : isError || !data ? (
           <>
             <AppText weight="900" size={22} style={{ marginTop: 16 }}>
               {t("emptyDrugsTitle")}
@@ -129,7 +135,7 @@ export function LessonListScreen() {
 
       {isLoading ? (
         <LoadingState />
-      ) : (
+      ) : isSubscriptionRequired(error) ? null : (
         <ScrollView
           style={{ flex: 1 }}
           stickyHeaderIndices={headerIndices}

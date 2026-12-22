@@ -15,6 +15,8 @@ import { useBackInterceptor } from "@/navigation/back";
 import { useTheme } from "@/theme/ThemeProvider";
 import { radius, spacing } from "@/theme/tokens";
 import { daysUntil, formatDay } from "@/utils/planDates";
+import { SubscriptionRequired } from "@/components/SubscriptionRequired";
+import { isSubscriptionRequired } from "@/utils/subscription";
 
 export const DEFAULT_PLAN: AtcPlanConfig = {
   atc_groups: [], daily_minutes: 30, days: [true, false, true, false, true, false, false], deadline: null,
@@ -112,7 +114,8 @@ export function LearningPlanWizard({ initial = DEFAULT_PLAN, bottomInset = 0, is
           <AppText size={13} muted>{l("دست‌کم یک گروه از ۱۴ دستهٔ اصلی ATC انتخاب کنید. ترتیب انتخاب، اولویت مطالعه است.",
             "Select at least one of the 14 main ATC groups. Selection order sets your study priority.")}</AppText>
           {groupsQuery.isPending ? <LoadingState /> : groupsQuery.isError
-            ? <Button label={l("دریافت دسته‌ها · تلاش دوباره", "Could not load groups. Retry")} onPress={() => void groupsQuery.refetch()} />
+            ? isSubscriptionRequired(groupsQuery.error) ? <SubscriptionRequired />
+              : <Button label={l("دریافت دسته‌ها · تلاش دوباره", "Could not load groups. Retry")} onPress={() => void groupsQuery.refetch()} />
             : <>
               <View style={{ flexDirection: row, alignItems: "center", gap: spacing.sm }}>
                 <TextInput value={search} onChangeText={setSearch}
@@ -186,7 +189,8 @@ export function LearningPlanWizard({ initial = DEFAULT_PLAN, bottomInset = 0, is
             <Button full={false} variant="ghost" label={l("ویرایش زمان مطالعه", "Edit study time")} disabled={finalize.isPending} onPress={() => setStep(1)} />
           </Card>
           {preview.isPending ? <LoadingState /> : preview.isError
-            ? <Button variant="secondary" label={l("دریافت پیش‌نمایش · تلاش دوباره", "Could not preview. Retry")} onPress={() => showPreview(config)} />
+            ? isSubscriptionRequired(preview.error) ? <SubscriptionRequired />
+              : <Button variant="secondary" label={l("دریافت پیش‌نمایش · تلاش دوباره", "Could not preview. Retry")} onPress={() => showPreview(config)} />
             : current ? <>
               <Card raised style={{ gap: spacing.xs }}>
                 {current.first_activity ? <AppText weight="800">{l("اولین فعالیت", "First activity")} ·
@@ -206,9 +210,11 @@ export function LearningPlanWizard({ initial = DEFAULT_PLAN, bottomInset = 0, is
                 `${current.missing_quiz_count} chapters do not currently have enough quiz questions.`)}</AppText> : null}
             </> : null}
         </>}
-        {finalize.isError ? <AppText accessibilityRole="alert" size={13} color={colors.denyLabel}>
-          {l("ذخیره انجام نشد. انتخاب‌ها محفوظ‌اند. دوباره تلاش کنید.", "Saving failed. Your choices are still here. Try again.")}
-        </AppText> : null}
+        {finalize.isError ? (isSubscriptionRequired(finalize.error) ? <SubscriptionRequired /> :
+          <AppText accessibilityRole="alert" size={13} color={colors.denyLabel}>
+            {l("ذخیره انجام نشد. انتخاب‌ها محفوظ‌اند. دوباره تلاش کنید.", "Saving failed. Your choices are still here. Try again.")}
+          </AppText>
+        ) : null}
       </ScrollView>
       <View style={{ paddingHorizontal: spacing.lg, paddingTop: spacing.sm, paddingBottom: bottomInset + spacing.md,
         flexDirection: row, gap: spacing.sm, justifyContent: "space-between", alignItems: "center", backgroundColor: colors.cardBg }}>

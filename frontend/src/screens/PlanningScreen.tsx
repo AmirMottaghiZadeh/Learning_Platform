@@ -18,6 +18,8 @@ import { DAY_LABELS_SHORT } from "@/i18n/strings";
 import { useNav } from "@/store/nav";
 import { useTheme } from "@/theme/ThemeProvider";
 import { spacing } from "@/theme/tokens";
+import { SubscriptionRequired } from "@/components/SubscriptionRequired";
+import { isSubscriptionRequired } from "@/utils/subscription";
 
 export function PlanningScreen() {
   const { t, isFa, lang, n, row } = useLang();
@@ -84,10 +86,14 @@ export function PlanningScreen() {
         {header}
         {learningPath}
         {planQuery.isPending || (hasActivePlan && todayQuery.isPending) ? <LoadingState /> : null}
-        {planError ? <Card style={{ gap: spacing.sm }}>
-          <AppText accessibilityRole="alert" muted>{t("loadFailed")}</AppText>
-          <Button label={t("retry")} variant="secondary" onPress={() => void (planQuery.isError ? planQuery.refetch() : todayQuery.refetch())} />
-        </Card> : null}
+        {planError ? (
+          isSubscriptionRequired(planQuery.error) || isSubscriptionRequired(todayQuery.error) ? <SubscriptionRequired /> : (
+            <Card style={{ gap: spacing.sm }}>
+              <AppText accessibilityRole="alert" muted>{t("loadFailed")}</AppText>
+              <Button label={t("retry")} variant="secondary" onPress={() => void (planQuery.isError ? planQuery.refetch() : todayQuery.refetch())} />
+            </Card>
+          )
+        ) : null}
         {planQuery.isSuccess && !hasActivePlan ? (
           <Card style={{ gap: spacing.sm }}>
             <AppText weight="900" size={18}>{t("planningEmptyTitle")}</AppText>

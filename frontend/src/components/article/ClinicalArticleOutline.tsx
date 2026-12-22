@@ -22,6 +22,8 @@ import { medscapeApi } from "@/api/endpoints";
 import { medscapeDocument } from "@/utils/medscapeReader";
 import { classifyReferenceContent } from "@/utils/referenceContent";
 import { ReferenceContentSheet } from "@/components/article/ReferenceContentSheet";
+import { SubscriptionRequired } from "@/components/SubscriptionRequired";
+import { isSubscriptionRequired } from "@/utils/subscription";
 
 const LTR = { textAlign: "left" as const, writingDirection: "ltr" as const };
 
@@ -48,7 +50,7 @@ export function ClinicalArticleOutline({ source = "utd" }: { source?: "utd" | "m
   const toggleFavorite = useLibrary((s) => s.toggleFavorite);
   const highlightCount = useLibrary((s) => s.highlights[`${source}:${id}`]?.length ?? 0);
 
-  const { data, isLoading, isError } = useQuery({
+  const { data, isLoading, isError, error } = useQuery({
     queryKey: [source === "utd" ? "uptodate-topic" : "medscape-reader-outline", id],
     queryFn: () => source === "utd" ? uptodateSource.topic(id) : medscapeApi.detail(id).then(article => medscapeDocument(article)),
     enabled: !!id,
@@ -147,11 +149,15 @@ export function ClinicalArticleOutline({ source = "utd" }: { source?: "utd" | "m
       {isLoading ? (
         <LoadingState />
       ) : isError || !data ? (
-        <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24 }}>
-          <AppText muted weight="600">
-            {t("articleLoadError")}
-          </AppText>
-        </View>
+        isSubscriptionRequired(error) ? (
+          <View style={{ padding: 16 }}><SubscriptionRequired /></View>
+        ) : (
+          <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24 }}>
+            <AppText muted weight="600">
+              {t("articleLoadError")}
+            </AppText>
+          </View>
+        )
       ) : (
         <ScrollView contentContainerStyle={{ padding: 16, gap: 8, paddingBottom: navClearance + 24 }}>
           {related.length ? (

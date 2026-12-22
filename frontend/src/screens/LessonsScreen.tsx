@@ -15,6 +15,8 @@ import { LoadingState } from "@/components/primitives/LoadingState";
 import { Screen } from "@/components/primitives/Screen";
 import { useDebounced } from "@/hooks/useDebounced";
 import { useLang } from "@/i18n/LanguageProvider";
+import { SubscriptionRequired } from "@/components/SubscriptionRequired";
+import { isSubscriptionRequired } from "@/utils/subscription";
 import { useNav } from "@/store/nav";
 import { useTheme } from "@/theme/ThemeProvider";
 import { TourTarget, useTour } from "@/tour/TourContext";
@@ -38,7 +40,7 @@ export function LessonsScreen() {
     queryKey: ["lesson-groups"],
     queryFn: lessonsApi.groups,
   });
-  const { data: hits, isFetching: hitsLoading, isError: hitsError } = useQuery({
+  const { data: hits, isFetching: hitsLoading, isError: hitsError, error: hitsFailure } = useQuery({
     queryKey: ["lesson-search", query],
     queryFn: () => lessonsApi.search(query),
     enabled: searching,
@@ -178,7 +180,7 @@ export function LessonsScreen() {
       ) : null}
 
       {searching ? (
-        <DrugSearchResults hits={hits} loading={hitsLoading && !hits} failed={hitsError} />
+        <DrugSearchResults hits={hits} loading={hitsLoading && !hits} failed={hitsError} error={hitsFailure} />
       ) : isLoading ? (
         <LoadingState />
       ) : isError ? (
@@ -220,10 +222,12 @@ function DrugSearchResults({
   hits,
   loading,
   failed,
+  error,
 }: {
   hits: LessonDrugSearchResult[] | undefined;
   loading: boolean;
   failed: boolean;
+  error?: unknown;
 }) {
   const { t, isFa, row } = useLang();
   const { colors, shadows } = useTheme();
@@ -231,6 +235,7 @@ function DrugSearchResults({
 
   if (loading) return <LoadingState />;
   if (failed) {
+    if (isSubscriptionRequired(error)) return <SubscriptionRequired />;
     return (
       <AppText weight="700" color={colors.denyLabel} style={{ paddingVertical: 12 }}>
         {t("loadFailed")}

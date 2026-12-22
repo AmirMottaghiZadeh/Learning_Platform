@@ -6,6 +6,7 @@ import { TextInput } from "@/components/primitives/TextInput";
 import { quizApi } from "@/api/endpoints";
 import { McqaGroup } from "@/api/types";
 import { ScreenChrome } from "@/components/ScreenChrome";
+import { SubscriptionRequired } from "@/components/SubscriptionRequired";
 import { AppText } from "@/components/primitives/AppText";
 import { Button } from "@/components/primitives/Button";
 import { Card } from "@/components/primitives/Card";
@@ -55,12 +56,13 @@ function icon(name: string): IconName {
 
 /** The app's quiz box: browse the MedMCQA pharmacology questions by clinical
  * category, study topic and ATC chapter, then start a quiz from that pool. */
-export function McqaSetup({ onStart, pending, error, initialSelection, onSelectionChange }: {
+export function McqaSetup({ onStart, pending, error, subscriptionRequired, initialSelection, onSelectionChange }: {
   initialSelection?: { category: string; atc_code: string; count: number };
   onSelectionChange: () => void;
   onStart: (topic: string, chapter: string, count: number) => void;
   pending: boolean;
   error?: string;
+  subscriptionRequired?: boolean;
 }) {
   const { t, isFa, n, row } = useLang();
   const { colors, shadows } = useTheme();
@@ -190,11 +192,11 @@ export function McqaSetup({ onStart, pending, error, initialSelection, onSelecti
         </AppText>
         {locked && <AppText color={colors.denyLabel}>{isFa ? "این فصل بخشی از یک پلن است که نداری." : "This chapter is part of a plan you do not have."}</AppText>}
         {available < count && !locked && <AppText color={colors.denyLabel}>{t("quizInsufficientData")}</AppText>}
-        {error && <AppText color={colors.denyLabel}>{error}</AppText>}
+        {subscriptionRequired ? <SubscriptionRequired /> : error ? <AppText color={colors.denyLabel}>{error}</AppText> : null}
         <Button
           label={`${t("quizStartBtn")} · ${n(count)}`}
           loading={pending}
-          disabled={locked || available < count}
+          disabled={locked || available < count || subscriptionRequired}
           onPress={() => onStart(topic.code, chapter, count)}
         />
       </Card>}

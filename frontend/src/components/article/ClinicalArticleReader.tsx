@@ -39,6 +39,8 @@ import { exportReferencePdf } from "@/utils/exportReferencePdf";
 import { referenceMediaApi } from "@/api/referenceMedia";
 import { classifyReferenceContent } from "@/utils/referenceContent";
 import { ReferenceContentSheet } from "@/components/article/ReferenceContentSheet";
+import { SubscriptionRequired } from "@/components/SubscriptionRequired";
+import { isSubscriptionRequired } from "@/utils/subscription";
 
 type FindResult = { count: number; current: number };
 
@@ -796,7 +798,7 @@ function ClinicalArticle({ source }: { source: "utd" | "medscape" }) {
   const auxiliaryIframeRef = useRef<HTMLIFrameElement | null>(null);
   const loadedOnce = useRef(false);
 
-  const { data, isLoading, isError } = useQuery({
+  const { data, isLoading, isError, error } = useQuery({
     queryKey: [source === "utd" ? "uptodate-topic" : "medscape-reader", id, searchAnchor, searchContentHash],
     queryFn: () => source === "medscape" ? loadMedscapeReader(id) : searchTarget
       ? uptodateSource.topicAtAnchor(id, searchContentHash!, searchAnchor!)
@@ -1194,11 +1196,15 @@ function ClinicalArticle({ source }: { source: "utd" | "medscape" }) {
       {isLoading ? (
         <LoadingState />
       ) : isError || !data ? (
-        <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24 }}>
-          <AppText muted weight="600">
-            {t("articleLoadError")}
-          </AppText>
-        </View>
+        isSubscriptionRequired(error) ? (
+          <View style={{ padding: 16 }}><SubscriptionRequired /></View>
+        ) : (
+          <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24 }}>
+            <AppText muted weight="600">
+              {t("articleLoadError")}
+            </AppText>
+          </View>
+        )
       ) : Platform.OS === "web" ? (
         <iframe
           ref={iframeRef}

@@ -11,6 +11,8 @@ import { IconImage, IconName } from "@/components/primitives/IconImage";
 import { LoadingState } from "@/components/primitives/LoadingState";
 import { Screen } from "@/components/primitives/Screen";
 import { useLang } from "@/i18n/LanguageProvider";
+import { SubscriptionRequired } from "@/components/SubscriptionRequired";
+import { isSubscriptionRequired } from "@/utils/subscription";
 import { DAY_LABELS_SHORT } from "@/i18n/strings";
 import { useNav } from "@/store/nav";
 import { useTheme } from "@/theme/ThemeProvider";
@@ -21,12 +23,15 @@ export function StatisticsScreen() {
   const { colors } = useTheme();
   const goBack = useNav((s) => s.goBack);
 
-  const { data, isLoading, refetch, isRefetching } = useQuery({
+  const { data, isLoading, refetch, isRefetching, error } = useQuery({
     queryKey: ["statistics"],
     queryFn: meApi.statistics,
   });
 
   if (isLoading) return <LoadingState />;
+  if (isSubscriptionRequired(error)) {
+    return <Screen><ScreenChrome title={t("statsTitle")} onBack={goBack} help="statistics" /><SubscriptionRequired /></Screen>;
+  }
 
   const acc = data?.accuracy_pct ?? 0;
   const R = 40;

@@ -22,6 +22,8 @@ import { spacing } from "@/theme/tokens";
 import { toneColors } from "@/theme/tone";
 import { htmlToParagraphs } from "@/utils/html";
 import { groupInteractions, InteractionGroup } from "@/utils/lexicompGroups";
+import { SubscriptionRequired } from "@/components/SubscriptionRequired";
+import { isSubscriptionRequired } from "@/utils/subscription";
 
 const SEVERITY_LABEL: Record<string, StringKey> = {
   major: "lexicompSeverityMajor",
@@ -229,9 +231,13 @@ export function LexicompScreen() {
       ) : null}
 
       {check.isError ? (
-        <AppText size={12} weight="700" color={colors.denyLabel} style={{ marginBottom: 12 }}>
-          {t("lexicompCheckError")}
-        </AppText>
+        isSubscriptionRequired(check.error) ? (
+          <SubscriptionRequired />
+        ) : (
+          <AppText size={12} weight="700" color={colors.denyLabel} style={{ marginBottom: 12 }}>
+            {t("lexicompCheckError")}
+          </AppText>
+        )
       ) : null}
 
       {check.isSuccess ? (

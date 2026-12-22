@@ -24,6 +24,8 @@ import { Chevron } from "@/components/primitives/Chevron";
 import { ReferenceAnswerSkeleton, ReferenceSearchLoading } from "@/components/ReferenceSearchLoading";
 import { ReferenceAnswerText } from "@/components/ReferenceAnswerText";
 import { SmartSearchThreads } from "@/components/SmartSearchThreads";
+import { SubscriptionRequired } from "@/components/SubscriptionRequired";
+import { isSubscriptionRequired } from "@/utils/subscription";
 import { useBackInterceptor } from "@/navigation/back";
 import { answerFollowOffset } from "@/utils/referenceAnswer";
 import { referenceFailure as failure } from "@/utils/referenceFailure";
@@ -63,6 +65,7 @@ export function AiLabScreen() {
   const autoScrollUntil = useRef(0);
   const sending = useRef(false);
   const [requestError, setRequestError] = useState("");
+  const [subscriptionRequired, setSubscriptionRequired] = useState(false);
   const [cancellingJob, setCancellingJob] = useState<string | null>(null);
   const [suggestions] = useState(() => pickClinicalSearchSuggestions());
   const questionInput = useRef<TextInput>(null);
@@ -218,7 +221,7 @@ export function AiLabScreen() {
     const q = question.trim();
     if (!q || active || openingThread || recovering || sending.current) return;
     if(creditBlocked){setRequestError(failure("AI_CREDIT_INSUFFICIENT", undefined, isFa));return;}
-    sending.current = true; setRequestError("");
+    sending.current = true; setRequestError(""); setSubscriptionRequired(false);
     const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     startReferenceTiming(id);
     useAiLab.setState((s) => ({ turns: [...s.turns, { id, question: q, model: LAB_MODEL, status: "running", stage: "starting" }], draft: "" }));
@@ -245,8 +248,12 @@ export function AiLabScreen() {
         } catch { /* Keep the submitted question available for retry. */ }
       }
       if (useAiLab.getState().owner === userId) useAiLab.getState().patch(id, { status: "failed", error: { code: error instanceof ApiError ? error.code : "REQUEST_FAILED" } });
-      setRequestError(error instanceof ApiError && [402, 429].includes(error.status) ? failure(error.code, error.status, isFa)
-        : isFa ? "ارسال سؤال انجام نشد؛ سؤال در گفت‌وگو باقی مانده است." : "Could not submit the question. You can retry it here.");
+      if (isSubscriptionRequired(error)) {
+        setSubscriptionRequired(true);
+      } else {
+        setRequestError(error instanceof ApiError && [402, 429].includes(error.status) ? failure(error.code, error.status, isFa)
+          : isFa ? "ارسال سؤال انجام نشد؛ سؤال در گفت‌وگو باقی مانده است." : "Could not submit the question. You can retry it here.");
+      }
     } finally { sending.current = false; }
   };
 
@@ -386,7 +393,7 @@ export function AiLabScreen() {
         </View>
         <AppText size={12} muted>{isFa ? "با انتخاب پیشنهاد، فقط کادر سؤال پر می‌شود." : "Selecting a suggestion only fills the question field."}</AppText>
       </View> : null}
-      {status.isError ? <AppText size={13} muted>{isFa ? "دریافت وضعیت سرچ هوشمند ممکن نشد. " : "Could not check search availability. "}<AppText color={colors.accent} onPress={() => void status.refetch()}>{isFa ? "تلاش دوباره" : "Retry"}</AppText></AppText> : null}
+      {status.isError ? (isSubscriptionRequired(status.error) ? <SubscriptionRequired /> : <AppText size={13} muted>{isFa ? "دریافت وضعیت سرچ هوشمند ممکن نشد. " : "Could not check search availability. "}<AppText color={colors.accent} onPress={() => void status.refetch()}>{isFa ? "تلاش دوباره" : "Retry"}</AppText></AppText>) : null}
       {status.data && !status.data.enabled ? <AppText size={14} muted>{failure("AI_LAB_DISABLED", undefined, isFa)}</AppText> : null}
       {turns.map((turn) => {
         const draft = Object.values(turn.answer_drafts ?? {}).join("\n\n");
@@ -515,6 +522,7 @@ export function AiLabScreen() {
       style={{ minHeight: 44, paddingHorizontal: 20, alignItems: "center", justifyContent: "center", backgroundColor: colors.cardBg }}>
       <AppText size={13} weight="700" color={colors.accent}>{isFa ? "دنبال‌کردن پاسخ" : "Follow the answer"}</AppText>
     </Pressable> : null}
+    {subscriptionRequired ? <View style={{ paddingHorizontal: 20 }}><SubscriptionRequired /></View> : null}
     {requestError ? <AppText size={12} color={colors.denyLabel} style={{ paddingHorizontal: 20 }}>{requestError}</AppText> : null}
     {openingThread ? <AppText accessibilityLiveRegion="polite" size={13} muted style={{ paddingHorizontal: 16 }}>{isFa ? "در حال باز کردن گفت‌وگو…" : "Opening chat…"}</AppText> : null}
     {recovering ? <AppText size={13} muted style={{ paddingHorizontal: 16 }}>{isFa ? "بررسی درخواست قبلی…" : "Recovering the previous search…"}</AppText> : null}

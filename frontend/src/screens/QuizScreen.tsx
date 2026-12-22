@@ -20,6 +20,8 @@ import { useTheme } from "@/theme/ThemeProvider";
 import { spacing } from "@/theme/tokens";
 import { toneColors } from "@/theme/tone";
 import { McqaSetup } from "@/components/quiz/McqaSetup";
+import { SubscriptionRequired } from "@/components/SubscriptionRequired";
+import { isSubscriptionRequired } from "@/utils/subscription";
 
 /** "metronidazole-10432" -> "metronidazole" -- the ingredient slug is a
  * name plus its RxNorm RXCUI (apps.drugs.models.Ingredient.build_slug), and
@@ -203,9 +205,11 @@ export function QuizScreen() {
               {t("quizInsufficientData")}
             </AppText>
           ) : start.isError ? (
-            <AppText weight="700" size={13} color={colors.denyLabel}>
-              {quizErrorMessage(start.error, t("quizStartFailed"))}
-            </AppText>
+            isSubscriptionRequired(start.error) ? <SubscriptionRequired /> : (
+              <AppText weight="700" size={13} color={colors.denyLabel}>
+                {quizErrorMessage(start.error, t("quizStartFailed"))}
+              </AppText>
+            )
           ) : null}
           <Button label={t("quizSelfTestStart")} loading={start.isPending} onPress={() => {
             setInsufficientData(false);
@@ -222,9 +226,13 @@ export function QuizScreen() {
       <ScreenChrome title={planTitle || planChapter} onBack={goBack} />
       <Card style={{ gap: 12 }}>
         <AppText muted size={13}>{isFa ? "آزمون کوتاه از همین فصل (MedMCQA)" : "A short MedMCQA quiz on this chapter"}</AppText>
-        {start.isError ? <AppText accessibilityRole="alert" size={13} color={colors.denyLabel}>
-          {insufficientData ? t("quizInsufficientData") : quizErrorMessage(start.error, t("quizStartFailed"))}
-        </AppText> : null}
+        {start.isError ? (
+          isSubscriptionRequired(start.error) ? <SubscriptionRequired /> : (
+            <AppText accessibilityRole="alert" size={13} color={colors.denyLabel}>
+              {insufficientData ? t("quizInsufficientData") : quizErrorMessage(start.error, t("quizStartFailed"))}
+            </AppText>
+          )
+        ) : null}
         <Button label={t("quizStartBtn")} loading={start.isPending} onPress={() => {
           setInsufficientData(false);
           start.mutate({ category: "", atc_code: planChapter, count: 5, source: "mcqa" });
@@ -233,6 +241,7 @@ export function QuizScreen() {
     </Screen>;
     return <McqaSetup pending={start.isPending} initialSelection={lastSelection}
       onSelectionChange={() => { start.reset(); setInsufficientData(false); }}
+      subscriptionRequired={isSubscriptionRequired(start.error)}
       error={insufficientData ? t("quizInsufficientData") : start.isError ? quizErrorMessage(start.error, t("quizStartFailed")) : undefined}
       onStart={(category, atc_code, count) => { setInsufficientData(false); setLastSelection({ category, atc_code, count }); start.mutate({ category, atc_code, count, source: "mcqa" }); }} />;
   }

@@ -10,6 +10,8 @@ import { Button } from "@/components/primitives/Button";
 import { Card } from "@/components/primitives/Card";
 import { Input } from "@/components/primitives/Input";
 import { LoadingState } from "@/components/primitives/LoadingState";
+import { SubscriptionRequired } from "@/components/SubscriptionRequired";
+import { isSubscriptionRequired } from "@/utils/subscription";
 import { Screen } from "@/components/primitives/Screen";
 import { useLang } from "@/i18n/LanguageProvider";
 import { useBackInterceptor } from "@/navigation/back";
@@ -76,6 +78,7 @@ export function PediatricDoseScreen() {
   if (query.isPending || query.isFetching) return <Screen>{chrome}<LoadingState /></Screen>;
   if (query.isError || !query.data) {
     const error = query.error;
+    if (isSubscriptionRequired(error)) return <Screen>{chrome}<SubscriptionRequired /></Screen>;
     const message = error instanceof PediatricDatasetVersionError
       ? text("نسخهٔ داده با موتور این نسخهٔ اپ سازگار نیست؛ اپ را به‌روز کنید.", "The dataset requires a different dose engine. Update the app to continue.")
       : error instanceof ApiError && error.status === 402

@@ -9,6 +9,7 @@ import { StringKey } from "@/i18n/strings";
 import { OfflineError, OfflineErrorCode, cancel, download, pause, remove, renewLicense, resume } from "@/offline/store";
 import { PackagePhase, formatBytes, formatDay, sourceVersion, usePackageView } from "@/offline/view";
 import { useTheme } from "@/theme/ThemeProvider";
+import { useNav } from "@/store/nav";
 
 const NAME: Record<OfflineDataset, StringKey> = { uptodate: "offlineNameUptodate", lexicomp: "offlineNameLexicomp" };
 const LOGO = { uptodate: "uptodate-logo", lexicomp: "lexicomp-logo" } as const;
@@ -40,6 +41,7 @@ const ERROR_TEXT: Record<OfflineErrorCode, StringKey> = {
 export function OfflinePackageCard({ dataset }: { dataset: OfflineDataset }) {
   const { t, n, row, isFa } = useLang();
   const { colors } = useTheme();
+  const navigate = useNav((s) => s.navigate);
   const view = usePackageView(dataset);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<OfflineErrorCode | null>(null);
@@ -81,15 +83,23 @@ export function OfflinePackageCard({ dataset }: { dataset: OfflineDataset }) {
     actions.push({ label: "offlinePause", onPress: run(() => pause(dataset)) });
     actions.push({ label: "offlineCancel", onPress: run(() => cancel(dataset)) });
   } else if (phase === "paused" || phase === "error") {
-    actions.push({ label: "offlineResume", onPress: run(() => resume(dataset)), primary: true });
-    actions.push({ label: "offlineCancel", onPress: run(() => cancel(dataset)) });
+    if (notEntitled || shownError === "not_entitled" || failure === "not_entitled") {
+      actions.push({ label: "profileBuySubscription", onPress: () => navigate("plans"), primary: true });
+    } else {
+      actions.push({ label: "offlineResume", onPress: run(() => resume(dataset)), primary: true });
+      actions.push({ label: "offlineCancel", onPress: run(() => cancel(dataset)) });
+    }
   } else if (phase === "none") {
-    if (!notEntitled) actions.push({ label: "offlineDownload", onPress: run(() => download(dataset)), primary: true });
+    if (notEntitled) actions.push({ label: "profileBuySubscription", onPress: () => navigate("plans"), primary: true });
+    else actions.push({ label: "offlineDownload", onPress: run(() => download(dataset)), primary: true });
   } else if (phase === "ready" || phase === "locked" || phase === "expired") {
+    if (phase === "locked") {
+      actions.push({ label: "profileBuySubscription", onPress: () => navigate("plans"), primary: true });
+    }
     if (view.updateAvailable && phase === "ready") {
       actions.push({ label: "offlineUpdate", onPress: run(() => download(dataset)), primary: true });
     }
-    if (phase !== "ready") {
+    if (phase === "expired") {
       actions.push({ label: "offlineRecheck", onPress: run(() => renewLicense(dataset, { force: true })), primary: true });
     }
     actions.push({

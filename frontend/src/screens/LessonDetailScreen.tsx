@@ -21,6 +21,8 @@ import { toneColors } from "@/theme/tone";
 import { useNavClearance } from "@/components/BottomNav";
 import { useBleedTop } from "@/components/AppShell";
 import { drugName } from "@/utils/drugName";
+import { SubscriptionRequired } from "@/components/SubscriptionRequired";
+import { isSubscriptionRequired } from "@/utils/subscription";
 
 /** A section's text in the current language -- or, if this section was only
  * summarised in the other one, that text rather than an empty card. */
@@ -51,13 +53,13 @@ export function LessonDetailScreen() {
 
   // The chapter (names only, usually already cached by the list screen) is
   // just for the header; the lesson itself is this one drug's own fetch.
-  const { data } = useQuery({
+  const { data, isError: chapterError, error: chapterFailure } = useQuery({
     queryKey: ["chapter", code],
     queryFn: () => lessonsApi.chapter(code),
     enabled: !!code,
   });
   const drugSlug = slug || data?.drugs[0]?.slug || "";
-  const { data: drug, isLoading } = useQuery({
+  const { data: drug, isLoading, isError: drugError, error: drugFailure } = useQuery({
     queryKey: ["lesson-drug", drugSlug],
     queryFn: () => lessonsApi.drug(drugSlug),
     enabled: !!drugSlug,
@@ -102,6 +104,23 @@ export function LessonDetailScreen() {
       markRead.mutate();
     }
   };
+
+  if (isSubscriptionRequired(chapterFailure) || isSubscriptionRequired(drugFailure)) {
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.cardBg }}>
+        <View style={{ paddingHorizontal: 20, paddingTop: 18 + bleedTop }}>
+          <View style={{ flexDirection: row, alignItems: "center", gap: 10 }}>
+            <ChromeButton onPress={goBack} size={30}>
+              <Chevron back color={colors.ink} />
+            </ChromeButton>
+          </View>
+        </View>
+        <View style={{ paddingHorizontal: 20, paddingTop: 20 }}>
+          <SubscriptionRequired />
+        </View>
+      </View>
+    );
+  }
 
   if (isLoading || !drugSlug) return <LoadingState />;
 

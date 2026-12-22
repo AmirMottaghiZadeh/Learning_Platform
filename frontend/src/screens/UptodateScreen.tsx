@@ -26,6 +26,8 @@ import { shortDate } from "@/utils/uptodateOutline";
 import { useNavClearance } from "@/components/BottomNav";
 import { useBleedTop } from "@/components/AppShell";
 import { stripHtml } from "@/utils/html";
+import { SubscriptionRequired } from "@/components/SubscriptionRequired";
+import { isSubscriptionRequired } from "@/utils/subscription";
 
 const LTR = { textAlign: "left" as const, writingDirection: "ltr" as const };
 // Results per page; the next page loads as the list nears its end.
@@ -294,10 +296,14 @@ export function UptodateScreen() {
         ) : !first && (!ready || isFetching) ? (
           <ActivityIndicator color={colors.accent} style={{ marginTop: 24 }} />
         ) : error && !first ? (
-          <Pressable onPress={() => void refetch()} accessibilityRole="button"
-            style={{ alignItems: "center", padding: 16 }}>
-            <AppText muted>{t("loadFailed")} · {t("retry")}</AppText>
-          </Pressable>
+          isSubscriptionRequired(error) ? (
+            <SubscriptionRequired />
+          ) : (
+            <Pressable onPress={() => void refetch()} accessibilityRole="button"
+              style={{ alignItems: "center", padding: 16 }}>
+              <AppText muted>{t("loadFailed")} · {t("retry")}</AppText>
+            </Pressable>
+          )
         ) : rows.length === 0 ? (
           <View style={{ alignItems: "center", paddingVertical: 40 }}>
             <View
