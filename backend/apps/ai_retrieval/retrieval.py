@@ -895,18 +895,65 @@ class HybridRetriever:
             [query], audience, source_ids=None, min_similarity=0.0)
         return list(scored.keys()), metadata
 
-    def _should_rebind(self, query, passages):
+    def _requirement_gaps(self, passages, question_profile, *, regimen_roles=None):
+        """Requested aspects the current passages do not cover at all.
+
+        Used only to decide whether a fallback-chosen scope deserves one
+        corpus-wide retry; this is a retrieval hint, never clinical
+        verification.
+        """
+        if not question_profile:
+            return []
+        body = " ".join(passage.text for passage in passages)
+        text = " ".join(f"{passage.section} {passage.text}" for passage in passages)
+        gaps = []
+        for requirement in profiles.requirements(question_profile):
+            if requirement == "treatment_selection":
+                covered = bool(evidence.RECOMMENDATION.search(body) or evidence.THERAPY_TEXT.search(body))
+            elif requirement == "drug_regimen":
+                covered = bool(
+                    evidence.DOSE_NUMBER.search(body)
+                    or (regimen_roles and any(
+                        part == "amount"
+                        for parts in regimen_roles.values() for _drug, part in parts
+                    ))
+                )
+            elif requirement in {"intervention_safety", "important_restrictions"}:
+                covered = bool(evidence.QUALIFIER.search(text) or evidence.RESTRICTION.search(text))
+            elif requirement == "diagnostic_assessment":
+                covered = bool(evidence.DIAGNOSIS_TEXT.search(text))
+            elif requirement == "immediate_actions":
+                covered = bool(
+                    evidence.THERAPY_TEXT.search(body) or evidence.DOSE_NUMBER.search(body)
+                    or re.search(r"\b(?:immediately|urgent\w*|emergency|resuscitat\w*|airway|oxygen)\b", text, re.I)
+                )
+            elif requirement == "entity_relationship":
+                covered = bool(
+                    evidence.RESTRICTION.search(text) or evidence.RECOMMENDATION.search(body)
+                    or evidence.DOSE_NUMBER.search(body)
+                )
+            else:
+                continue
+            if not covered:
+                gaps.append(requirement)
+        return gaps
+
+    def _should_rebind(self, query, passages, *, question_profile=None, regimen_roles=None):
         if not settings.AI_LAB_TAG_SCOPED_SEARCH or not self.scope.established or self.scope.rebound:
             return ""
         # Only a fallback-chosen scope is suspect. An exact alias or title was
         # chosen deliberately, and a synonym need not appear in the text.
         if not self.scope.initial_fallback:
             return ""
-        # A scoped root that still produced evidence is doing its job. Only an
-        # empty result means the fallback root may be wrong.
-        if passages:
-            return ""
-        return "no_passages"
+        if not passages:
+            return "no_passages"
+        # P0: a fallback scope that returned paragraphs but covers none of the
+        # question's requested aspects is still a wrong scope. Retry once
+        # across the whole corpus instead of answering from incidental text.
+        gaps = self._requirement_gaps(passages, question_profile, regimen_roles=regimen_roles)
+        if gaps:
+            return "uncovered:" + ",".join(gaps)
+        return ""
 
     def _rebind_scope(self, query, audience, intent, lookup_kind, question_profile, *, reason, semantic_query=None):
         """Reopen a wrong scope once, using the whole corpus instead of its roots."""
@@ -1013,9 +1060,14 @@ class HybridRetriever:
             embedding_metadata = {"requests": 0, "retrieval_cache_hit": True}
         elif self.generation.embedding_ready and (not followup or settings.AI_LAB_HYBRID_SEMANTIC_FOLLOWUP):
             mocked_semantic_ids = "semantic_ids" in self.__dict__
+            # P0: the first topic vector search is global, like the first
+            # lexical search. The bound article scope is a ranking prior, not a
+            # hard filter that hides the correct article when the bound roots
+            # are wrong; follow-up refinements and drug monographs stay scoped.
             scoped_sources = (
                 list(self.scope.ids)
                 if settings.AI_LAB_TAG_SCOPED_SEARCH and self.scope.established and self.scope.ids
+                   and (followup or lookup_kind == "drug")
                 else None
             )
             with ThreadPoolExecutor(max_workers=1, thread_name_prefix="reference-vector") as pool:
@@ -1504,7 +1556,8 @@ class HybridRetriever:
                 combined.setdefault(passage.id,passage)
             passages=merge_media_duplicates(list(combined.values()))
         if not supplement and not _rebinding and not explicit_media:
-            reason = self._should_rebind(query, passages)
+            reason = self._should_rebind(query, passages, question_profile=question_profile,
+                                         regimen_roles=regimen_roles)
             if reason and self._rebind_scope(query, audience, intent, lookup_kind, question_profile, reason=reason,
                                              semantic_query=semantic_query):
                 return self.search(query, lookup_kind=lookup_kind, audience=audience, intent=intent,
