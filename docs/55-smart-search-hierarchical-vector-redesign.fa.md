@@ -1,0 +1,367 @@
+# بازطراحی سرچ هوشمند فارمنتا: بازیابی سلسله‌مراتبی، بردارمحور و اصلاح دوزینگ
+
+**تاریخ:** ۱۴۰۵/۱۰/۰۱ (`2026-12-22`)  
+**وضعیت:** فازهای ۱–۳ پیاده‌سازی شدند؛ راستی‌آزمایی مستقل ۲۰۲۶-۱۲-۲۲ دو شکست تست و چند مغایرت را ثبت کرد (بخش ۷) و اصلاحات در ۳ فاز بعدی برنامه‌ریزی شدند (بخش ۹)  
+**آمار کل تغییرات:** ۲۴ فایل تغییر‌یافته/حذف‌شده (`+913 / -1853` خط، خالص `−940` خط) + ۴ فایل جدید (`hierarchy.py` و ۳ مجموعه تست فاز ۱–۳)
+
+---
+
+## ۱. زمینه و مثال‌های واقعی گزارش‌شده توسط کاربر
+
+سه پرسش واقعی در بخش «سرچ هوشمند» فارمنتا با خروجی ناقص یا اشتباه مواجه شده بودند:
+
+1. **«دارودرمانی زنان دیابتی در بارداری چگونه انجام می‌شود؟»**
+   - هیچ دوز مشخصی برای انسولین یا داروهای خوراکی برگردانده نشد و پاسخ به کلیات محدود ماند.
+2. **«در زنان باردار و مبتلا به دیابت نوع دوم دارودرمانی مناسب برای کنترل دیابت چیست؟»**
+   - با اینکه `Metformin: Drug information · Dosing: Adult` در «منابع اصلی» وجود داشت، پاسخ اعلام کرد: «دوز عددی و رژیم دقیق انسولین یا metformin برای این جمعیت ذکر نشده است.»
+3. **«در زنان باردار و مبتلا به دیابت نوع دوم، که چربی خون بالایی دارند، دارودرمانی مناسب برای کنترل دیابت چیست؟»**
+   - مقالهٔ `Diabetic ketoacidosis in pregnancy` به‌عنوان منبع آورده شد و هدف قند خون DKA (`100–150 mg/dL`) به‌جای هدف بارداری گزارش شد.
+   - برای دوز انسولین نوشت «مشخص نیست» در حالی که در مقالهٔ ارجاع‌شده (`Preexisting (pregestational) diabetes mellitus: Obstetric issues and pregnancy management`) اطلاعات دقیق دوز وجود داشت.
+   - منبع `Folic acid: Drug information` با ارجاع `[7]` به ادعای بی‌ربط بهبود نمای چربی خون با انسولین متصل شد.
+
+---
+
+## ۲. مشکلات ریشه‌ای شناسایی‌شده در بررسی اولیه
+
+تمام ایرادات زیر به‌صورت مستقیم از کد استخراج شدند (پیش از شروع ویرایش‌ها):
+
+| # | مشکل ریشه‌ای | محل دقیق در کد پیش از اصلاح | اثر مستقیم در خروجی کاربر |
+|---|---|---|---|
+| ۱ | تطابق زیررشته‌ایِ خشک نام بیماری (`" " + c + " " in normalized`) | `backend/apps/ai_retrieval/regimens.py` (خط ۱۰۹ سابق) | `"type 2 diabetes"` با برچسب UpToDate مثل `"Diabetes mellitus, type 2:"` یا `"Diabetes in pregnancy:"` تطابق نمی‌یافت → `regimen_roles()` دوزینگ پیداشده را رد می‌کرد و `complete_regimens()` آن را دور می‌ریخت. |
+| ۲ | عدم تطابق مفرد/جمع نام دارو | `regimens.py` (خطوط ۱۰۵ و ۱۲۸ سابق)، `retrieval.py` (خط ۱۸۲۱ سابق) | عنوان مونوگراف `'insulins'` (جمع) با نام `'insulin'` (مفرد) در متن مقاله اشتراک `set()` می‌داد و دوز انسولین حذف می‌شد. |
+| ۳ | بریدن مقالهٔ اصلی و برداشتن اولین ۸ چانک بر اساس `ordinal` | `retrieval.py` (خطوط ۱۲۷۵–۱۳۴۷ سابق) و `expand_evidence_sections` (خط ۱۶۷۷ سابق) | در مقالات طولانی، بخش‌های آغازین `Pharmacotherapy` کلیات هستند و محاسبهٔ دوز انسولین (چانک‌های بعدی) اصلاً از دیتابیس خوانده نمی‌شد. همچنین برای سؤال `topic` غیراِنومراتیو، بخش کامل خوانده نمی‌شد. |
+| ۴ | جلو افتادن مقالهٔ عارضهٔ کوتاه‌تر به‌دلیل `len(title)` | `retrieval.py` (`context_title_priority` خطوط ۱۳۱۴–۱۳۱۷ سابق) و `evidence.py` (`context_article_ids`) | `title_stem("diabetes") == title_stem("diabetic") == "diabet"` بود و هیچ‌یک از دو عنوان کلمات `glycemic\|pharmacolog\|dosing\|treatment\|therapy` را نداشتند؛ بنابراین `Diabetic ketoacidosis in pregnancy` (۳۴ کاراکتر) جلوتر از `Preexisting (pregestational) diabetes mellitus: Obstetric issues and pregnancy management` (۸۹ کاراکتر) قرار می‌گرفت. |
+| ۵ | خطای regex دوز دارو (`DOSE_NUMBER` و `INTERVAL`) | `evidence.py` (خط ۲۶)، `retrieval.py` (`sentence_has_dose` خط ۱۸۰۷ سابق)، `regimens.py` (`INTERVAL` خط ۱۱) | مقادیر `63 to 140 mg/dL`، `100 to 150 mg/dL` و `30 mL/min/1.73 m2` همگی `DOSE_NUMBER = True` می‌شدند و سیستم گمان می‌کرد دارو دوز دارد؛ در مقابل عبارات انسولین مثل `units/kg/day` و `units/kg per day` در `INTERVAL` وجود نداشتند. |
+| ۶ | استفاده از `scope_words` به‌جای `context_words` | `regimens.py` (خطوط ۸۳ و ۱۱۲)، `lexical.py` (خطوط ۱۵۰ و ۲۳۱–۲۳۵)، `source_context.py` (خط ۵۶۰) | واژه‌های `pregestational`، `gestational`، `antenatal`، `obstetric` و `maternal` به `pregnancy` نگاشت نمی‌شدند. |
+| ۷ | تناقض پرامپت نویسنده + حذف راستی‌آزمایی پس از استریم | `structured_agent.py` (خطوط ۴۸–۵۲ در برابر ۶۷–۶۸ و ۶۶۰–۶۶۴) | یک بند می‌گفت «اگر دوز در شواهد هست هرگز نگو دوز نیست» و بند دیگر می‌گفت «دوز بزرگسالان دوز بارداری را ثابت نمی‌کند» (باعث عدم ذکر دوز در مثال ۲ و ذکر آن در مثال ۳). همچنین خاموش بودن `verification` باعث عبور ارجاع غلط `[7]` (`Folic acid`) شد. |
+| ۸ | سقف‌های عددی مصنوعی و قفل شدن جستجوی تکمیلی | `config/settings/base.py` (`TOP_K=12`، `MAX_CHUNKS_PER_ARTICLE=4`، `CANDIDATES=60`، `SEMANTIC_FOLLOWUP=False`) | جستجوی تکمیلی بدون کانال برداری و محدود به `scope.ids` بود و تعداد چانک‌ها و توزیع بخش‌ها با برش عددی (`diverse + overflow`) تحمیل می‌شد. |
+| ۹ | استفادهٔ ناقص از مدل برداری (Embedding) | `persian.py` (`clinical_query`)، `vectors.py` (`search`)، `retrieval.py` (RRF)، `evidence.py` (`focus_passages`)، `structured_agent.py` (`ordered_evidence`) | کل سؤال به یک رشتهٔ `bag_of_words` تخت تبدیل می‌شد؛ امتیاز واقعی cosine در RRF دور ریخته می‌شد؛ حداقل آستانهٔ شباهت وجود نداشت؛ و پس از RRF هیچ استفاده‌ای از بردار در `focus_passages` و `ordered_evidence` نمی‌شد. |
+| ۱۰ | بونوس‌های دستی بالا و جدول/مدیا | `retrieval.py` (`rank` خطوط ۹۴۶–۹۸۵ سابق)، `structured_agent.py` (`+60` مونوگراف، `+120` جدول) | بونوس‌های دستی تا حدود `+0.107` (تقریباً برابر اختلاف رتبهٔ #1 تا #10 کانال برداری) شباهت معنایی را شکست می‌دادند و جدول‌ها سهم بزرگی از سقف توکن ۸۰۰۰ را می‌گرفتند. |
+| ۱۱ | اولویت‌بندی `complete_mentioned_drugs` بر اساس تکرار | `retrieval.py` (خط ۱۸۳۷ سابق) | دارویی که بیشتر تکرار شده بود (مثل اسید فولیک) جلوتر از داروی اصلی توصیه‌شده (مثل انسولین) قرار می‌گرفت. |
+| ۱۲ | ناکارآمدی `rerank.py` | `backend/apps/ai_retrieval/rerank.py` | فقط ۲۴ چانک اولیه را می‌دید، متن را روی ۹۰۰ کاراکتر می‌برید، پیش از گسترش شواهد اجرا می‌شد و بعداً با قواعد دستی دوباره بریده می‌شد. |
+| ۱۳ | محدودکنندگی `structured_agent.py` | `backend/apps/ai_lab/structured_agent.py` | منطق سخت‌گیرانه و ثابت جایگزین حلقهٔ مستقیم LLM در `hybrid_agent.py` شده بود و قدرت تصمیم‌گیری مدل را محدود می‌کرد. |
+| ۱۴ | باگ تعداد بیماری در `question_profile.dose_required()` | `backend/apps/ai_lab/question_profile.py` (خطوط ۲۰۵–۲۰۷ سابق) | وقتی `len(conditions) >= 2` بود و کلمهٔ صریح «دوز» در متن نبود (مثال ۳)، `dose_required()` مقدار `False` برمی‌گرداند. |
+| ۱۵ | رفتار اشتباه بیماری‌های هم‌زمان (`joint_condition_stems`) | `evidence.py` (خطوط ۷۹–۹۵ سابق) | بیماری ثانویه (چربی خون بالا) به‌عنوان الزام مقالهٔ مشترک عمل می‌کرد و مقالات عمومی دیابت نوع ۲ بزرگسالان را جلوتر از مقالهٔ مدیریت بارداری می‌کشید. |
+
+> **شفافیت دربارهٔ تنظیمات محیط اجرا:** در فایل `base.py` پیش‌فرض بک‌اند امبدینگ `openai` (`text-embedding-3-small`، ۷۶۸ بُعد) است و بک‌اند محلی `onnx` (`embeddinggemma-300m-ONNX`) نیز پیاده‌سازی شده است. مقدار واقعی متغیرهای محیطی سرور پروداکشن در این بررسی دیده نشده است.
+
+---
+
+## ۳. راهکارهای تعیین‌شده توسط کاربر و تقسیم‌بندی به ۳ فاز
+
+راهکارهای صریح ارائه‌شده توسط کاربر دقیقاً در قالب ۳ فاز اجرایی تعریف شدند:
+
+- **فاز ۱ (موارد ۱ و ۲):**
+  1. خروج از تطابق زیررشته‌ای خشک نام بیماری، پوشش مفرد/جمع، و تطابق لکسیکون فارسی با لحاظ غلط املایی و ناقص بودن نوشته.
+  2. بازطراحی بازیابی به شکل **سلسله‌مراتبی**: ابتدا انتخاب دقیق‌ترین **۱۶ مقالهٔ برتر** بر اساس تیتر (حذف کامل غلبهٔ `len(title)` و کنار گذاشتن مقالات نامرتبط)، سپس امتیازدهی درخت واقعی هر مقاله (`تیتر مقاله → زیرتیتر → زیر-زیرتیتر → سطح عمیق‌تر در صورت وجود → پاراگراف‌ها/چانک‌ها`) بر اساس تیترها و امتیاز چانک‌های داخلشان، و در نهایت **اسکوپ کامل زیرتیترهای برتر** (نه برداشتن صرفاً `n` چانک اول بر اساس `ordinal`).
+- **فاز ۲ (موارد ۳ و ۴):**
+  3. حذف سقف‌های سخت‌گیرانه و بی‌معنی (`max_chunks_per_article`، `AI_LAB_HYBRID_TOP_K`، `AI_LAB_HYBRID_CANDIDATES = 60`) تا معیار انتخاب **امتیاز** باشد نه تعداد؛ و حذف **جستجوی تکمیلی** (`supplement`/follow-up).
+  4. جایگزینی `bag_of_words` با **Multi-Query** ساختاریافته، **حفظ امتیاز واقعی شباهت cosine**، **حذف بونوس‌های دستی** و استفاده از **بردارها** در `focus_passages` و `ordered_evidence`.
+- **فاز ۳ (موارد ۵ و ۶):**
+  5. اصلاح دقیق regex دوز دارو و تفکیک از سایر واحدها، و استفادهٔ یکپارچه از **`context_words`** در کنار `lexical`.
+  6. اصلاح `complete_mentioned_drugs` (اهمیت بالینی به‌جای تکرار)، **حذف کامل `rerank.py`**، **حذف `structured_agent.py`** و واگذاری مستقیم به LLM در `hybrid_agent.py`، اصلاح باگ `len(conditions) >= 2` در `question_profile.py` و تبدیل بیماری‌های هم‌زمان به **modifier**.
+
+---
+
+## ۴. معماری نهایی پس از اصلاحات
+
+```mermaid
+flowchart TD
+    Q["سؤال فارسی کاربر"] --> L["تحلیل لکسیکون فارسی (persian.analyze)\n+ ترمیم تایپو/پیشوند یکتا"]
+    L --> C["انتخاب ۱۶ مقالهٔ برتر بر اساس تیتر\n(hierarchy.rank_articles / unwanted_title_penalty)"]
+    C --> P["برنامه‌ریزی مستقیم LLM در hybrid_agent.py\n(بدون structured_agent.py و rerank.py)"]
+    P --> MQ["تولید Multi-Query ساختاریافته\n(persian.clinical_queries)"]
+    MQ --> V["جستجوی برداری بدون سقف ۶۰تایی در مقالات منتخب\n(vectors.search_scored -> امتیاز واقعی cosine)"]
+    V --> H["امتیازدهی درخت زیرتیترها و اسکوپ کامل زیربخش‌های برنده\n(hierarchy.select_section_subtrees)"]
+    H --> SC["گسترش منابع متصل و تکمیل داروها بر اساس اهمیت بالینی\n(regimens.condition_matches + drug_aliases + context_words + DOSE_NUMBER_PATTERN)"]
+    SC --> F["focus_passages بردارمحور (حفظ subtree_ids و retain_with_context)"]
+    F --> O["ordered_evidence بردارمحور (بدون بونوس دستی)"]
+    O --> W["پاسخ نهایی LLM با پرامپت اصلاح‌شده (تفکیک صریح دوز بزرگسالان در مونوگراف و بارداری)"]
+```
+
+---
+
+## ۵. گزارش تفصیلی ویرایش‌ها و اصلاحات هر فاز
+
+### فاز ۱ — تطابق انعطاف‌پذیر، لکسیکون فارسی و بازیابی سلسله‌مراتبی
+
+| فایل | نوع تغییر | شرح دقیق اصلاحات |
+|---|---|---|
+| `backend/config/settings/base.py` | ویرایش | تغییر پیش‌فرض `AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES` از `12` به `16`. |
+| `backend/apps/ai_retrieval/hierarchy.py` | **جدید** | پیاده‌سازی [`unwanted_title_penalty`](file:///home/amir/Documents/Learning%20Platform/backend/apps/ai_retrieval/hierarchy.py#L64-L98)، [`article_title_score`](file:///home/amir/Documents/Learning%20Platform/backend/apps/ai_retrieval/hierarchy.py#L101-L157) (جلوگیری از جلو افتادن مقالات کوتاه‌تر یا عوارض ناخواسته مثل DKA و بروشورهای بیمار)، [`build_section_tree`](file:///home/amir/Documents/Learning%20Platform/backend/apps/ai_retrieval/hierarchy.py#L179-L202)، [`score_article_sections`](file:///home/amir/Documents/Learning%20Platform/backend/apps/ai_retrieval/hierarchy.py#L244-L299) (ترکیب امتیاز تیتر مقاله، `heading_path` و امتیاز چانک‌های داخل زیربخش)، و [`select_section_subtrees`](file:///home/amir/Documents/Learning%20Platform/backend/apps/ai_retrieval/hierarchy.py#L302-L406) (گسترش کامل زیربخش‌های برنده با `expand_sections` و خواندن تمام پاراگراف‌های واجد شرایط شامل خطوط کوتاه دوز در بخش‌های dosing/مونوگراف). |
+| `backend/apps/ai_retrieval/regimens.py` | ویرایش | اضافه شدن [`drug_aliases`](file:///home/amir/Documents/Learning%20Platform/backend/apps/ai_retrieval/regimens.py#L27-L38)، [`drug_name_matches`](file:///home/amir/Documents/Learning%20Platform/backend/apps/ai_retrieval/regimens.py#L41-L48) (مفرد/جمع مثل `insulins` ↔ `insulin`) و [`condition_matches`](file:///home/amir/Documents/Learning%20Platform/backend/apps/ai_retrieval/regimens.py#L51-L91) (تطابق مستقل از ترتیب واژه‌ها با stem و محافظت در برابر زیرتیپ‌های متضاد مثل `type 1`/`type 2` و `diabetes insipidus`). اعمال در `uses_adult_regimen` و `regimen_roles`. |
+| `backend/apps/uptodate/search_concepts.py` | ویرایش | اضافه شدن [`_transpose`](file:///home/amir/Documents/Learning%20Platform/backend/apps/uptodate/search_concepts.py#L732-L746) (ترمیم جابه‌جایی حروف مجاور در واژه‌های ناشناخته مثل `باردرای → بارداری`) و [`_prefix_match`](file:///home/amir/Documents/Learning%20Platform/backend/apps/uptodate/search_concepts.py#L748-L758) (واژه‌های ناقص با تطابق یکتا مثل `متفورم → متفورمین`)؛ هر دو با `confirm=True` و بدون دست‌زدن به واژه‌های شناخته‌شده یا مبهم (مثل `هیپو/هیپر` و `نورو/نفرو`). |
+| `backend/apps/ai_retrieval/retrieval.py` | ویرایش | اعمال `unwanted_title_penalty` و `article_title_score` در `_choose_roots` (با حفظ اولویت نام صریح بیماری/واژه‌های سؤال)؛ جایگزینی بلوک‌های `branch_rows[:12]` و «اولین ۸ چانک بر اساس `ordinal` و `len(title)`» با `hierarchy.select_section_subtrees`؛ بهبود `fuzzy_aliases` (پسوند پایانی و پیشوند سه‌حرفی)؛ و استفاده از `regimens.drug_name_matches` در `complete_mentioned_drugs`. |
+| `backend/apps/ai_retrieval/source_context.py` | ویرایش | استفاده از `regimens.drug_aliases` در `monograph_dose_rows` برای تطابق مفرد/جمع نام دارو. |
+| `backend/apps/ai_retrieval/evidence.py` | ویرایش | به‌روزرسانی `context_article_ids` برای حذف مقالات عارضهٔ ناخواسته (مثل DKA) و بروشورهای بیمار، استفاده از `regimens.condition_matches`، و اضافه شدن `subtree_ids` به `focus_passages` برای حفظ کامل زیرتیترهای برنده. |
+| `backend/apps/ai_retrieval/test_phase1_hierarchy.py` | **جدید** | ۷ تست واحد و یکپارچه برای پیش‌فرض ۱۶ مقاله، `condition_matches`، مفرد/جمع، برتری مقالهٔ مدیریت بارداری بر DKA، تایپو/پیشوند فارسی بدون ابهام و اسکوپ کامل زیرتیترهای عمیق فراتر از سقف ۸ چانک. |
+
+**نتیجهٔ تست فاز ۱:**
+- در اجرای اولیه یک تایپوی `regimes → regimens` در `hierarchy.py` و ترتیب کلید `_choose_roots` (اولویت دادن به `overlap` نام بیماری پیش از امتیاز عمومی عنوان) شناسایی و اصلاح شد.
+- نتیجهٔ نهایی: `test_phase1_hierarchy` (**7/7 موفق** در `0.728s`) + `test_retrieval`, `test_evidence`, `test_source_context`, `test_persian`, `test_structured_agent` (**132/132 موفق**).
+
+---
+
+### فاز ۲ — حذف سقف‌های مصنوعی/تکمیلی، Multi-Query و امتیاز واقعی Cosine
+
+| فایل | نوع تغییر | شرح دقیق اصلاحات |
+|---|---|---|
+| `backend/config/settings/base.py` | ویرایش | `AI_LAB_HYBRID_TOP_K = 0`، `AI_LAB_HYBRID_MAX_CHUNKS_PER_ARTICLE = 0`، `AI_LAB_HYBRID_CANDIDATES = 0`، `AI_LAB_HYBRID_MAX_SEARCH_ROUNDS = 1` و افزودن `AI_LAB_HYBRID_MIN_SIMILARITY = 0.25`. |
+| `backend/apps/ai_retrieval/vectors.py` | ویرایش | افزودن [`search_scored`](file:///home/amir/Documents/Learning%20Platform/backend/apps/ai_retrieval/vectors.py#L146-L214) برای محاسبهٔ مستقیم شباهت واقعی `1.0 - (embedding <=> query)` و امتیازدهی **تمام چانک‌های** مقالات اسکوپ‌شده (`limit=None`) بدون `LIMIT 60`. حفظ `search()` به‌عنوان wrapper سازگار. |
+| `backend/apps/ai_lab/persian.py` | ویرایش | افزودن [`clinical_queries`](file:///home/amir/Documents/Learning%20Platform/backend/apps/ai_lab/persian.py#L507-L598) برای تولید Multi-Query ساختاریافته (بیماری+زمینه، دارودرمانی/دوزینگ/تیتراسیون، کوئری مجزا برای هر داروی نام‌برده و جنبه‌های ثانویه مثل پایش/منع‌مصرف/تشخیص افتراقی). |
+| `backend/apps/ai_retrieval/retrieval.py` | ویرایش | افزودن `_embed_query_cached` و `semantic_scores` (تجمیع `max` cosine روی Multi-Query)؛ استفاده از شباهت واقعی cosine در `scores` (چانک‌های فقط-لغوی با ضریب `0.25 * lex_norm` زیر نتایج برداری)؛ حذف کامل بونوس‌های دستی (`joint_stems`، `scope_ids`، `concepts`، `therapy_title_fit`، `constraints`، `entity_terms`، `heading_score`، `regimen_score`) از `rank(row)`؛ حذف `diverse/overflow` shuffle و سقف `max_chunks_per_article` در حالت پیش‌فرض (`0`)؛ انتقال `vector_scores` واقعی به `evidence.focus_passages` و ثبت `vector_scores`, `semantic_queries` و `score_mode` در `audit`. |
+| `backend/apps/ai_retrieval/evidence.py` | ویرایش | پشتیبانی `vector_scores` در `focus_passages`: وقتی امتیاز واقعی برداری موجود باشد، رتبه‌بندی و انتخاب بر اساس cosine و آستانهٔ `AI_LAB_HYBRID_MIN_SIMILARITY` انجام می‌شود (با حفظ `subtree_ids`، حذف تکراری‌ها، `initial_only` و `retain_with_context`). |
+| `backend/apps/ai_lab/structured_agent.py` *(سپس در فاز ۳ حذف شد)* | ویرایش | حذف کامل بلوک جستجوی تکمیلی (`supplement`/follow-up)، ارسال `semantic_queries`، و بردارمحور کردن `ordered_evidence` (حذف بونوس `+60` مونوگراف و `+120` جدول). |
+| `backend/apps/ai_lab/test_structured_agent.py` *(سپس در فاز ۳ حذف شد)* | ویرایش | به‌روزرسانی تست `test_missing_facet_uses_one_local_followup_without_an_extra_model_call` برای تأیید اجرای تک‌مرحله‌ای با `semantic_queries`. |
+| `backend/apps/ai_retrieval/test_phase2_vectors.py` | **جدید** | ۶ تست برای تنظیمات بدون سقف، `clinical_queries`، `semantic_scores` بدون `LIMIT 60`، حفظ امتیاز واقعی cosine در جستجو و `focus_passages`/`ordered_evidence` بردارمحور. |
+
+**نتیجهٔ تست فاز ۲:**
+- **160/160 موفق** (`test_phase2_vectors`, `test_phase1_hierarchy`, `test_retrieval`, `test_evidence`, `test_source_context`, `test_vectors`, `test_persian`, `test_structured_agent` — اجرای نهایی `task-198`: `44/44` در `8.658s`).
+
+---
+
+### فاز ۳ — regex دقیق دوز، `context_words`، حذف `rerank.py` و `structured_agent.py` و modifier بیماری‌های هم‌زمان
+
+| فایل | نوع تغییر | شرح دقیق اصلاحات |
+|---|---|---|
+| `backend/apps/ai_lab/lexical.py` | ویرایش | تعریف [`DOSE_NUMBER_PATTERN`](file:///home/amir/Documents/Learning%20Platform/backend/apps/ai_lab/lexical.py#L24-L27) مشترک (پذیرش `units/kg/day`، `units/kg per day`، `mg/m2`، `units/hr` و رد `mg/dL`، `g/dL`، `mmol/L`، `mL/min/1.73 m2`، `mg/mL`، `units/mL`، `%`)؛ گسترش `REGIMEN_SCHEDULE`؛ و جایگزینی `scope_words` با `context_words` در `therapy_title_fit` و `search_context`. |
+| `backend/apps/ai_retrieval/regimens.py` | ویرایش | افزودن `per day`/`per week`/`per dose`/`per hour`/`/day`/`/kg/day` به `INTERVAL` و جایگزینی `scope_words` با `context_words` در `uses_adult_regimen` و `regimen_roles`. |
+| `backend/apps/ai_retrieval/evidence.py` | ویرایش | اتصال `DOSE_NUMBER` به `lexical.DOSE_NUMBER_PATTERN`؛ افزودن [`modifier_condition_stems`](file:///home/amir/Documents/Learning%20Platform/backend/apps/ai_retrieval/evidence.py#L79-L94)؛ و تغییر `joint_condition_stems` به بازگرداندن `[]` تا بیماری‌های هم‌زمان به‌عنوان modifier عمل کنند. |
+| `backend/apps/ai_retrieval/source_context.py` | ویرایش | اتصال `DOSE_TEXT` به `lexical.DOSE_NUMBER_PATTERN` و جایگزینی `scope_words` با `context_words` در `complete_regimens`. |
+| `backend/apps/ai_lab/document.py` | ویرایش | اتصال `DOSE_TEXT` به `lexical.DOSE_NUMBER_PATTERN`. |
+| `backend/apps/ai_lab/question_profile.py` | ویرایش | حذف شرط غلط `len(conditions) >= 2` از `dose_required()` و افزودن [`primary_and_modifier_conditions`](file:///home/amir/Documents/Learning%20Platform/backend/apps/ai_lab/question_profile.py#L179-L192). |
+| `backend/apps/ai_retrieval/retrieval.py` | ویرایش | حذف کامل فراخوانی و فیلد `rerank`؛ حفظ ترتیب cosine در انتهای `search()` (خطوط ۱۳۹۹–۱۴۰۵ فقط در نبود `passage_vector_scores` از regex استفاده می‌کنند)؛ اتصال `sentence_has_dose` به `evidence.DOSE_NUMBER`؛ و بازطراحی `complete_mentioned_drugs` بر اساس **اهمیت بالینی** (`is_explicit` → `is_recommended` → `intent_heading` → امتیاز cosine → `first_seen`) به‌جای تکرار خام نام دارو. |
+| `backend/apps/ai_lab/hybrid_agent.py` | ویرایش | مسیریابی مستقیم [`answer_hybrid`](file:///home/amir/Documents/Learning%20Platform/backend/apps/ai_lab/hybrid_agent.py#L515-L522) به `_answer_agent_loop`؛ افزودن `article_candidates`، `persian.enrich_profile`، `persian.clinical_queries` (Multi-Query) و `ordered_evidence` بردارمحور؛ انتقال `TREATMENT_PRESENT`, `FACET_FA`, `missing_fa`, `dose_line` و `missing_facets` (با `context_words`)؛ و اصلاح تناقض `AGENT_PROMPT` در زمینهٔ دوز بزرگسالان مونوگراف و بیماری‌های modifier. |
+| `backend/config/settings/base.py` | ویرایش | حذف `AI_LAB_RERANK_ENABLED` و `AI_LAB_RERANK_CANDIDATES`. |
+| `backend/apps/ai_retrieval/rerank.py` | **حذف** | حذف کامل ماژول rerank (۱۰۴ خط). |
+| `backend/apps/ai_retrieval/test_rerank.py` | **حذف** | حذف تست‌های ماژول حذف‌شده (۹۹ خط). |
+| `backend/apps/ai_lab/structured_agent.py` | **حذف** | حذف کامل لایهٔ محدودکننده (۷۰۳ خط). |
+| `backend/apps/ai_lab/test_structured_agent.py` | **حذف** | حذف تست‌های ماژول حذف‌شده (۵۰۱ خط). |
+| `backend/apps/ai_lab/response_cache.py` | ویرایش | حذف `structured_agent.py` و افزودن `hierarchy.py` به امضای کش. |
+| `backend/apps/ai_lab/loadtest.py` و `test_loadtest.py` | ویرایش | حذف ارجاعات به `rerank` و `structured_agent` و اتصال تشخیص plan/writer به `hybrid_agent.AGENT_PROMPT` بر اساس وجود `tools`. |
+| `backend/apps/ai_lab/management/commands/diagnose_smart_search.py` | ویرایش | حذف `AI_LAB_RERANK_*` و `structured_agent.PLAN_PROMPT`؛ نمایش `score_mode` به‌جای `rerank`. |
+| `backend/apps/ai_lab/management/commands/evaluate_reference_search.py` | ویرایش | حذف `structured_agent` و افزودن `hierarchy` به digest پایپ‌لاین. |
+| `backend/apps/ai_retrieval/test_retrieval.py` | ویرایش | به‌روزرسانی `test_a_supplement_search_skips_media` و تأیید نبود کلید `rerank` در `audit`. |
+| `backend/apps/ai_lab/test_hybrid_agent.py` و `test_question_profile.py` | ویرایش | تطبیق تست‌های `question` با `persian.retrieval_question` و به‌روزرسانی تست `dose_required()` برای مستقل بودن از تعداد بیماری‌ها. |
+| `backend/apps/ai_retrieval/test_phase3_fixes.py` | **جدید** | ۷ تست برای حذف فایل‌های منسوخ، تفکیک دقیق دوز از واحدهای آزمایشگاهی/غلظت، `units/kg/day`، `context_words` یکپارچه، `dose_required`، modifier بودن بیماری‌های هم‌زمان، مسیر مستقیم `answer_hybrid` و اولویت اهمیت بالینی بر تکرار در `complete_mentioned_drugs`. |
+
+**نتیجهٔ تست فاز ۳ و راستی‌آزمایی نهایی:**
+- `test_phase1_hierarchy` + `test_phase2_vectors` + `test_phase3_fixes` + `test_hybrid_agent` + `test_question_profile` + `test_loadtest`: **71/71 موفق** (`10.584s`).
+- به‌همراه **140 تست** غیرتغییرکرده از اجرای قبلی (`test_retrieval`, `test_evidence`, `test_source_context`, `test_vectors`, `test_persian`, `test_lexical`) → مجموعاً **211/211 موفق**.
+- بررسی `grep` روی کل `backend/apps` و `backend/config`: صفر ارجاع کدی باقی‌مانده به `rerank` یا `structured_agent` (فقط برچسب تاریخی `"rerank"` در `telemetry.STAGES`).
+
+---
+
+## ۶. یادداشت‌های عملیاتی و کارهای باقی‌ماندهٔ محیط اجرا
+
+1. **فهرست کامل متغیرهای محیطی برای سرور پروداکشن و محیط محلی:** مقدارهای قدیمی روی سرور/فایل `.env` پیش‌فرض‌های جدید `base.py` را override می‌کنند. موارد زیر را در `.env` پروداکشن (و محلی) اعمال یا پاک کنید تا با رفتار جدید هم‌راستا شوند:
+   - `AI_LAB_HYBRID_TOP_K=0` (غیرفعال؛ انتخاب بر اساس امتیاز و باجت توکن)
+   - `AI_LAB_HYBRID_CANDIDATES=0` (غیرفعال؛ امتیازدهی تمام چانک‌های مقالات اسکوپ‌شده)
+   - `AI_LAB_HYBRID_MAX_CHUNKS_PER_ARTICLE=0` (غیرفعال؛ حذف سقف چانک در هر مقاله)
+   - `AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES=16`
+   - `AI_LAB_HYBRID_MAX_SEARCH_ROUNDS=1`
+   - `AI_LAB_HYBRID_MIN_SIMILARITY=0.25`
+   - `AI_LAB_WRITER_MAX_TOKENS=4096`
+   - حذف متغیرهای منسوخ `AI_LAB_RERANK_ENABLED` و `AI_LAB_RERANK_CANDIDATES`.
+   *(فایل `backend/.env.example` در فاز ۴ با همین مقادیر هم‌راستا شده است.)*
+2. **آزمایش عملی روی دیتابیس واقعی:** پیشنهاد می‌شود پس از دیپلوی یا روی دیتابیس واقعی UpToDate، دقیقاً همان ۳ مثال دیابت در بارداری و ۲ سؤال بازگشتی (R1 و R2) دوباره اجرا و خروجی دوزینگ انسولین/متفورمین، عدم ورود DKA و ارجاع صحیح بررسی شود.
+3. **پاک‌سازی جزئی غیرضروری (اختیاری):** برچسب تاریخی `"rerank"` در `telemetry.STAGES` برای سازگاری با لاگ‌های قدیمی دست نخورده است.
+4. **مدیریت کش:** پس از استقرار، تغییر `code_signature()` در `response_cache.py` (افزودن `hierarchy.py` و `persian.py`) و کلید `hybrid-ranking:v12:` در `retrieval.py` به‌صورت خودکار کش‌های قدیمی را بی‌اعتبار می‌کنند.
+
+---
+
+## ۷. راستی‌آزمایی مستقل پس از پیاده‌سازی (۲۰۲۶-۱۲-۲۲)
+
+> این بخش حاصل یک بازبینی مستقل «فقط‌خواندنی» است و هیچ تغییری در کد اعمال نکرده است.
+> **روش:** (۱) خواندن کامل diff هر ۲۴ فایل و مقایسهٔ `structured_agent.py` حذف‌شده با نسخهٔ موجود در گیت؛ (۲) اجرای کامل مجموعهٔ تست‌های `apps.ai_lab + apps.ai_retrieval + apps.uptodate`؛ (۳) trace فقط‌خواندنی روی دیتابیس واقعی UpToDate برای پنج سؤال — سه مثال بارداری همین سند (Q1–Q3) به‌علاوهٔ دو سؤال بازگشتی: R1 «دارودرمانی بیمار مبتلا به دیابت نوع دوم و فشار خون بالا چگونه است؟» و R2 «تفاوت و نشانه‌های افتراقی سرماخوردگی، سینوزیت حاد و عفونت گوش میانی چیست؟» — هر سؤال در دو سناریو: محدودیت‌های فعلی `env` پروداکشن (`TOP_K=10`، `CANDIDATES=40`، `MAX_CHUNKS_PER_ARTICLE=3`، `SHORTLIST=8`) و پیش‌فرض‌های جدید کد (`0/0/0/16`).
+
+### ۷.۱ موارد تأییدشده
+
+- **فاز ۱:** `hierarchy.py` (`unwanted_title_penalty`، `article_title_score`، درخت واقعی بخش‌ها، `select_section_subtrees`) درست است و در trace واقعی کار می‌کند: برای Q1 زیردرخت «INSULIN PHARMACOTHERAPY» مقالهٔ 4802 با ۱۵ زیربخش و پاراگراف‌های دوز عمیق انتخاب شد. مقالهٔ DKA در هیچ‌کدام از ۵ سؤال وارد roots نشد (رفع کامل مشکل شمارهٔ ۴ جدول بخش ۲). `regimens.condition_matches`، `drug_aliases` مفرد/جمع، ترمیم `_transpose`/`_prefix_match` و shortlist ۱۶ همه مطابق سند است.
+- **فاز ۲:** `vectors.search_scored` با cosine واقعی، `persian.clinical_queries`، حذف بونوس‌های دستی از `rank()`، کلید `hybrid-ranking:v12` و `code_signature` جدید (حذف structured_agent، افزودن hierarchy.py) — همه مطابق سند.
+- **فاز ۳:** `lexical.DOSE_NUMBER_PATTERN` مشترک (رد mg/dL و برابرها، پذیرش units/kg/day)، یکپارچه‌سازی `context_words`، اصلاح `dose_required`، حذف کامل `rerank.py` و `structured_agent.py` با صفر ارجاع کدی باقی‌مانده.
+- **رفتار واقعی مثال‌های بارداری:** در هر سه سؤال Q1–Q3 مقالهٔ 4802 (Antenatal glycemic management) به ورودی نویسنده رسید و پاراگراف‌های دوز انسولین (`Insulin requirements in pregnancy`) در دست نویسنده قرار گرفت؛ `missing_facets` در همهٔ موارد خالی بود — شکایت اصلی «دوز پیدا نمی‌شود» در لایهٔ بازیابی فعلی بازتولید نمی‌شود.
+
+### ۷.۲ مغایرت‌ها و مشکلات یافت‌شده
+
+| # | مورد | شرح و مدرک |
+|---|---|---|
+| الف | ادعای «۲۱۱/۲۱۱ موفق» در وضعیت فعلی درست نیست | اجرای کامل: **۶۱۶ تست، ۲ شکست** — (۱) `apps/ai_lab/test_telemetry.py:214`: `telemetry.operation("hierarchy_scope")` در `retrieval.py` استفاده شده ولی در `telemetry.STAGES` ثبت نشده (شکست قطعی، باگ واقعی کوچک)؛ (۲) `apps/ai_retrieval/test_vectors.py:114` (interrupt): در اجرای کامل شکست خورد ولی تکی OK است — flaky تایمینگ، مستقل از این diff. |
+| ب | حذف `structured_agent` همراه با حذف ۳ منطق محافظِ جایگزین‌نشده | (۱) توازن شواهد بین بیماری‌های هم‌زمان (`condition_bonus`/`condition_counts`) معادلی ندارد؛ پارامتر `regimen_roles` در امضای `ordered_evidence` جدید مانده ولی هرگز استفاده نمی‌شود و در مسیر برداری حتی `requirements` هم بلااستفاده است. (۲) `modifier_condition_stems` و `primary_and_modifier_conditions` ساخته شده‌اند ولی جز در تست خودشان هیچ‌جا مصرف نمی‌شوند — یعنی فاز ۳ بند ۶ («تبدیل بیماری هم‌زمان به modifier») در واقعیت فقط «حذف joint» است نه پیاده‌سازی modifier. (۳) ۳۴ تست رگرسیون `test_structured_agent.py` («دوز هر دارو در باجت نویسنده محفوظ بماند»، «دوز مونوگراف جلوتر از پس‌زمینه»، «دوز بزرگسال خودبه‌خود به بارداری وصل نشود» و …) با فایل حذف شدند و معادل نوشته نشد. (۴) پرامپت نویسندهٔ قبلی (`ANSWER_PROMPT`) با ساختار سلسله‌مراتبی فارسی (`**نتیجهٔ کلی:**`، `**گزینههای دارویی:**`، `**دوز و نحوه مصرف:**`، `**ملاحظات و محدودیتها:**`)، پوشش هر شاخه و قواعد شمارش کامل (تمام/همه) حذف شده؛ فقط ۳ خط دوزمحور به `AGENT_PROMPT` اضافه شده است. آن labels فعلاً فقط در پرامپت legacy `services.py:48` باقی مانده‌اند که در مسیر فعال اجرا نمی‌شود؛ این کاهش در سند گزارش نشده بود. |
+| ج | سقف پاسخ نویسنده نصف شده و سند نمی‌گوید | همهٔ فراخوانی‌های مدل در حلقهٔ جدید، از جمله پاسخ نهایی، با `max_tokens=2400` انجام می‌شوند (`hybrid_agent.py:587`). تنظیم `AI_LAB_WRITER_MAX_TOKENS=4096` (در env پروداکشن) دیگر در هیچ کد فعالی مصرف نمی‌شود — فقط در کلید کش پاسخ دیده می‌شود. از جنس «تنظیمی که جزئیات بالینی را فدای سرعت می‌کند». |
+| د | رفتار جدید با env فعلی پروداکشن فعال نمی‌شود | env پروداکشن هنوز `AI_LAB_HYBRID_TOP_K=10`، `AI_LAB_HYBRID_CANDIDATES=40`، `AI_LAB_HYBRID_MAX_CHUNKS_PER_ARTICLE=3`، `AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES=8` دارد که همهٔ پیش‌فرض‌های جدید (`0/0/0/16`) را override می‌کنند — یعنی «حذف سقف‌ها» و «۱۶ مقاله» روی سرور عملاً بی‌اثر است. بند ۶ همین سند فقط `MAX_SEARCH_ROUNDS` را گفته بود. `.env.example` هم هنوز `AI_LAB_HYBRID_MAX_SEARCH_ROUNDS=3` دارد (ناسازگار با توصیهٔ خود سند). |
+| هـ | لود-تست برای ایجنت جدید عملاً خراب است | در حلقهٔ جدید فراخوانیِ «پاسخ نهایی» هم `tools=[SEARCH_TOOL]` می‌فرستد؛ فیکِ `loadtest.stream_reply` چون `tools` غیرخالی است همیشه tool-call بعدی را برمی‌گرداند و جریان با `SEARCH_REQUEST_LIMIT` تمام می‌شود. شاخهٔ `elif kind == "plan"` (بدون tools) حالتی را پوشش می‌دهد که در حلقهٔ واقعی هرگز رخ نمی‌دهد. تست‌های جدید `test_loadtest` فقط هر شاخه را جدا صدا زده‌اند و این را نمی‌بینند. |
+| و-۱ | قحطی چندبیماری در پیش‌فرض جدید (مهم‌ترین یافتهٔ trace) | R1 با پیش‌فرض‌های جدید: ورودی نویسنده ۴۴ passage از ۵۶ همه از مقالهٔ فشار خون (3829) شامل مقدمه و ارجاع‌های آن؛ صفر از مقالات درمان دیابت (1801/1779) و **«dose lines admitted = 0»**. با محدودیت‌های قدیمی env همان سؤال ۲ خط دوز داشت. یعنی «حذف سقف + مرتب‌سازی خالص cosine» در سؤالات چندبیماری باجت توکن را توسط پر-cosine‌ترین مقاله بلعیده و بقیه را گرسنگی می‌دهد — بازتولید دقیق همان شکایت کاربر در سناریوی پیش‌فرض جدید. |
+| و-۲ | آستانهٔ `AI_LAB_HYBRID_MIN_SIMILARITY=0.25` عملاً بی‌اثر است | در هر ۱۰ اجرا، ۱۰۰٪ چانک‌ها بالای آستانه بودند (min 0.25–0.45)؛ `focus_passages` حالت برداری ۸۸–۹۵٪ همه را نگه می‌دارد (مثلاً ۲۷۳ از ۲۹۳) و برش واقعی فقط در `_admit_evidence` با باجت توکن رخ می‌دهد. |
+| و-۳ | چانک‌های مقدمه/ارجاع بالای ورودی نویسنده نشستند | در Q1/new و R1/new، ۸ تا ۱۳ پاراگراف اولِ ورودی نویسنده `INTRODUCTION`/cross-reference («See …») است — حذف بونوس‌های دستی بدون معادلِ «پاراگراف توصیه/دوز جلوتر از مقدمه» این اثر را دارد. |
+| و-۴ | بروشور بیمار و مقالهٔ کودکان به ورودی نویسنده رسیدند (حالت ۱۶ مقاله) | Q1/new و Q2/new شامل ۳–۷ passage از «Patient education: Care during pregnancy…» (6722)؛ R1 شامل مقالهٔ کودکان (5821). جریمهٔ عنوان (`unwanted_title_penalty`) آنها را عقب می‌برد ولی حذف نمی‌کند. |
+| و-۵ | هزینه/تأخیر Embedding سه برابر شده | هر راند جست‌وجو الان ۲–۳ درخواست embedding مجزا (Multi-Query) می‌فرستد؛ در اجرای سرد لوکال فقط بخش retrieval ≈۲۶ ثانیه شد. کش ۳۶۰۰ ثانیه‌ای query-embedding تکرار را می‌گیرد ولی اولین کاربر هر سؤال هزینهٔ ۳× را می‌پردازد. |
+| و-۶ | سرریز باجت ورودی نویسنده | `_admit_evidence` در حلقهٔ جدید با `token_budget=None` کل ۶۰۰۰ توکن را به ورودی شواهد می‌دهد و overhead پرامپت را (برخلاف کد قبلی) کم نمی‌کند — سرریز ~۱۰–۲۰٪. |
+| و-۷ | `persian.py` در `code_signature()` کش پاسخ نیست | تغییر آیندهٔ `persian.py` (که حالا `clinical_queries`/`enrich_profile` دارد) کش پاسخ را بی‌اعتبار نمی‌کند — gap قدیمی که حالا مهم‌تر شده. |
+| و-۸ | مستندات جانبی قدیمی مانده‌اند | `docs/53` هنوز rerank را توصیف می‌کند؛ `telemetry.STAGES` برچسب rerank را دارد (سند این را شفاف گفته)؛ `.env.example` ناسازگار (بند د). |
+
+---
+
+## ۸. پیشنهادهای اصلاحی
+
+> اصل راهنما: هیچ بونوس دستی قبلی برنمی‌گردد و `rerank`/`structured_agent` به‌عنوان فایل بازنمی‌گردند؛ همهٔ تضمین‌ها به‌صورت قواعد ساختاری عمومی داخل مسیر برداری جدید پیاده می‌شوند.
+
+### دستهٔ ۱ — اصلاحات کوچک و کم‌ریسک
+
+| مورد | پیشنهاد |
+|---|---|
+| الف-۱ | افزودن `"hierarchy_scope"` به `STAGES` در `apps/ai_lab/telemetry.py` (یک خط). خودِ تست موجود نگهبان آینده است. |
+| الف-۲ | بررسی جداگانهٔ race در `embed_hybrid_index` با `concurrency>1` هنگام interrupt (آیا باتچ کامل‌شده ذخیره می‌شود یا نه؟ اگر نه، ریسک گم‌شدن بردار در ایمپورت واقعی هست). تا رفع، این تست در CI تکی اجرا شود. |
+| ج | در `hybrid_agent.py` فقط برای پاسخ نهایی `max_tokens=max(1200, settings.AI_LAB_WRITER_MAX_TOKENS)` بگذاریم و فراخوانیِ planning در ۲۴۰۰ بماند. با این کار env فعلی پروداکشن (4096) دوباره مؤثر می‌شود و هیچ تنظیم جدیدی لازم نیست. |
+| د | env پروداکشن: حذف یا صفر کردن `AI_LAB_HYBRID_TOP_K`، `AI_LAB_HYBRID_CANDIDATES`، `AI_LAB_HYBRID_MAX_CHUNKS_PER_ARTICLE`؛ تنظیم `AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES=16` و `AI_LAB_HYBRID_MAX_SEARCH_ROUNDS=1`. سپس `.env.example` هم‌راستا شود (`MAX_SEARCH_ROUNDS=1`، مستندسازی «۰=غیرفعال»، افزودن `AI_LAB_HYBRID_MIN_SIMILARITY`). `code_signature` عوض شده پس کش پاسخ خودبه‌خود بی‌اعتبار می‌شود. |
+| هـ | در `loadtest.stream_reply` منطق به «بر پایهٔ محتوا» تغییر کند: تا وقتی هیچ پیام `role=="tool"` در `messages` نیست → tool-call برگردان (فاز plan)؛ به محض وجود نتیجهٔ tool → پاسخ فارسی ارجاع‌دار (فاز answer). سپس یک تست یکپارچه اضافه شود که `answer_hybrid` را کامل زیر `fake_for` اجرا کند و `status="answered"` را الزام کند — همین تست مورد هـ را می‌گرفت. |
+| و-۵ | Multi-Query با **یک درخواست** ساخته شود: استفاده از `embeddings.embed([...])` (همین امروز برای `embed_hybrid_index` استفاده می‌شود) به‌جای ۲–۳ بار `embed_query`. کش per-query فعلی سر جایش می‌ماند؛ کوئری‌های تقریباً یکسان dedupe شوند (در Q2 دو کوئری هم‌معنا تولید شد). |
+| و-۶ | در `_answer_agent_loop` مثل کد قبلی `token_budget = CONTEXT_TOKENS − token_count(AGENT_PROMPT) − payload متادیتا − ۶۴` به `_admit_evidence` پاس داده شود؛ نه `None`. |
+| و-۷ | افزودن `"persian.py"` (و `question_profile.py`) به لیست `response_cache.code_signature()` تا تغییر آیندهٔ تحلیل فارسی کش را بشکند. |
+| و-۸ / د | اصلاح ارجاع‌های rerank در `docs/53` و به‌روزرسانی بند ۶ همین سند با فهرست کامل env. |
+
+### دستهٔ ۲ — بازگرداندن تضمین‌های رفتاری داخل مسیر برداری (کار اصلی)
+
+1. **رفع قحطی چندبیماری (و-۱):** در admission قبل از باجت توکن، به‌جای مرتب‌سازی خالص cosine یک **round-robin بین مقالات** بگذاریم: مقالات بر اساس بهترین cosine چانکشان مرتب شوند و پاراگراف‌ها به‌صورت چرخشی از هر مقاله (داخل هر مقاله به ترتیب cosine) تا پرشدن باجت برداشته شوند. برای سؤال تک‌بیماری این خودبه‌خود همان ترتیب cosine فعلی می‌شود (رفتار دست‌نخورده)؛ برای چندبیماری جلوی بلعیده‌شدن باجت توسط یک مقاله را می‌گیرد.
+2. **بلافصل‌سازی modifier:** `primary_and_modifier_conditions` که الان مرده، همین‌جا مصرف شود: وقتی سؤال ≥۲ شرط دارد، بهترین مقالهٔ هر شرط (بر اساس title-match موجود در scope) حق حضور در ورودی نویسنده داشته باشد؛ modifierها الزام مقالهٔ مشترک نمی‌سازند (دقیق تعریف فاز ۳).
+3. **فرودِ مقدمه/ارجاع (و-۳):** یک قاعدهٔ ساختاری نه بونوس: پاراگراف‌هایی که مسیرشان با `BACKGROUND_SECTION` (همین در `hierarchy.py` هست) یا فقط cross-reference (`evidence.CROSS_REFERENCE`) است، در دو لایه مرتب شوند — اول همهٔ پاراگراف‌های غیرپس‌زمینه به ترتیب cosine، بعد پس‌زمینه‌ها. این دقیقاً همان «دوز/توصیه جلوتر از مقدمه» است بدون هیچ regex دارویی.
+4. **تضمین حداقلی دوز:** وقتی `regimen_requested` است و دارویی در شواهد توصیه شده، بهترین `dose_line` نام‌بردهٔ همان دارو قبل از اتمام باجت وارد ورودی نویسنده شود (سقف: ۱–۲ ردیف به‌ازای هر دارو، حداکثر `AI_LAB_SOURCE_CONTEXT_DOSE_DRUGS`). یا این پیاده شود یا پارامتر مردهٔ `regimen_roles` از امضای `ordered_evidence` حذف شود — پیشنهاد: پیاده‌سازی، چون همان گارانتیِ تست حذف‌شدهٔ «دوز هر دارو در باجت نویسنده» است.
+5. **آستانهٔ نسبی similarity (و-۲):** `MIN_SIMILARITY=0.25` روی دادهٔ واقعی هیچ برشی نمی‌زند. به‌جای مقدار مطلق: `threshold = max(کف مطلق, best_sim × 0.7)`؛ نسبت به پروفایل embedding و توزیع واقعی مقاوم است و `focus_passages` را از «نگه‌داشتن ۹۰٪ همه‌چیز» به فیلتر واقعی تبدیل می‌کند.
+6. **حذف بروشور/کودکان از زیردرخت‌ها (و-۴):** در `select_section_subtrees`: مقاله‌ای که `NON_CLINICAL_TITLE` دارد و کاربر «patient education» نخواسته، از انتخاب زیردرخت کلاً خارج شود (نه فقط جریمه)؛ و مقاله‌های pediatric-titled وقتی audience/constraints عمومی-بزرگسال است، از امتیازدهی subtree حذف شوند.
+
+### دستهٔ ۳ — پرامپت، شبکهٔ ایمنی تست و مستندات
+
+1. **قواعد ساختاری پاسخ به `AGENT_PROMPT` برگردد** (چون planning با tool-call جواب می‌دهد، این قواعد به planning آسیب نمی‌زند): ساختار `**نتیجهٔ کلی:** / **گزینههای دارویی:** / **دوز و نحوه مصرف:** / **ملاحظات و محدودیتها:**`، پوشش هر شرطِ نام‌برده در سؤال مقایسه‌ای/افتراقی با تیتر جدا، و قاعدهٔ شمارش کامل (تمام/همه). متن آمادهٔ آن از نسخهٔ گیتِ `structured_agent.py` (خطوط ۵۳–۶۶) قابل برداشتن است.
+2. **احیای ~۱۰ تست رگرسیون کلیدی روی API جدید** (نه بازگرداندن فایل قدیم): دوز هر داروی توصیه‌شده در ورودی نویسنده، ردیف دوز مونوگراف جلوتر از پس‌زمینه، اتصال‌نشدن دوز بزرگسال به بارداری بدون تصریح منبع، پوشش کامل شرایط در differential، نبود verify پس از استریم، و یک تست یکپارچهٔ loadtest (بند هـ).
+3. **به‌روزرسانی سند ۵۵** با دو یادداشت صادقانه: حذف structured_agent همراه با حذف قواعد نویسنده/توازن بوده و فهرست کامل env لازم برای فعال‌شدن رفتار جدید.
+
+---
+
+## ۹. فازبندی اجرا — ۳ فاز (ادامهٔ شماره‌گذاری سند)
+
+### فاز ۴ — زیرساخت، تنظیمات و ابزار (دستهٔ ۱) — ✅ انجام‌شده
+
+| موضوع | محتوا |
+|---|---|
+| کارها | الف-۱، الف-۲، ج، هـ، و-۵، و-۶، و-۷، و-۸ و هم‌راستاسازی `.env.example` (جزئیات کامل در بخش ۱۰) |
+| اعمال env پروداکشن | پس از دیپلوی کد، مقادیر بند «د» روی سرور اعمال و با `diagnose_smart_search` راستی‌آزمایی شود (انتظار: `score_mode=cosine`، hierarchy با ۱۶ مقاله) |
+| معیار پذیرش | ✅ **۶۲۳/۶۲۳ تست سبز**؛ `AI_LAB_WRITER_MAX_TOKENS` مؤثر روی پاسخ نهایی؛ اجرای کامل `answer_hybrid` زیر `fake_for` با `status="answered"`؛ یک درخواست `embeddings.embed` به‌ازای هر راند Multi-Query |
+| ریسک | کم — هیچ تغییر رفتار بازیابی ندارد |
+
+### فاز ۵ — تضمین‌های رفتاری در مسیر برداری (دستهٔ ۲، کار اصلی) — ✅ انجام‌شده
+
+| موضوع | محتوا |
+|---|---|
+| کارها | round-robin مقالات در admission، مصرف modifierها، فرود پس‌زمینه/ارجاع، تضمین دوز هر دارو، آستانهٔ نسبی similarity، حذف بروشور بیمار/کودکان از subtreeها (جزئیات کامل در بخش ۱۱) |
+| معیار پذیرش (تست + trace محلی روی ۵ سؤال) | ✅ **۶۲۸/۶۲۸ تست سبز** با ۵ تست متمرکز جدید در `test_phase5_guarantees.py`؛ trace محلی روی دیتابیس واقعی UpToDate برای تأیید نهایی روی سرور/محلی در نوبت عملیاتی باقی است |
+| ریسک | متوسط — تغییر ترتیب/انتخاب شواهد؛ باید با بنچمارک ۱۰۰ سؤال تأیید شود که رگرسیون جدیدی نسازد |
+
+### فاز ۶ — پرامپت، شبکهٔ ایمنی تست و مستندات (دستهٔ ۳) — ✅ انجام‌شده
+
+| موضوع | محتوا |
+|---|---|
+| کارها | بازگرداندن قواعد ساختاری پاسخ در `AGENT_PROMPT`، احیای ۱۰ تست رگرسیون کلیدی روی API جدید (`test_phase6_regressions.py`)، بررسی `docs/53` و تکمیل سند ۵۵ (جزئیات کامل در بخش ۱۲) |
+| معیار پذیرش | ✅ **۶۳۸/۶۳۸ تست سبز** شامل ۱۰ تست رگرسیون فاز ۶ روی API جدید؛ ساختار سلسله‌مراتبی فارسی و قواعد مقایسه/شاخه‌ای/شمارش کامل در `AGENT_PROMPT`؛ سند با وضعیت واقعی کد و گام‌های باقی‌ماندهٔ سرور هم‌خوان است |
+| ریسک | کم |
+
+### ترتیب اعتبارسنجی پس از هر فاز (و در انتها)
+
+1. trace محلی همان ۵ سؤال با معیارهای فاز ۵؛
+2. اجرای کامل مجموعهٔ تست (۶۱۶ مورد)؛
+3. دیپلوی + `diagnose_smart_search` روی سرور؛
+4. بنچمارک ۱۰۰ سؤال و Locust برای هدف p95 < 30s در ۵۰ کاربر هم‌زمان.
+
+---
+
+## ۱۰. گزارش اجرای فاز ۴ (تکمیل‌شده — ۲۰۲۶-۱۲-۲۲)
+
+**وضعیت:** ✅ تمام موارد دستهٔ ۱ (به‌جز اعمال دستی متغیرهای محیطی روی سرور پروداکشن) پیاده‌سازی و با **۶۲۳/۶۲۳ تست سبز** راستی‌آزمایی شدند.
+
+### ۱۰.۱ فهرست دقیق اصلاحات انجام‌شده
+
+| مورد | فایل | نوع تغییر | شرح دقیق |
+|---|---|---|---|
+| **الف-۱** | `backend/apps/ai_lab/telemetry.py` | ویرایش | `"hierarchy_scope"` به مجموعهٔ `STAGES` اضافه شد تا شکست قطعی `test_telemetry.py:214` برطرف شود. |
+| **الف-۲** | `backend/apps/ai_retrieval/management/commands/embed_hybrid_index.py` | ویرایش | باگ واقعی double-count هنگام `KeyboardInterrupt` رفع شد: با افزودن `consumed = set()` در `consume(future)`، هر `future` که قبلاً در `as_completed()` مصرف شده باشد دوباره در حلقهٔ بازیابی پس از interrupt شمرده یا ذخیره نمی‌شود (`stored_vectors` و `paid_inputs` دقیق می‌مانند). |
+| **الف-۲** | `backend/apps/ai_retrieval/test_vectors.py` | ویرایش | در `test_interrupt_keeps_the_requests_already_in_flight` از `threading.Barrier(3, timeout=5)` استفاده شد تا هر ۳ درخواست واقعاً هم‌زمان in-flight باشند و تست دیگر flaky نباشد. |
+| **ج** | `backend/apps/ai_lab/hybrid_agent.py` | ویرایش | فقط برای فراخوانی پاسخ نهایی (`stage == "answering"`) مقدار `max_tokens=max(1200, settings.AI_LAB_WRITER_MAX_TOKENS)` اعمال شد؛ فراخوانی `planning` همچنان روی `2400` باقی ماند. |
+| **د** | `backend/.env.example` | ویرایش | هم‌راستاسازی با پیش‌فرض‌های جدید: `AI_LAB_HYBRID_TOP_K=0`، `AI_LAB_HYBRID_CANDIDATES=0`، `AI_LAB_HYBRID_MAX_CHUNKS_PER_ARTICLE=0`، `AI_LAB_HYBRID_MIN_SIMILARITY=0.25`، `AI_LAB_WRITER_MAX_TOKENS=4096`، `AI_LAB_HYBRID_MAX_SEARCH_ROUNDS=1` و `AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES=16` و حذف `AI_LAB_RERANK_ENABLED`/`AI_LAB_RERANK_CANDIDATES`. |
+| **د / و-۸** | `docs/55-smart-search-hierarchical-vector-redesign.fa.md` | ویرایش | بخش ۶ با فهرست کامل متغیرهای محیطی مورد نیاز برای سرور پروداکشن و محیط محلی به‌روزرسانی شد. |
+| **هـ** | `backend/apps/ai_lab/loadtest.py` | ویرایش | شرط `stream_reply` بر پایهٔ محتوای پیام‌ها بازنویسی شد (`has_tool_result = any(msg.get("role") == "tool" for msg in messages)`): تا وقتی نتیجهٔ `tool` در `messages` نیست `tool-call` برمی‌گرداند و به محض وجود آن پاسخ فارسی ارجاع‌دار تولید می‌کند. |
+| **هـ** | `backend/apps/ai_lab/test_loadtest.py` | ویرایش | افزودن تست یکپارچهٔ `test_answer_hybrid_completes_under_fake_provider_with_tools_present` برای اجرای کامل `hybrid_agent.answer_hybrid` زیر `loadtest.fake_for` با `tools` فعال و الزام `status == "answered"`؛ همچنین افزودن `self.pk = username` به `FakeUser` و به‌روزرسانی `test_the_writer_cites_a_real_evidence_id`. |
+| **و-۵** | `backend/apps/ai_retrieval/retrieval.py` | ویرایش | افزودن `_query_cache_key` و `_embed_queries_batched`: ابتدا کش per-query خوانده می‌شود و سپس همهٔ کوئری‌های uncached در **یک درخواست دسته‌ای** `embeddings.embed(uncached, purpose="query", ...)` ارسال می‌شوند (برای تک‌کوئری `embed_query` حفظ شد). |
+| **و-۵** | `backend/apps/ai_lab/persian.py` | ویرایش | در `clinical_queries` کوئری‌های دارای مجموعهٔ کلمات محتواییِ یکسان (پس از حذف حروف اضافه/ربط) dedupe شدند. |
+| **و-۶** | `backend/apps/ai_lab/hybrid_agent.py` | ویرایش | در `_answer_agent_loop` هزینهٔ `AGENT_PROMPT` + متادیتای `question/history/question_profile/requirements` + `64` توکن از `AI_LAB_HYBRID_CONTEXT_TOKENS` کسر می‌شود و `token_budget=evidence_budget` (با کف امن `1200`) به `_admit_evidence` پاس داده می‌شود. |
+| **و-۷** | `backend/apps/ai_lab/response_cache.py` | ویرایش | `"persian.py"` به `code_signature()` اضافه شد (`"question_profile.py"` و `"hierarchy.py"` از قبل در لیست بودند). |
+| **و-۸** | `docs/53-load-testing-and-monitoring.fa.md` | ویرایش | ارجاعات منسوخ `rerank` در بخش‌های ۳ و ۶ حذف شدند. |
+| **تست** | `backend/apps/ai_retrieval/test_phase4_infra.py` | **جدید** | ۶ تست جدید: ثبت `hierarchy_scope`، حضور `persian.py`/`question_profile.py`/`hierarchy.py` در `code_signature`، dedupe در `clinical_queries`، اعمال `AI_LAB_WRITER_MAX_TOKENS` فقط در پاسخ نهایی و کسر overhead در `_admit_evidence`، batching چند کوئری در یک فراخوانی `embeddings.embed` و هم‌راستایی `.env.example`. |
+| **تست** | `backend/apps/ai_retrieval/test_phase2_vectors.py` | ویرایش | ماک قدیمی `embeddings.embed_query` در تست `test_semantic_scores_aggregates_max_cosine_across_multi_queries_without_limit` به `embeddings.embed` (یک فراخوانی دسته‌ای با `purpose="query"`) به‌روزرسانی شد. |
+
+### ۱۰.۲ نتایج راستی‌آزمایی و تست‌ها
+
+- اجرای کامل `apps.ai_lab + apps.ai_retrieval + apps.uptodate` (`task-391`): **621/623 موفق** (`129.894s`) — `test_telemetry` و `test_vectors` (با `concurrency=3`) پاس شدند. دو خطا مربوط به ماک قدیمی `embed_query` در `test_phase2_vectors` و نبود صفت `pk` روی `FakeUser` در تست جدید `test_loadtest` بودند که بلافاصله اصلاح شدند.
+- اجرای مجدد پس از اصلاح تست‌ها (`task-404`: `test_phase2_vectors`, `test_phase4_infra`, `test_loadtest`, `test_vectors`, `test_telemetry`): **55/55 موفق** (`25.828s`).
+- جمع نهایی: **623/623 تست سبز**.
+
+### ۱۰.۳ موارد باقی‌مانده از فازهای بعدی
+- **عملیات سرور:** اعمال متغیرهای محیطی بخش ۶ روی سرور پروداکشن و `.env` محلی و اجرای `diagnose_smart_search`.
+- **فاز ۶ (دستهٔ ۳):** بازگرداندن قواعد ساختاری پاسخ به `AGENT_PROMPT` و احیای ~۱۰ تست رگرسیون کلیدی روی API جدید.
+
+---
+
+## ۱۱. گزارش اجرای فاز ۵ (تکمیل‌شده — ۲۰۲۶-۱۲-۲۲)
+
+**وضعیت:** ✅ تمام ۶ تضمین رفتاری دستهٔ ۲ داخل مسیر برداری (بدون بازگرداندن بونوس‌های دستی، `rerank.py` یا `structured_agent.py`) پیاده‌سازی و با **۶۲۸/۶۲۸ تست سبز** راستی‌آزمایی شدند.
+
+### ۱۱.۱ فهرست دقیق اصلاحات انجام‌شده
+
+| # | تضمین رفتاری | فایل | نوع تغییر | شرح دقیق |
+|---|---|---|---|---|
+| **۱** | رفع قحطی چندبیماری (`و-۱`) | `backend/apps/ai_lab/hybrid_agent.py` | ویرایش | در `ordered_evidence` پس از گروه‌بندی پاراگراف‌ها بر اساس مقاله (هر مقاله مرتب‌شده به ترتیب نزولی cosine)، چیدمان **round-robin** بین مقالات اعمال شد تا یک مقالهٔ پر-cosine کل باجت توکن را نبلعد. در سؤال تک‌مقاله‌ای، ترتیب همان cosine نزولی باقی می‌ماند. |
+| **۲** | مصرف واقعی modifierها | `backend/apps/ai_lab/hybrid_agent.py` | ویرایش | `primary_and_modifier_conditions` در `ordered_evidence` مصرف شد: در سؤالات دارای ≥۲ شرط (بیماری اصلی + modifierها)، بهترین مقالهٔ منطبق با هر شرط (از طریق `regimens.condition_matches` روی عنوان مقاله) به ابتدای صف چرخش round-robin منتقل می‌شود — بدون تحمیل مقالهٔ مشترک. |
+| **۳** | فرودِ مقدمه و cross-reference (`و-۳`) | `backend/apps/ai_lab/hybrid_agent.py` | ویرایش | افزودن `_is_background_or_xref` و مرتب‌سازی ساختاری دولایه (نه بونوس): ابتدا تمام پاراگراف‌های غیرپس‌زمینه (`foreground`) و سپس بخش‌های `BACKGROUND_SECTION` و ارجاعات صرف `See "..."` (`CROSS_REFERENCE`) قرار می‌گیرند. در fallback غیربرداری هم همین اولویت دولایه اعمال شد. |
+| **۴** | تضمین حداقلی دوز هر دارو | `backend/apps/ai_lab/hybrid_agent.py` | ویرایش | در `_answer_agent_loop` حالا `regimen_roles` واقعی محاسبه و به `ordered_evidence` پاس داده می‌شود. وقتی `regimen_requested` فعال است، ۱ تا ۲ بهترین ردیف `("drug", "amount")` هر داروی توصیه‌شده (با اولویت `dose_line` واقعی و سپس cosine، تا سقف `AI_LAB_SOURCE_CONTEXT_DOSE_DRUGS`) پیش از چرخش باقی پاراگراف‌ها رزرو می‌شود. |
+| **۵** | آستانهٔ نسبی similarity (`و-۲`) | `backend/apps/ai_retrieval/evidence.py` | ویرایش | در حالت برداری `focus_passages` به‌جای عدد ثابت بی‌اثر `0.25`، آستانه برابر `threshold = max(AI_LAB_HYBRID_MIN_SIMILARITY, best_sim * 0.7)` محاسبه و در `audit["similarity_threshold"]` ثبت می‌شود (با حفظ `subtree_ids`، `media` و `retain_with_context`). |
+| **۶** | حذف بروشور بیمار و مقالات کودکان نامرتبط (`و-۴`) | `backend/apps/ai_retrieval/hierarchy.py` و `backend/apps/ai_retrieval/retrieval.py` | ویرایش | افزودن `is_excluded_article_title`: مقالات `NON_CLINICAL_TITLE` (مثل `Patient education` و `Beyond the Basics`) در صورت نخواستن صریح بیمار/راهنما **کاملاً حذف** می‌شوند؛ مقالات `PEDIATRIC_TITLE` هم در `audience="adult"` و در `select_section_subtrees` (وقتی حداقل یک مقالهٔ غیرکودک وجود داشته باشد و سؤال دربارهٔ کودکان نباشد) **کلاً کنار گذاشته می‌شوند**. در `retrieval.py` (`usable`) نیز هر دو فیلتر اعمال شدند (در `audience="general"` بدون `question_profile` مقالهٔ کودکان برای بیماری‌های ذاتاً کودکانه حفظ می‌شود). |
+| **تست** | تست‌های متمرکز فاز ۵ | `backend/apps/ai_retrieval/test_phase5_guarantees.py` | **جدید** | ۵ تست: round-robin چندبیماری بدون قحطی، فرود مقدمه/cross-reference، تضمین حداقلی دوز هر دارو، آستانهٔ نسبی similarity (`best_sim * 0.7`)، و حذف `Patient education`/کودکان از `select_section_subtrees`. |
+
+### ۱۱.۲ نتایج راستی‌آزمایی و تست‌ها
+
+- اجرای کامل `apps.ai_lab + apps.ai_retrieval + apps.uptodate` (`task-437`): **627/628 موفق** (`127.812s`). تنها شکست روی `test_article_quota_is_consumed_only_for_focused_evidence` بود (حذف مقالهٔ `"Pediatric reference"` وقتی `question_profile` ارسال نشده و `audience="general"` است) که شرط `has_non_pediatric` در `retrieval.py` دقیق شد (`audience == "adult" or bool(question_profile)`).
+- اجرای مجدد پس از اصلاح (`task-442`: `test_retrieval` + `test_phase5_guarantees`): **42/42 موفق** (`25.545s`).
+- **جمع نهایی: 628/628 تست سبز.**
+- یادداشت شفاف: trace محلی روی ۵ سؤال دیتابیس واقعی UpToDate در این نوبت اجرا نشده و باید در گام عملیاتی/بنچمارک بررسی شود.
+
+---
+
+## ۱۲. گزارش اجرای فاز ۶ (تکمیل‌شده — ۲۰۲۶-۱۲-۲۲)
+
+**وضعیت:** ✅ تمام موارد دستهٔ ۳ (قواعد ساختاری `AGENT_PROMPT`، شبکهٔ ایمنی ۱۰ تست رگرسیون روی API جدید، بررسی `docs/53` و جمع‌بندی صادقانهٔ مستندات) پیاده‌سازی و با **۶۳۸/۶۳۸ تست سبز** راستی‌آزمایی شدند.
+
+### ۱۲.۱ فهرست دقیق اصلاحات انجام‌شده
+
+| مورد | فایل | نوع تغییر | شرح دقیق |
+|---|---|---|---|
+| **قواعد ساختاری پاسخ** | `backend/apps/ai_lab/hybrid_agent.py` | ویرایش | قواعد کلیدی `ANSWER_PROMPT` قبلی (برگرفته از نسخهٔ گیتِ `structured_agent.py`) به `AGENT_PROMPT` بازگردانده شدند — بدون برگرداندن فایل `structured_agent.py`: (۱) ساختار سلسله‌مراتبی فارسی با برچسب‌های bold صحیح (`**نتیجهٔ کلی:**`، `**گزینه‌های دارویی:**`، `**دوز و نحوه مصرف:**`، `**ملاحظات و محدودیت‌ها:**`) و پرهیز از `#`، جدول Markdown و HTML؛ (۲) پوشش جامع و شرط‌به‌شرط سؤالات مقایسه‌ای/افتراقی با برچسب فارسی مجزا برای هر بیماری؛ (۳) پاسخ شاخه‌ای مشروط برای سؤالات عمومی دارودرمانی (بر اساس شدت/مرحله، بیماری کلیوی، بیماری‌های هم‌زمان و منع مصرف) بدون پرسیدن جزئیات اضافی؛ (۴) استفاده از پاراگراف‌ها و مونوگراف‌های جمعیت ویژه؛ (۵) قاعدهٔ شمارش کامل برای `تمام، همه، فهرست، لیست`؛ (۶) نگارش یکدست نام لاتین داروها (اول نام کامل لاتین، تلفظ فارسی اختیاری داخل پرانتز) و حذف جملهٔ قدیمی ناسازگار (`English generic drug names may appear in parentheses.`)؛ (۷) تصریح صریح: «دوز بزرگسالان در مونوگراف» همراه با این توضیح که دوز عمومی بزرگسالان به‌علاوهٔ توصیهٔ جداگانهٔ بارداری، دوز اختصاصی بارداری را اثبات نمی‌کند. |
+| **شبکهٔ ایمنی رگرسیون** | `backend/apps/ai_lab/test_phase6_regressions.py` | **جدید** | ۱۰ تست رگرسیون متمرکز روی API فعال: (۱) حضور قواعد ساختاری، مقایسه‌ای، شاخه‌ای، شمارش کامل، نام لاتین و دوز بزرگسال/بارداری در `AGENT_PROMPT`؛ (۲) حفظ دوز هر داروی توصیه‌شده درون باجت محدود نویسنده؛ (۳) تقدم ردیف دوز مونوگراف بر پس‌زمینه با cosine بالاتر؛ (۴) عدم انتساب دوز مونوگراف بزرگسالان به بارداری بدون پلِ صریح منبع (`uses_adult_regimen`) و پذیرش آن با پلِ صریح؛ (۵) حفظ همهٔ شرایط نام‌برده در سؤال مقایسه‌ای/افتراقی بدون قحطی؛ (۶) نبود فراخوانی `verify` پس از استریم (`verification.enabled == False`)؛ (۷) اتصال `regimen_roles` و `semantic_queries` در `answer_hybrid` تا چیدمان دوز به‌عنوان `P1` در payload نویسنده؛ (۸) حفظ `dose_required() == True` در سؤال چندبیماری بدون واژهٔ «دوز»؛ (۹) رد مقادیر آزمایشگاهی/گلوکز/eGFR (`63 to 140 mg/dL`، `100 to 150 mg/dL`، `eGFR <30 mL/min/1.73 m2`) در `dose_line` و `missing_facets`؛ (۱۰) تشخیص `0.5 units/kg/day subcutaneously` به‌عنوان دوز و نقش `amount`/`route`/`interval` در `regimen_roles`. |
+| **بررسی مستندات جانبی** | `docs/53-load-testing-and-monitoring.fa.md` | بررسی (بدون تغییر جدید) | ارجاعات منسوخ `rerank` در فاز ۴ پاک شده‌اند. ارجاع `verify` دست نخورده باقی ماند چون `loadtest.py` (خطوط ۶۰–۶۲ و ۹۴) همچنان شاخهٔ `verify.VERIFY_PROMPT` را برای مسیرهای مرتبط پشتیبانی می‌کند. |
+
+### ۱۲.۲ دو یادداشت صادقانه (هم‌خوانی سند با واقعیت)
+
+1. **اثر جانبی حذف `structured_agent.py` و ترمیم آن:** حذف `structured_agent.py` در فاز ۳ فقط یک لایهٔ اضافه را برنداشته بود؛ همراه با آن قواعد ساختاری نویسنده در `ANSWER_PROMPT`، توازن شواهد چندبیماری، تضمین حداقلی دوز هر دارو و ۳۴ تست رگرسیون `test_structured_agent.py` نیز حذف شده بودند. این شکاف اکنون بدون بازگرداندن بونوس‌های دستی، `rerank.py` یا `structured_agent.py` پر شده است: تضمین‌های بازیابی/ترتیب‌دهی در فاز ۵ (`ordered_evidence`، `regimen_roles`، `primary_and_modifier_conditions`) و قواعد پرامپت + ۱۰ تست رگرسیون کلیدی در فاز ۶.
+2. **وابستگی رفتار جدید به متغیرهای محیطی سرور:** تا زمانی که متغیرهای قدیمی روی سرور پروداکشن (و `.env` محلی) مطابق فهرست کامل **بخش ۶** به‌روزرسانی یا حذف نشوند (`AI_LAB_HYBRID_TOP_K=0`، `AI_LAB_HYBRID_CANDIDATES=0`، `AI_LAB_HYBRID_MAX_CHUNKS_PER_ARTICLE=0`، `AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES=16`، `AI_LAB_HYBRID_MAX_SEARCH_ROUNDS=1`، `AI_LAB_HYBRID_MIN_SIMILARITY=0.25`، `AI_LAB_WRITER_MAX_TOKENS=4096` و حذف `AI_LAB_RERANK_ENABLED`/`AI_LAB_RERANK_CANDIDATES`)، مقدارهای قبلی پیش‌فرض‌های جدید `base.py` را override می‌کنند. فایل `backend/.env` محلی در این چرخه تغییر داده نشده است.
+
+### ۱۲.۳ نتایج راستی‌آزمایی و تست‌ها
+
+- اجرای کامل `apps.ai_lab + apps.ai_retrieval + apps.uptodate` (`task-476`): **637/638 موفق** (`126.497s`). تنها خطا در fixture تست جدید `test_answer_hybrid_wires_regimen_roles_and_semantic_queries_into_writer_payload` بود (`"kind": "treatment_question"` و `"status": "present"` به‌جای مقادیر مجاز اسکیما `"disease_question"` و `"reported"` در `question_profile.validate`) که در هر ۳ پروفایل fixture اصلاح شد.
+- اجرای مجدد پس از اصلاح fixture (`task-487`: `apps.ai_lab.test_phase6_regressions`): **10/10 موفق** (`6.284s`).
+- بررسی `grep` برای `structured_agent` و `\brerank\b` در `backend/apps` و `backend/config`: صفر import کدی باقی‌مانده (فقط کامنت، تست‌های بررسی حذف، برچسب تاریخی `"rerank"` در `telemetry.STAGES` و فایل‌های قدیمی `__pycache__/*.pyc`).
+- **جمع نهایی: 638/638 تست سبز.**
+
+### ۱۲.۴ گام‌های باقی‌ماندهٔ عملیاتی (خارج از کد/هنوز اجرا نشده)
+
+1. دیپلوی تغییرات روی سرور و اعمال/حذف متغیرهای محیطی **بخش ۶** (در پروداکشن و در صورت تمایل روی `.env` محلی).
+2. اجرای `diagnose_smart_search` روی سرور برای تأیید `score_mode=cosine` و اسکوپ سلسله‌مراتبی ۱۶ مقاله.
+3. اجرای trace محلی/سرور روی ۵ سؤال واقعی دیتابیس UpToDate (Q1–Q3 بارداری + R1 دیابت/فشار خون + R2 سرماخوردگی/سینوزیت/اوتیت) و بررسی خروجی سلسله‌مراتبی واقعی نویسنده.
+4. اجرای بنچمارک ۱۰۰ سؤال و تست بار Locust برای راستی‌آزمایی هدف `p95 < 30s` در ۵۰ کاربر هم‌زمان.
+

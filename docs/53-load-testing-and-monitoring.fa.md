@@ -37,10 +37,10 @@
 - `GET /metrics` با فرمت Prometheus؛ فقط وقتی `METRICS_ENABLED=True` و `METRICS_TOKEN` تنظیم شده باشد پاسخ می‌دهد، وگرنه 404. توکن با هدر `Authorization: Bearer ...` بررسی می‌شود.
 - متریک‌ها: درخواست و تأخیر هر route در پنجرهٔ ۵ دقیقه، حافظه/CPU/تسک کانتینر از cgroup، اتصال‌های Postgres، حافظه/کلید/کلاینت Redis، عمق صف‌های Celery، وضعیت `SearchRun`، اسلات فعال و عمر قدیمی‌ترین جستجوی در صف.
 - **حالت تست**: با `LOADTEST_FAKE_PROVIDER=True` فقط برای حساب‌هایی که نام کاربری‌شان با `LOADTEST_USER_PREFIX` شروع می‌شود:
-  - plan/writer/rerank/verify پاسخ جعلی معتبر می‌گیرند،
+  - plan/writer/verify پاسخ جعلی معتبر می‌گیرند،
   - embedding بردار deterministic واحد می‌گیرد،
   - شماره‌های با `LOADTEST_PHONE_PREFIX` پیامک واقعی نمی‌گیرند،
-  - کش پاسخ و rerank رد می‌شود تا دادهٔ جعلی به کاربر واقعی نرسد.
+  - کش پاسخ رد می‌شود تا دادهٔ جعلی به کاربر واقعی نرسد.
   بقیهٔ حساب‌ها کاملاً واقعی می‌مانند. یک prompt ناشناخته به‌جای حدس، خطای `LOADTEST_UNSUPPORTED_PROMPT` می‌دهد.
 - `LOADTEST_SIMULATED_LATENCY_MS` (پیش‌فرض ۰): اگر می‌خواهید اشغال worker شبیه provider واقعی باشد، مثلاً ۱۵۰۰ بگذارید.
 
@@ -167,11 +167,11 @@ python manage.py delete_loadtest_accounts --first 1 --last 50 --prefix loadtest_
 
 | بخش | حالت تست |
 |---|---|
-| HTTP، احراز هویت، throttle، DB، Redis، Celery، صف، اسلات، بازیابی، rerank، verify، نویسنده | واقعی |
-| پاسخ مدل (plan/writer/rerank/verify) | جعلی معتبر و deterministic |
+| HTTP، احراز هویت، throttle، DB، Redis، Celery، صف، اسلات، بازیابی، verify، نویسنده | واقعی |
+| پاسخ مدل (plan/writer/verify) | جعلی معتبر و deterministic |
 | embedding | بردار deterministic، بدون HTTP |
 | پیامک | ارسال نمی‌شود؛ کد در outbox می‌ماند |
-| کش پاسخ و rerank | رد می‌شود |
+| کش پاسخ | رد می‌شود |
 | هزینهٔ کیف پول | صفر (usage صفر گزارش می‌شود) |
 
 ## ۷. عیب‌یابی
