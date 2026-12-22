@@ -417,3 +417,90 @@ flowchart TD
 3. **چرخش کلیدهای امنیتی (Rotate):** در صورت افشای کلیدها/رمزهای پروداکشن در چت یا لاگ، تعویض آن‌ها روی سرور و سرویس‌های وابسته توصیه می‌شود.
 
 
+
+---
+
+## ۱۴. گزارش کامل اصلاحات P0 (اجراشده مرحله‌به‌مرحله — ۲۰۲۶-۱۲-۲۳)
+
+### ۱۴.۱ هدف و دامنه
+
+در گزارش تشخیصی پیشین، ریشهٔ خرابی‌های دو مثال واقعی (دارودرمانی تشنج فوکال و دارودرمانی اولیهٔ افسردگی ماژور) در پنج مشکل P0 خلاصه شد: فیلتر اسکوپ اشتباه، اتحاد باریک مقاله‌ها، اجرای سلسله‌مراتب روی کاندیدهای ازقبل‌بریده، گسترش‌نکردن زیردرخت از درخت بازسازی‌شده، صفر بودن امتیاز برداری پاراگراف‌های زیردرخت، آستانهٔ جهانی برداری که پاراگراف‌های درست را حذف می‌کرد، و وابستگی تضمین‌های نیاز/دوز به نام‌داروی صریح در سؤال. همهٔ این موارد در محدودهٔ P0 اصلاح شدند؛ اصلاحات P1/P2 (از جمله سقف‌های محیطی باقی‌مانده، شمارش کامل، و بهینه‌سازی‌های هزینه/تأخیر) در این مرحله انجام نشده‌اند.
+
+| مرحله | موضوع P0 | کامیت |
+|---|---|---|
+| ۱ | جست‌وجوی برداری اولیهٔ موضوعی به‌صورت global + rebind آگاهانه از نیازهای پوشش‌داده‌نشده | `efb8361` |
+| ۲ | تغذیهٔ سلسله‌مراتب از اتحاد واقعی مقاله‌ها (chosen + scope + کاندیدهای برتر) با سقف بزرگ‌تر | `d07e86c` |
+| ۳ | گسترش زیردرخت با درخت بازسازی‌شده (`children`) و fallback `heading_path` وقتی `hierarchy_known=False` | `d07e86c` |
+| ۴ | امتیاز ارثی برای پاراگراف‌های زیردرخت + تضمین نیاز/دوز/رژیم مستقل از نام دارو | `d07e86c` |
+| ۵ | آستانهٔ نسبی per-article در مسیر برداری `focus_passages` با حفظ نقش‌ها و حداقل دو پاراگراف برتر هر مقاله | `d07e86c` |
+
+### ۱۴.۲ شرح دقیق تغییرات به‌ازای هر مرحله
+
+#### مرحلهٔ ۱ — جست‌وجوی برداری global و rebind آگاهانه (`efb8361`)
+
+| فایل | تغییر |
+|---|---|
+| `backend/apps/ai_retrieval/retrieval.py` | (۱) در جست‌وجوی موضوعی اولیه (`followup=False` و `lookup_kind != "drug"`) پارامتر `source_ids` جست‌وجوی برداری `None` شد تا اسکوپ تنها یک prior رتبه‌بندی باشد، نه فیلتر سخت؛ اصلاحات بعدی (`followup`) و مونوگراف‌های دارویی همچنان محدود به اسکوپ می‌مانند. (۲) `_requirement_gaps` اضافه شد که نیازهای پروفایل سؤال (`treatment_selection`، `drug_regimen`، `important_restrictions`/`intervention_safety`، `diagnostic_assessment`، `immediate_actions`، `entity_relationship`) را در شواهد فعلی بررسی می‌کند. (۳) `_should_rebind` علاوه بر نتیجهٔ خالی، اگر اسکوپ fallback شواهدی برگرداند که هیچ‌یک از نیازهای سؤال را پوشش نمی‌دهند، با دلیل `uncovered:<requirements>` یک بار کل corpus را جست‌وجو می‌کند؛ اسکوپ دقیق (alias/title) و اسکوپ بدون fallback همچنان معاف‌اند. |
+| `backend/apps/ai_retrieval/test_p0_fixes.py` | تست‌های قواعد rebind و تست‌های یکپارچهٔ بازیابی (global بودن جست‌وجوی برداری اولیه، scoped ماندن followup/دارو، و rebind در صورت وجود passage ولی عدم پوشش نیازها) اضافه شد. |
+
+#### مرحلهٔ ۲ — اتحاد واقعی مقاله‌ها برای سلسله‌مراتب با سقف بزرگ‌تر (`d07e86c`)
+
+| فایل | تغییر |
+|---|---|
+| `backend/config/settings/base.py` | افزودن `AI_LAB_HIERARCHY_ARTICLES` با پیش‌فرض `48` (در صورت صفر/نامعتبر بودن، به `AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES` برمی‌گردد). |
+| `backend/.env.example` | افزودن `AI_LAB_HIERARCHY_ARTICLES=48`. |
+| `backend/apps/ai_lab/response_cache.py` | افزودن `AI_LAB_HIERARCHY_ARTICLES` به ورودی‌های کش پاسخ تا تغییر سقف، کلید کش را بشکند. |
+| `backend/apps/ai_retrieval/retrieval.py` | ساخت `top_article_ids` به‌صورت اجتماع بدون تکرارِ (۱) مقاله‌های `chosen`، (۲) ریشه‌های اسکوپ فعال در صورت `AI_LAB_TAG_SCOPED_SEARCH`، و (۳) مقاله‌های به‌ترتیب رتبهٔ `candidates` (تا سقف `hierarchy_limit`)، سپس برش به سقف جدید. `chunks=candidates` و `chunk_scores=scores` به `hierarchy.select_section_subtrees` پاس می‌شوند. به این ترتیب مقاله‌ای که چانک‌هایش بیرون از `chosen` مانده یا اصلاً در اسکوپ اولیه نبوده، در امتیازدهی عنوان و زیردرخت دیده می‌شود. |
+| `backend/apps/ai_retrieval/test_p0_fixes.py` | تست `test_hierarchy_sees_candidate_article_outside_scope_and_chosen` با `TOP_K=1` و اسکوپ تک‌ریشه تأیید می‌کند مقالهٔ کاندید خارج از `chosen`/scope به سلسله‌مراتب می‌رسد و طول فهرست از سقف `AI_LAB_HIERARCHY_ARTICLES` بیشتر نمی‌شود. |
+
+#### مرحلهٔ ۳ — گسترش زیردرخت از درخت بازسازی‌شده (`d07e86c`)
+
+| فایل | تغییر |
+|---|---|
+| `backend/apps/ai_retrieval/hierarchy.py` | حذف وابستگی به `expand_sections` (که فقط `parent_id` خام را دنبال می‌کرد) و استفاده از `_descendant_ids(root_id, children)` با `children` ساخته‌شده توسط `build_section_tree`. اکنون حتی وقتی `hierarchy_known=False` و `parent_id` خالی است ولی `heading_path` مسیر واقعی را دارد، کل زیردرخت (زیربخش‌ها و زیرزیربخش‌ها) گسترش می‌یابد. |
+| `backend/apps/ai_retrieval/test_p0_fixes.py` | تست `test_nested_subtree_expands_from_heading_path_when_hierarchy_unknown` با `hierarchy_known=False` و `parent=None` و `heading_path` دستی، حضور پاراگراف‌های زیربخش و زیرزیربخش را در خروجی `select_section_subtrees` تأیید می‌کند. |
+
+#### مرحلهٔ ۴ — امتیاز ارثی زیردرخت و تضمین‌های مستقل از نام دارو (`d07e86c`)
+
+| فایل | تغییر |
+|---|---|
+| `backend/apps/ai_retrieval/retrieval.py` | افزودن تابع `inherit_subtree_scores(passages, subtree_ids, passage_vector_scores, article_scores=...)`: برای پاراگراف‌های بارگذاری‌شده از زیردرخت که چانک/امتیاز مستقل ندارند، اگر پاراگراف دارای امتیاز در همان `(article_id, heading_path)` باشد `section_best × 0.98` و در غیر این صورت `article_best × 0.85` به‌عنوان امتیاز ارثی ثبت می‌شود (پاراگراف‌های media معاف‌اند). `article_candidate_best` از بهترین cosine کاندیدهای همان مقاله ساخته می‌شود تا مقاله‌ای که فقط از سلسله‌مراتب کشف شده و اصلاً در `chosen` نیست هم امتیاز ارثی مبتنی بر کاندید دریافت کند. (۲) `regimen_roles` دیگر به وجود `drugs` (نام داروی استخراج‌شده) مشروط نیست و هر زمان `question_profile.regimen_requested` باشد محاسبه می‌شود؛ `regimens.regimen_roles` با `drugs=[]` از الگوی `{""}` استفاده می‌کند و دوزهای توصیه‌شدهٔ منبع را بدون نیاز به نام دارو نقش‌گذاری می‌کند. |
+| `backend/apps/ai_lab/hybrid_agent.py` | در مسیر برداری `ordered_evidence`، تضمین نیازها اضافه شد: اگر پروفایل سؤال داده شده باشد، برای `treatment_selection` حداکثر ۲ پاراگراف و برای `drug_regimen` و `important_restrictions` یک پاراگراف برتر با الگوی `RECOMMENDATION`/`DOSE_NUMBER`/`QUALIFIER` (مرتب‌شده بر اساس cosine) به `guaranteed` اضافه و با `used_ids` از تکرار جلوگیری می‌شود. تضمین دوز موجود با `regimen_roles` نیز از نقش‌های بی‌نام (`("", "amount")`) بهره می‌برد. |
+| `backend/apps/ai_retrieval/test_p0_fixes.py` | تست‌های ارثی‌بردن امتیاز از بخش و از مقالهٔ کاندید، تضمین هر سه نقش در مسیر برداری، و تضمین دوز با نقش‌های رژیم بدون نام دارو اضافه شد. |
+
+#### مرحلهٔ ۵ — آستانهٔ نسبی per-article و حفظ نقش‌ها در مسیر برداری `focus_passages` (`d07e86c`)
+
+| فایل | تغییر |
+|---|---|
+| `backend/apps/ai_retrieval/evidence.py` | (۱) آستانهٔ نسبی از `max(min_sim, global_best × 0.7)` به آستانهٔ per-article تبدیل شد: برای هر مقاله `threshold_i = max(min_sim, article_best_i × 0.7)`. (۲) برای هر مقاله حداکثر دو پاراگراف برتر (با رعایت `min_sim`) همیشه حفظ می‌شود تا مقالهٔ درست حتی با cosine کمتر از مونوگراف پرامتیاز نماینده داشته باشد. (۳) در سؤال‌های درمانی، نقش‌های `recommendation`، `regimen`، `restriction`، `monitoring`، `duration` و `treatment_goal` با کف مبتنی بر `max(min_sim, article_best_i × 0.5)` حفظ می‌شوند. (۴) `subtree_ids` و `passage.media` همچنان بدون شرط آستانه حفظ می‌شوند. `similarity_threshold` گزارش‌شده حداقل آستانه‌های مقاله‌ها است و پرچم `per_article_threshold: true` به audit اضافه شد. |
+| `backend/apps/ai_retrieval/test_p0_fixes.py` | تست `test_relative_threshold_is_per_article_not_global` (حذف‌نشدن پاراگراف‌های مقالهٔ درمانی با cosine 0.52/0.40 در برابر مونوگراف 0.90) و تست حفظ نقش توصیه با کف grounded اضافه شد. |
+
+### ۱۴.۳ فایل‌های تغییریافته
+
+- `backend/apps/ai_retrieval/retrieval.py`
+- `backend/apps/ai_retrieval/hierarchy.py`
+- `backend/apps/ai_retrieval/evidence.py`
+- `backend/apps/ai_lab/hybrid_agent.py`
+- `backend/apps/ai_lab/response_cache.py`
+- `backend/config/settings/base.py`
+- `backend/.env.example`
+- `backend/apps/ai_retrieval/test_p0_fixes.py`
+
+### ۱۴.۴ نتایج تست و راستی‌آزمایی
+
+| مجموعه | نتیجه |
+|---|---|
+| `apps.ai_retrieval.test_p0_fixes` | **۱۳/۱۳ موفق** (تمام تست‌های rebind، union سلسله‌مراتب، درخت بازسازی‌شده، امتیاز ارثی، تضمین‌ها و آستانهٔ per-article) |
+| `test_p0_fixes` + `test_phase1_hierarchy` + `test_phase2_vectors` + `test_phase3_fixes` + `test_phase5_guarantees` + `test_evidence` + `test_retrieval` + `test_source_context` + `test_selection` + `test_phase6_regressions` | **۱۳۹/۱۳۹ موفق** |
+| کل `apps.ai_retrieval` + `apps.ai_lab.test_hybrid_agent` | **۲۰۸/۲۰۹ موفق**؛ تنها شکست `test_answer_sanitizer_removes_bidi_marks_and_repairs_mixed_drug_names` است که به تغییرات P0 ربطی ندارد: `persian.english_terms("بنازپریل")` در این محیط `[]` برمی‌گرداند و تابع دیکشنری دارویی/واژگان فارسی در این محیط بارگذاری نشده است. |
+| کل `apps.ai_lab` (اجرای گسترده‌تر) | ۳۸۴ تست اجرا شد؛ خطاهای محیطی/نامرتبط: نبود ماژول `uvicorn` در تست ASGI، پاسخ ۵۰۳ تست broker (نبود Redis/صف در محیط تست)، و همان شکست واژگان فارسی sanitizer. هیچ‌یک از این‌ها ناشی از فایل‌های تغییریافتهٔ P0 نیستند. |
+
+- تست‌ها با PostgreSQL محلی تست (پورت موقت) و دستور `manage.py test ... --noinput` اجرا شدند؛ هیچ build سنگین یا مرورگری استفاده نشد.
+- تست‌های قدیمی `test_phase2_vectors` و `test_phase5_guarantees` که آستانهٔ نسبی و رفتار `focus_passages` را می‌سنجند بدون شکست باقی ماندند.
+
+### ۱۴.۵ یادداشت‌های عملیاتی
+
+1. **تنظیم جدید روی سرور:** مقدار پیش‌فرض `AI_LAB_HIERARCHY_ARTICLES` در کد `48` است؛ اگر روی سرور متغیر قدیمی `AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES` (مثلاً `16`) تنظیم شده، سلسله‌مراتب بدون تنظیم صریح `AI_LAB_HIERARCHY_ARTICLES` از پیش‌فرض جدید ۴۸ استفاده می‌کند. برای شفافیت و ثبات، افزودن `AI_LAB_HIERARCHY_ARTICLES=48` به `.env` پروداکشن و `backend/.env` محلی توصیه می‌شود. تغییر این مقدار کلید کش پاسخ را می‌شکند.
+2. **بدون تغییر API یا اسکیمای پاسخ:** خروجی سرویس فقط audit داخلی (`per_article_threshold`) و تنظیم جدید دارد؛ فرانت‌اند نیازی به تغییر ندارد.
+3. **خارج از محدودهٔ P0 (باقی‌مانده):** اصلاحات مربوط به envهای قدیمی پروداکشن (مثل `TOP_K`/`CANDIDATES`/`MAX_CHUNKS_PER_ARTICLE`)، سیاست‌های P1/P2، و رفع خرابی‌های محیطی نامرتبط بالا در این کامیت انجام نشده‌اند.
+4. **پیشنهاد راستی‌آزمایی روی سرور:** پس از دیپلوی، اجرای `diagnose_smart_search` روی سؤال‌های تشنج فوکال و افسردگی ماژور و بررسی audit سلسله‌مراتب (تعداد مقاله‌های ورودی ≤ ۴۸ و انتخاب زیردرخت از مقالهٔ درمانی) و `focus.mode=vector` با `per_article_threshold=true` توصیه می‌شود.
