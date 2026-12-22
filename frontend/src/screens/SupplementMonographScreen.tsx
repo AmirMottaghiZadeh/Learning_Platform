@@ -4,6 +4,7 @@ import { FlatList, Modal, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { TextInput } from "@/components/primitives/TextInput";
 
+import { ApiError } from "@/api/client";
 import { supplementsApi } from "@/api/endpoints";
 import { SupplementProduct, SupplementSection, SupplementStore } from "@/api/types";
 import { useBleedTop } from "@/components/AppShell";
@@ -43,12 +44,13 @@ export function SupplementMonographScreen() {
   const navClearance = useNavClearance();
   const [productsOpen, setProductsOpen] = useState(false);
 
-  const { data, isLoading, isError } = useQuery({
+  const { data, isLoading, isError, error } = useQuery({
     queryKey: ["supplement-monograph", store, id],
     queryFn: () => supplementsApi.monograph(store, id),
     enabled: !!id,
     staleTime: 30 * 60_000,
   });
+  const locked = error instanceof ApiError && error.status === 503;
 
   const products = data?.products ?? [];
 
@@ -84,7 +86,14 @@ export function SupplementMonographScreen() {
           <ChromeButton variant="control" size={34} onPress={goBack} accessibilityLabel={isFa ? "بازگشت" : "Back"}>
             <Chevron back color={colors.ink} />
           </ChromeButton>
-          <AppText weight="700" color={colors.denyLabel} style={{ marginTop: 20 }}>{t("loadFailed")}</AppText>
+          {locked ? (
+            <>
+              <AppText weight="800" size={15} color={colors.accent} style={{ marginTop: 20 }}>{t("comingSoon")}</AppText>
+              <AppText muted weight="600" size={13} style={{ marginTop: 6 }}>{t("lockedFeature")}</AppText>
+            </>
+          ) : (
+            <AppText weight="700" color={colors.denyLabel} style={{ marginTop: 20 }}>{t("loadFailed")}</AppText>
+          )}
         </View>
       </Screen>
     );

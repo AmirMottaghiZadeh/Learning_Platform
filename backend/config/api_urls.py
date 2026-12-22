@@ -11,7 +11,6 @@ urlpatterns = [
     path("auth/", include("apps.accounts.urls")),
     path("", include("apps.drugs.urls")),
     path("", include("apps.lessons.urls")),
-    path("", include("apps.supplements.urls")),
     path("", include("apps.progress.urls")),
     path("", include("apps.uptodate.urls")),
     path("", include("apps.lexicomp.urls")),
@@ -27,3 +26,8 @@ if settings.QUIZ_API_ENABLED:
     urlpatterns.append(path("", include("apps.quiz.urls")))
 else:
     urlpatterns.append(path("", include("apps.core.quiz_maintenance_urls")))
+
+if settings.SUPPLEMENTS_API_ENABLED:
+    urlpatterns.append(path("", include("apps.supplements.urls")))
+else:
+    urlpatterns.append(path("", include("apps.supplements.maintenance_urls")))

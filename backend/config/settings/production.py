@@ -52,6 +52,7 @@ READINESS_REQUIRE_BROKER = config(
 )
 QUIZ_API_ENABLED = config("QUIZ_API_ENABLED", default=False, cast=bool)
 FLASHCARDS_API_ENABLED = config("FLASHCARDS_API_ENABLED", default=False, cast=bool)
+SUPPLEMENTS_API_ENABLED = config("SUPPLEMENTS_API_ENABLED", default=True, cast=bool)
 DATA_QUALITY_CENTER_ENABLED = config("DATA_QUALITY_CENTER_ENABLED", default=True, cast=bool)
 if BILLING_GATEWAY == "fake":
     raise ImproperlyConfigured("BILLING_GATEWAY=fake approves every payment; it is for development only.")

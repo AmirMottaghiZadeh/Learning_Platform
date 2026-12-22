@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 
+from django.conf import settings
 from django.utils import timezone
 
 from apps.lessons.selectors import lesson_groups
@@ -80,6 +81,7 @@ def dashboard(user):
             "rows": rows,
             "total_minutes": sum(r["minutes"] for r in rows),
         },
+        "supplements_enabled": getattr(settings, "SUPPLEMENTS_API_ENABLED", True),
     }
 
 

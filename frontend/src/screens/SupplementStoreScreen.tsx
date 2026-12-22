@@ -3,6 +3,7 @@ import React, { useState } from "react";
 import { Pressable, View } from "react-native";
 import { TextInput } from "@/components/primitives/TextInput";
 
+import { ApiError } from "@/api/client";
 import { supplementsApi } from "@/api/endpoints";
 import { SupplementCategory, SupplementMonographListItem, SupplementStore } from "@/api/types";
 import { useBleedTop } from "@/components/AppShell";
@@ -10,6 +11,7 @@ import { ChromeButton, LangToggleButton } from "@/components/ScreenChrome";
 import { ThemeToggleButton } from "@/components/ThemeToggleButton";
 import { AppText } from "@/components/primitives/AppText";
 import { Chevron } from "@/components/primitives/Chevron";
+import { Card } from "@/components/primitives/Card";
 import { LoadingState } from "@/components/primitives/LoadingState";
 import { Screen } from "@/components/primitives/Screen";
 import { ShelfMark, StoreMark } from "@/components/primitives/SupplementMarks";
@@ -60,15 +62,16 @@ export function SupplementStoreScreen({ store }: { store: SupplementStore }) {
   const searching = query.length >= 2;
   const [openShelf, setOpenShelf] = useState<string | null>(null);
 
-  const { data: shelves, isLoading, isError, refetch, isRefetching } = useQuery({
+  const { data: shelves, isLoading, isError, error, refetch, isRefetching } = useQuery({
     queryKey: ["supplement-categories", store],
     queryFn: () => supplementsApi.categories(store),
     staleTime: 10 * 60_000,
   });
+  const locked = error instanceof ApiError && error.status === 503;
   const { data: hits, isFetching: hitsLoading, isError: hitsError } = useQuery({
     queryKey: ["supplement-search", store, query],
     queryFn: () => supplementsApi.monographs(store, { q: query }),
-    enabled: searching,
+    enabled: searching && !locked,
     staleTime: 0,
   });
 
@@ -163,10 +166,15 @@ export function SupplementStoreScreen({ store }: { store: SupplementStore }) {
       </View>
 
       <View style={{ paddingHorizontal: 20, paddingTop: 18 }}>
-        {searching ? (
+        {searching && !locked ? (
           <SearchResults store={store} hits={hits} loading={hitsLoading} failed={hitsError} />
         ) : isLoading ? (
           <LoadingState />
+        ) : locked ? (
+          <Card>
+            <AppText weight="800" size={15} color={colors.accent}>{t("comingSoon")}</AppText>
+            <AppText muted weight="600" size={13} style={{ marginTop: 6 }}>{t("lockedFeature")}</AppText>
+          </Card>
         ) : isError ? (
           <AppText weight="700" color={colors.denyLabel}>{t("loadFailed")}</AppText>
         ) : (

@@ -41,6 +41,7 @@ class DashboardSerializer(serializers.Serializer):
     xp = serializers.IntegerField()
     next_chapter = NextChapterSerializer(allow_null=True)
     focus_session = FocusSessionSerializer()
+    supplements_enabled = serializers.BooleanField()
 
 
 class StatisticsSerializer(serializers.Serializer):

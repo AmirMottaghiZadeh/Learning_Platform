@@ -421,6 +421,9 @@ DATA_QUALITY_MIN_REASON_LENGTH = config(
 
 # Quiz routes return a 503 envelope until explicitly enabled.
 QUIZ_API_ENABLED = config("QUIZ_API_ENABLED", default=False, cast=bool)
+# Supplement and herbal monograph routes: set SUPPLEMENTS_API_ENABLED=False to
+# switch both stores off (503 FEATURE_NOT_AVAILABLE + coming-soon tiles).
+SUPPLEMENTS_API_ENABLED = config("SUPPLEMENTS_API_ENABLED", default=True, cast=bool)
 # The staff console at /ops/data-quality/ -- on unless switched off; every
 # page needs a staff login, and applying a change needs a superuser.
 DATA_QUALITY_CENTER_ENABLED = config("DATA_QUALITY_CENTER_ENABLED", default=True, cast=bool)

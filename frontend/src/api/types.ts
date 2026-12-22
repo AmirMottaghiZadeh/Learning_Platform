@@ -309,6 +309,8 @@ export interface Dashboard {
   xp: number;
   next_chapter: NextChapter | null;
   focus_session: { rows: FocusRow[]; total_minutes: number };
+  /** Server-side feature switch for the supplement and herbal stores. */
+  supplements_enabled: boolean;
 }
 
 export interface Statistics {

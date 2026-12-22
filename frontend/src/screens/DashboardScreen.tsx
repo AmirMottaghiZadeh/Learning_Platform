@@ -4,7 +4,7 @@ import React, { useEffect, useState } from "react";
 import { AppState, Image, StyleSheet, useWindowDimensions, View } from "react-native";
 
 import { meApi } from "@/api/endpoints";
-import { CLINICAL_TILES, HomeTileGrid, STORE_TILES, STUDY_TILES } from "@/components/HomeTileGrid";
+import { CLINICAL_TILES, HomeTileGrid, STORE_TILES, STUDY_TILES, Tile } from "@/components/HomeTileGrid";
 import { HeaderMesh } from "@/components/HeaderMesh";
 import { ChromeButton, LangToggleButton } from "@/components/ScreenChrome";
 import { SmartSearchHomeCard } from "@/components/SmartSearchHomeCard";
@@ -66,6 +66,11 @@ export function DashboardScreen() {
   const photoWidth = Math.min(width * 0.76, 680);
   const navigate = useNav((s) => s.navigate);
   const { data, isLoading, refetch, isRefetching } = useQuery({ queryKey: ["dashboard"], queryFn: meApi.dashboard });
+  // When the server switches the stores off, their tiles read as coming soon
+  // -- the same disabled tile the unfinished features show.
+  const storeTiles: Tile[] = data?.supplements_enabled === false
+    ? STORE_TILES.map(({ label, icon }) => ({ label, icon }))
+    : STORE_TILES;
   const queryClient = useQueryClient();
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: ANNOUNCEMENTS_KEY });
@@ -134,7 +139,7 @@ export function DashboardScreen() {
         <View style={{ flexDirection: split ? row : "column", alignItems: split ? "flex-start" : "stretch", gap: spacing.xl }}>
           <View style={{ flex: split ? 1 : undefined, minWidth: 0, gap: spacing.xl }}>
             <HomeTileGrid home title="resourceLookupQuick" rows={[CLINICAL_TILES.slice(0, 3), CLINICAL_TILES.slice(3)]} />
-            <TourTarget id="home.paths"><HomeTileGrid title="pathsTitle" rows={[STUDY_TILES, STORE_TILES]} /></TourTarget>
+            <TourTarget id="home.paths"><HomeTileGrid title="pathsTitle" rows={[STUDY_TILES, storeTiles]} /></TourTarget>
           </View>
           <TourTarget id="home.plan" style={{ flex: split ? 1 : undefined, minWidth: 0 }}>
             <PlanSection />

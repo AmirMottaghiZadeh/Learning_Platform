@@ -1,7 +1,7 @@
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -103,6 +103,14 @@ class MeApiTests(TestCase):
         self.assertEqual(res.data["next_chapter"]["code"], "C07")
         kinds = [r["kind"] for r in res.data["focus_session"]["rows"]]
         self.assertEqual(kinds, ["lesson"])  # no mistakes
+
+    @override_settings(SUPPLEMENTS_API_ENABLED=False)
+    def test_dashboard_reports_the_store_switch(self):
+        res = self.client.get("/api/v1/me/dashboard/")
+        self.assertFalse(res.data["supplements_enabled"])
+        with override_settings(SUPPLEMENTS_API_ENABLED=True):
+            res = self.client.get("/api/v1/me/dashboard/")
+        self.assertTrue(res.data["supplements_enabled"])
 
     def test_dashboard_includes_top_unresolved_mistake_row(self):
         bump_mistake(self.user, topic_key="dose", topic_fa="دوز", topic_en="Dosage")

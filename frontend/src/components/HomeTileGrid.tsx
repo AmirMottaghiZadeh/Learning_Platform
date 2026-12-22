@@ -13,7 +13,7 @@ import { useTheme } from "@/theme/ThemeProvider";
 import { spacing } from "@/theme/tokens";
 import { TourTarget } from "@/tour/TourContext";
 
-type Tile = { label: StringKey; icon: IconName | "algorithms"; screen?: ScreenKey };
+export type Tile = { label: StringKey; icon: IconName | "algorithms"; screen?: ScreenKey };
 
 export const CLINICAL_TILES: Tile[] = [
   { label: "tileUptodate", icon: "uptodate-logo", screen: "uptodate" },

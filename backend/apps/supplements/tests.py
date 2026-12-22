@@ -10,7 +10,7 @@ from pathlib import Path
 
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
 from . import services
@@ -210,6 +210,23 @@ class StoreViewTests(FixtureMixin, TestCase):
         Ingredient.objects.all().delete()
         response = self.client.get("/api/v1/supplements/categories/", {"store": "supplement"})
         self.assertEqual(response.status_code, 503)
+
+
+@override_settings(ROOT_URLCONF="apps.supplements.maintenance_urls")
+class StoreLockedTests(TestCase):
+    """SUPPLEMENTS_API_ENABLED=False serves the stable 503 envelope for both
+    stores instead of importing their routes."""
+
+    def test_all_store_routes_answer_503_when_switched_off(self):
+        client = APIClient()
+        for path in (
+            "/supplements/categories/?store=supplement",
+            "/supplements/monographs/?store=herbal",
+            "/supplements/monographs/4/?store=herbal",
+        ):
+            response = client.get(path)
+            self.assertEqual(response.status_code, 503, path)
+            self.assertEqual(response.json()["code"], "FEATURE_NOT_AVAILABLE")
 
 
 class ImportExportTests(TestCase):
