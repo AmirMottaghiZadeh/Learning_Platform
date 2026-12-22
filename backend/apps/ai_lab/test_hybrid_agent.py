@@ -186,13 +186,37 @@ class HybridAgentTests(SimpleTestCase):
                          "benazepril")
         self.assertEqual(agent.sanitize_answer_text("متن فارسی سالم"), "متن فارسی سالم")
 
-    def test_citation_formatting_drops_uncited_writer_text(self):
+    def test_citation_formatting_keeps_uncited_writer_text_by_default(self):
         sources = [reference(1)]
-        blocks, uncited = agent._claims("عنوان پاسخ\n\nمتن مدل. [P1]\n\nمدت مصرف در منبع نیامده است.", sources)
+        with override_settings(AI_LAB_DROP_UNCITED_TEXT=False):
+            blocks, uncited = agent._claims("عنوان پاسخ\n\nمتن مدل. [P1]\n\nمدت مصرف در منبع نیامده است.", sources)
         self.assertTrue(uncited)
-        # An uncited sentence is not shown as an answer at all.
+        self.assertEqual(agent.answer_blocks(blocks), [
+            {"text_fa": "عنوان پاسخ", "source_ids": []},
+            {"text_fa": "متن مدل.", "source_ids": ["P1"]},
+            {"text_fa": "مدت مصرف در منبع نیامده است.", "source_ids": []}])
+
+    def test_citation_formatting_drops_uncited_writer_text_when_enabled(self):
+        sources = [reference(1)]
+        with override_settings(AI_LAB_DROP_UNCITED_TEXT=True):
+            blocks, uncited = agent._claims("عنوان پاسخ\n\nمتن مدل. [P1]\n\nمدت مصرف در منبع نیامده است.", sources)
+        self.assertTrue(uncited)
         self.assertEqual(agent.answer_blocks(blocks), [
             {"text_fa": "متن مدل.", "source_ids": ["P1"]}])
+
+    def test_unknown_citation_tag_keeps_sentence_without_emitting_fake_chip_by_default(self):
+        sources = [reference(1)]
+        with override_settings(AI_LAB_DROP_UNCITED_TEXT=False):
+            blocks, uncited = agent._claims("ادعای بی‌منبع. [P999]\n\nادعای معتبر. [P1]", sources)
+        self.assertTrue(uncited)
+        self.assertEqual(agent.answer_blocks(blocks), [
+            {"text_fa": "ادعای بی‌منبع.", "source_ids": []},
+            {"text_fa": "ادعای معتبر.", "source_ids": ["P1"]}])
+        with override_settings(AI_LAB_DROP_UNCITED_TEXT=True):
+            strict_blocks, strict_uncited = agent._claims("ادعای بی‌منبع. [P999]\n\nادعای معتبر. [P1]", sources)
+        self.assertTrue(strict_uncited)
+        self.assertEqual(agent.answer_blocks(strict_blocks), [
+            {"text_fa": "ادعای معتبر.", "source_ids": ["P1"]}])
 
     def test_a_leading_citation_and_a_markdown_heading_keep_their_sentences(self):
         blocks, uncited = agent._claims(

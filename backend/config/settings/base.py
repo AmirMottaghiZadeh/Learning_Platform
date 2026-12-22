@@ -821,6 +821,9 @@ AI_LAB_HYBRID_CONTEXT_TOKENS = config("AI_LAB_HYBRID_CONTEXT_TOKENS", default=80
 # The writer needs enough room for a complete multi-condition or multi-aspect
 # answer; the evidence budget is separate and still bounded above.
 AI_LAB_WRITER_MAX_TOKENS = config("AI_LAB_WRITER_MAX_TOKENS", default=4096, cast=int)
+# When False, uncited writer paragraphs/headings/tails stay visible with empty
+# source_ids instead of being cut after streaming; unknown [P#] chips are still stripped.
+AI_LAB_DROP_UNCITED_TEXT = config("AI_LAB_DROP_UNCITED_TEXT", default=False, cast=bool)
 AI_LAB_HYBRID_MAX_SEARCH_ROUNDS = config("AI_LAB_HYBRID_MAX_SEARCH_ROUNDS", default=1, cast=int)
 # Semantic recall is not a first-query luxury: a follow-up can be the only
 # place the right article is reachable when tag/alias matching is weak.

@@ -88,6 +88,7 @@ def prepare(question, alias, sources, history, request):
                 search_rounds=settings.AI_LAB_HYBRID_MAX_SEARCH_ROUNDS)
             inputs["regimen_enrichment"] = settings.AI_LAB_HYBRID_REGIMEN_ENRICHMENT
             inputs["evidence_focus"] = settings.AI_LAB_HYBRID_EVIDENCE_FOCUS
+            inputs["drop_uncited_text"] = settings.AI_LAB_DROP_UNCITED_TEXT
             inputs["evidence_max_passages"] = settings.AI_LAB_HYBRID_EVIDENCE_MAX_PASSAGES
             inputs["evidence_linked_passages"] = settings.AI_LAB_HYBRID_EVIDENCE_LINKED_PASSAGES
             inputs["plan_candidates"] = settings.AI_LAB_PLAN_CANDIDATE_ARTICLES

@@ -261,7 +261,9 @@ def sanitize_answer_text(text):
     return __import__("re").sub(r"\S+", lambda m: repair_word(m) if (_PERSIAN_RE.search(m.group(0)) and _LATIN_RE.search(m.group(0)) and not re.search(r"[،؛:،.!؟?()]", m.group(0))) else m.group(0), clean)
 
 
-def _claims(text, passages):
+def _claims(text, passages, *, drop_uncited=None):
+    if drop_uncited is None:
+        drop_uncited = bool(getattr(settings, "AI_LAB_DROP_UNCITED_TEXT", False))
     text = sanitize_answer_text(text)
     known = {p.id:p for p in passages}
     citation = re.compile(r"(?:\[(?:P\d+[\s,،;؛]*)+\]\s*)+([.!?؟])?")
@@ -277,10 +279,14 @@ def _claims(text, passages):
             offset = match.end()
             identifiers = list(dict.fromkeys(re.findall(r"\bP\d+\b", match[0])))
             # An invented id must not fail the whole answer. Keep the real
-            # citations; a claim with none left is not shown at all.
+            # citations; never emit broken chips for unknown ids.
             identifiers = [identifier for identifier in identifiers if identifier in known]
             if not identifiers:
                 uncited = True
+                if not drop_uncited and segment:
+                    if match[1] and segment[-1] not in ".!?؟":
+                        segment += match[1]
+                    result.append({"text": segment, "source_ids": list(leading)})
                 leading = []
                 continue
             if not segment:
@@ -296,10 +302,13 @@ def _claims(text, passages):
         if tail and not re.fullmatch(r"#{1,6}\s.*", tail):
             if leading:
                 result.append({"text": tail, "source_ids": leading})
-            elif passages:
-                # A sentence with no source is not an answer.  It is dropped
-                # rather than shown to the reader or attributed to a neighbouring passage.
-                uncited = True
+            else:
+                if passages:
+                    # Record uncited text for telemetry; only drop it when
+                    # AI_LAB_DROP_UNCITED_TEXT is explicitly enabled.
+                    uncited = True
+                if not drop_uncited:
+                    result.append({"text": tail, "source_ids": []})
     return result, uncited
 
 
@@ -868,17 +877,18 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
             sufficient=False
         if citations:
             telemetry.mark("first_citation_ms")
+        cited_kept = [claim for claim in kept if claim["source_ids"]]
         overview="\n\n".join(re.sub(r"\[(?:P\d+[\s,،;؛]*)+\]","",claim["text"]).strip() for claim in kept)
         part={"question_fa":original,"queries":queries,"lookup_kind":kind,"audience":audience,"intent":intent,
             "requirements":requirements,"coverage":missing,"overview_fa":overview,"items":citations,
-            "answer_blocks":answer_blocks(kept),"related_items":related_citations(evidence.values(),used,include_unquoted=not kept),
-            "status":"answered" if sufficient else "partial" if kept else "not_found",
-            "clarification_fa":clarification(sufficient,kept,evidence,missing,0),
+            "answer_blocks":answer_blocks(kept),"related_items":related_citations(evidence.values(),used,include_unquoted=not cited_kept),
+            "status":"answered" if sufficient else "partial" if citations else "not_found",
+            "clarification_fa":clarification(sufficient,cited_kept,evidence,missing,0),
             "retrieval":{"engine":"hybrid_agent","searches":searches,"selected_passages":len(evidence),
                 "reviewed_passages":len(short_ids),"discarded_prior_passages":len(short_ids)-len(evidence),
                 "selected_articles":len({p.article_id for p in evidence.values()}),
                 "early_stopped":True,
-                "stop_reason":"writer_answer" if kept else "evidence_exhausted",
+                "stop_reason":"writer_answer" if cited_kept else "evidence_exhausted",
                 "missing_facets":missing,"verification":verification,
                 "context_tokens":used_tokens,"evidence_context_tokens_sent":evidence_tokens_sent,
                 "contains_uncited_text":uncited,"generation":str(retriever.generation.pk)}}
