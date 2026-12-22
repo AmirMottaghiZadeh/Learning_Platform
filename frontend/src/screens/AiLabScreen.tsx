@@ -322,12 +322,12 @@ export function AiLabScreen() {
   };
   const sourceLink = (citation: LabCitation, number: number) => (
     <Pressable key={citation.source_id} testID="reference-inline-citation" accessibilityRole="link" onPress={() => open(citation)}
-      hitSlop={{ top: 6, bottom: 6, left: 0, right: 0 }}
+      hitSlop={{ top: 6, bottom: 6, left: 2, right: 2 }}
       accessibilityLabel={`${isFa ? "منبع" : "Source"} ${number} · ${citation.title}${sectionName(citation) ? ` · ${sectionName(citation)}` : ""}`}
-      style={({ pressed }) => ({ minHeight: 32, minWidth: 44, alignItems: "center", justifyContent: "center",
-        borderRadius: 8, backgroundColor: colors.softBg, opacity: pressed ? 0.72 : 1 })}>
-      <AppText size={12} color={colors.accent} weight="700" style={{ writingDirection: "ltr" }}>
-        [{number}]
+      style={({ pressed }) => ({ minHeight: 32, paddingHorizontal: 10, flexDirection: "row", alignItems: "center", justifyContent: "center",
+        gap: 4, borderRadius: 999, borderWidth: 1, borderColor: colors.accent, backgroundColor: colors.cardBg, opacity: pressed ? 0.72 : 1 })}>
+      <AppText size={12} color={colors.accent} weight="700" style={{ writingDirection: "ltr", textDecorationLine: "underline" }}>
+        [{number}] ↗
       </AppText>
     </Pressable>
   );
@@ -468,19 +468,32 @@ export function AiLabScreen() {
             const summary = part.overview_fa || [...new Set(part.items.map((item) => item.summary_fa))].join("\n\n");
             return <View key={i} style={{ gap: 10 }}>
               {turn.result!.parts.length > 1 ? <AppText weight="700" size={14}>{part.question_fa}</AppText> : null}
-              {part.answer_blocks?.length ? <View testID="reference-answer-text" style={{ gap: 12 }}>
-                {part.answer_blocks.map((block, index) => <View key={index} style={{ gap: 4 }}>
-                  <ReferenceAnswerText text={block.text_fa} />
-                  <View style={{ flexDirection: row, flexWrap: "wrap", gap: 4 }}>
-                    {[...new Set(block.source_ids)].map((sourceId) => {
+              {part.answer_blocks?.length ? <View testID="reference-answer-text" style={{ gap: 10 }}>
+                {part.answer_blocks.map((block, index) => {
+                  const trimmed = block.text_fa.trim();
+                  const isHeading = !block.source_ids.length && /^\*\*[^*\n]+\*\*:?\s*$/.test(trimmed);
+                  if (isHeading) {
+                    return <View key={index} style={{ marginTop: index ? 8 : 0, paddingBottom: 2 }}>
+                      <ReferenceAnswerText text={trimmed} />
+                    </View>;
+                  }
+                  const links = [...new Set(block.source_ids)]
+                    .map((sourceId) => {
                       const position = part.items.findIndex(({ source_id }) => source_id === sourceId);
                       return position < 0 ? null : sourceLink(part.items[position], position + 1);
-                    })}
-                  </View>
-                </View>)}
-              </View> : summary ? <View style={{ gap: 4 }}>
+                    })
+                    .filter(Boolean);
+                  return <View key={index} style={{ gap: 8, padding: spacing.sm + 2, borderRadius: 12,
+                    backgroundColor: colors.softBg, borderWidth: 1, borderColor: colors.border }}>
+                    <ReferenceAnswerText text={block.text_fa} />
+                    {links.length ? <View style={{ flexDirection: row, flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+                      {links}
+                    </View> : null}
+                  </View>;
+                })}
+              </View> : summary ? <View style={{ gap: 8 }}>
                 <ReferenceAnswerText testID="reference-answer-text" text={summary} />
-                <View style={{ flexDirection: row, flexWrap: "wrap", gap: 4 }}>
+                <View style={{ flexDirection: row, flexWrap: "wrap", alignItems: "center", gap: 8 }}>
                   {part.items.map((item, index) => sourceLink(item, index + 1))}
                 </View>
               </View> : null}

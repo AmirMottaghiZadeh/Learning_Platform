@@ -50,7 +50,7 @@ function stepOf(stage?: string) {
 }
 
 function stageLabel(stage: string | undefined, hasResults: boolean, isFa: boolean) {
-  if (stage === "queued" || stage === "admitting") return isFa ? "در صف جست‌وجو…" : "Waiting for a search slot…";
+  if (stage === "queued" || stage === "admitting") return isFa ? "در حال شروع جست‌وجو…" : "Starting the search…";
   if (stage === "starting") return isFa ? "در حال آماده‌سازی جست‌وجو…" : "Preparing the search…";
   if (stage === "planning") return isFa ? "در حال فهم سؤال…" : "Reading your question…";
   if (stage === "answering") return isFa ? "در حال نوشتن پاسخ…" : "Writing your answer…";
