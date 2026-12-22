@@ -318,6 +318,36 @@ def approve(req, reviewer, note="", *, http_request=None):
         return edit
 
 
+def approve_with_sync(req, reviewer, note="", *, http_request=None):
+    """Approves a pending request, first rebuilding the lagging language
+    with AI when only one side changed. The translation write and the
+    approval share one transaction, so either both versions go live or
+    neither does. Revert requests restore exact historical text and are
+    never translated."""
+    _require_capability(reviewer, access.can_approve)
+    from . import ai_assist
+
+    current = SectionEditRequest.objects.select_related("section").get(pk=req.pk)
+    if not current.is_pending:
+        raise WorkflowError("فقط درخواست در انتظار تأیید را می‌شود تأیید کرد.")
+    if request_has_drifted(current, current.section):
+        raise WorkflowError(
+            "متن این بخش پس از ارسال درخواست تغییر کرده؛ آن را برای اصلاح برگردانید."
+        )
+
+    run = None
+    if not current.reverts_id and ai_assist.needs_sync(current):
+        # Network call happens before the lock; approve() re-checks state and
+        # drift under the lock before writing anything.
+        run = ai_assist.sync_for_review(reviewer, current)
+
+    with transaction.atomic():
+        if run is not None:
+            text = run.summary_fa if run.target == "fa" else run.summary_en
+            apply_review_sync(current, reviewer, run.target, text, http_request=http_request)
+        return approve(current, reviewer, note, http_request=http_request)
+
+
 def reject(req, reviewer, note="", *, http_request=None):
     _require_capability(reviewer, access.can_review)
     with transaction.atomic():

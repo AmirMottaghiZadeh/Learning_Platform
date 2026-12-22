@@ -136,17 +136,20 @@ class ReviewAITests(TestCase):
         other = services.save_draft(section, self.editor, summary_fa="۸۰ میلی‌گرم روزانه", summary_en="80 mg daily",
                                     reason=REASON)
         services.submit(other, self.editor)
-        res = self.client_for(self.approver).post(
-            reverse("data_quality_center:review_bulk"),
-            {"action": "approve", "ids": [self.req.pk, other.pk]}, follow=True,
-        )
+        with patch.object(ai_assist, "provider", return_value=(RESULT, {})) as provider:
+            res = self.client_for(self.approver).post(
+                reverse("data_quality_center:review_bulk"),
+                {"action": "approve", "ids": [self.req.pk, other.pk]}, follow=True,
+            )
         self.assertEqual(res.status_code, 200)
         self.req.refresh_from_db()
         other.refresh_from_db()
         self.assertEqual(self.req.status, SectionEditRequest.STATUS_APPROVED)
         self.assertEqual(other.status, SectionEditRequest.STATUS_APPROVED)
+        self.assertEqual(provider.call_count, 1)  # only the one-language request needed translation
         self.section.refresh_from_db()
         self.assertEqual(self.section.summary_fa, FA)
+        self.assertEqual(self.section.summary_en, RESULT["summary_en"])
 
     def test_bulk_sync_fills_the_lagging_language_of_each_request(self):
         with patch.object(ai_assist, "provider", return_value=(RESULT, {})):
@@ -161,7 +164,8 @@ class ReviewAITests(TestCase):
         self.assertTrue(self.req.events.filter(action=ReviewEvent.AI_SYNCED).exists())
 
     def test_bulk_approve_names_the_ones_it_could_not_do(self):
-        with patch("apps.data_quality_center.services.approve", side_effect=services.WorkflowError("متن بخش تغییر کرده")):
+        with patch.object(ai_assist, "provider", return_value=(RESULT, {})), \
+                patch("apps.data_quality_center.services.approve", side_effect=services.WorkflowError("متن بخش تغییر کرده")):
             res = self.client_for(self.approver).post(
                 reverse("data_quality_center:review_bulk"),
                 {"action": "approve", "ids": [self.req.pk]}, follow=True,
@@ -169,6 +173,9 @@ class ReviewAITests(TestCase):
         text = res.content.decode()
         self.assertIn("انجام نشد", text)
         self.assertIn(f"#{self.req.pk}", text)
+        self.req.refresh_from_db()
+        self.assertEqual(self.req.status, SectionEditRequest.STATUS_PENDING)
+        self.assertEqual(self.req.after_en, "")
 
     def test_bulk_rejects_an_unknown_action(self):
         res = self.client_for(self.reviewer).post(
@@ -207,11 +214,89 @@ class ReviewAITests(TestCase):
         self.assertEqual(self.section.summary_en, RESULT["summary_en"])
 
     def test_apply_and_approve_needs_the_approval_capability(self):
-        with patch.object(ai_assist, "provider", return_value=(RESULT, {})):
+        with patch.object(ai_assist, "provider", return_value=(RESULT, {})) as provider:
             res = self.client_for(self.reviewer).post(
                 reverse("data_quality_center:review_sync", args=[self.req.pk]),
                 json.dumps({"auto": True, "apply": True, "approve": True}), content_type="application/json",
             )
         self.assertFalse(res.json()["ok"])
+        provider.assert_not_called()
         self.req.refresh_from_db()
         self.assertEqual(self.req.status, SectionEditRequest.STATUS_PENDING)
+        self.assertEqual(self.req.after_en, "")
+
+    # -- approval translates the lagging language first ----------------------
+
+    def test_desk_offers_translate_and_approve_only_when_one_language_lags(self):
+        page = self.client_for(self.approver).get(reverse("data_quality_center:review"))
+        self.assertContains(page, 'id="ai-approve"')
+        self.assertContains(page, 'id="ai-sync"')
+        self.assertContains(page, "ترجمه با AI و تأیید و اعمال")
+        self.req.after_en = EN
+        self.req.save(update_fields=["after_en"])
+        page = self.client_for(self.approver).get(reverse("data_quality_center:review"))
+        self.assertNotContains(page, 'id="ai-approve"')
+        self.assertNotContains(page, 'id="ai-sync"')
+        self.assertContains(page, "هر دو زبان تغییر کرده‌اند")
+
+    def test_approve_translates_the_changed_persian_then_approves_both(self):
+        with patch.object(ai_assist, "provider", return_value=(RESULT, {})) as provider:
+            res = self.client_for(self.approver).post(
+                reverse("data_quality_center:review_action", args=[self.req.pk]),
+                {"action": "approve", "note": ""}, follow=True,
+            )
+        self.assertEqual(res.status_code, 200)
+        provider.assert_called_once()
+        self.req.refresh_from_db()
+        self.section.refresh_from_db()
+        self.assertEqual(self.req.status, SectionEditRequest.STATUS_APPROVED)
+        self.assertEqual(self.section.summary_fa, FA)
+        self.assertEqual(self.section.summary_en, RESULT["summary_en"])
+        self.assertTrue(self.req.events.filter(action=ReviewEvent.AI_SYNCED).exists())
+        self.assertTrue(self.req.events.filter(action=ReviewEvent.APPROVED).exists())
+
+    def test_approve_leaves_request_pending_when_translation_fails(self):
+        with patch.object(ai_assist, "provider", side_effect=ai_assist.AIError("سرویس در دسترس نیست", "DQC_AI_UNAVAILABLE", 503)):
+            res = self.client_for(self.approver).post(
+                reverse("data_quality_center:review_action", args=[self.req.pk]),
+                {"action": "approve", "note": ""}, follow=True,
+            )
+        self.assertContains(res, "سرویس در دسترس نیست")
+        self.req.refresh_from_db()
+        self.section.refresh_from_db()
+        self.assertEqual(self.req.status, SectionEditRequest.STATUS_PENDING)
+        self.assertEqual(self.req.after_en, "")
+        self.assertEqual(self.section.summary_fa, "")
+        self.assertEqual(self.section.summary_en, "")
+        self.assertFalse(self.req.events.filter(action=ReviewEvent.AI_SYNCED).exists())
+
+    def test_approve_does_not_ask_ai_when_both_languages_changed(self):
+        self.req.after_en = EN
+        self.req.checks = []
+        self.req.save(update_fields=["after_en", "checks"])
+        with patch.object(ai_assist, "provider") as provider:
+            res = self.client_for(self.approver).post(
+                reverse("data_quality_center:review_action", args=[self.req.pk]),
+                {"action": "approve", "note": ""}, follow=True,
+            )
+        self.assertEqual(res.status_code, 200)
+        provider.assert_not_called()
+        self.req.refresh_from_db()
+        self.section.refresh_from_db()
+        self.assertEqual(self.req.status, SectionEditRequest.STATUS_APPROVED)
+        self.assertEqual(self.section.summary_fa, FA)
+        self.assertEqual(self.section.summary_en, EN)
+
+    def test_review_sync_auto_approve_translates_then_approves_both(self):
+        with patch.object(ai_assist, "provider", return_value=(RESULT, {})) as provider:
+            res = self.client_for(self.approver).post(
+                reverse("data_quality_center:review_sync", args=[self.req.pk]),
+                json.dumps({"auto": True, "apply": True, "approve": True}), content_type="application/json",
+            )
+        self.assertTrue(res.json()["approved"])
+        provider.assert_called_once()
+        self.req.refresh_from_db()
+        self.section.refresh_from_db()
+        self.assertEqual(self.req.status, SectionEditRequest.STATUS_APPROVED)
+        self.assertEqual(self.section.summary_fa, FA)
+        self.assertEqual(self.section.summary_en, RESULT["summary_en"])

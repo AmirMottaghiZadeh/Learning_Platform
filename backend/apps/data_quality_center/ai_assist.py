@@ -136,6 +136,14 @@ def suggest(user,section,body):
         if cache.get(lock)==str(request_id):cache.delete(lock)
 
 
+def needs_sync(req):
+    """True when exactly one summary language changed, so the other one is
+    stale and must be rebuilt from the changed language before approval."""
+    fa_changed=(req.after_fa or "")!=(req.before_fa or "")
+    en_changed=(req.after_en or "")!=(req.before_en or "")
+    return fa_changed != en_changed
+
+
 def sync_target(req):
     """Which column the reviewer's AI pass should (re)build: the one whose
     counterpart changed, or -- when both or neither changed -- the shorter

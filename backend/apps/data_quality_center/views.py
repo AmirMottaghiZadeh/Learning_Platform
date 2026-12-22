@@ -9,6 +9,7 @@ from functools import wraps
 
 from django.contrib import messages
 from django.core.paginator import Paginator
+from django.db import transaction
 from django.db.models import Count, Q
 from django.http import HttpResponseForbidden, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -449,6 +450,7 @@ def review_desk(request):
             "fa_changed": fa_changed,
             "en_changed": en_changed,
             "sync_lang": ai_assist.sync_target(selected),
+            "needs_sync": ai_assist.needs_sync(selected) and not selected.reverts_id,
         })
     return _render(request, "review.html", "review", context)
 
@@ -462,8 +464,12 @@ def review_action(request, pk):
     label = f"#{req.pk} · {req.ingredient_name}"
     try:
         if action == "approve":
-            services.approve(req, request.user, note, http_request=request)
-            messages.success(request, f"{label} تأیید و در دیتابیس اعمال شد.")
+            needs_sync = ai_assist.needs_sync(req) and not req.reverts_id
+            services.approve_with_sync(req, request.user, note, http_request=request)
+            if needs_sync:
+                messages.success(request, f"{label} پس از ترجمهٔ نسخهٔ زبان مکمل با AI تأیید و در دیتابیس اعمال شد.")
+            else:
+                messages.success(request, f"{label} تأیید و در دیتابیس اعمال شد.")
         elif action == "changes":
             services.request_changes(req, request.user, note, http_request=request)
             messages.info(request, f"{label} برای اصلاح به اپراتور برگشت.")
@@ -472,7 +478,7 @@ def review_action(request, pk):
             messages.info(request, f"{label} رد شد.")
         else:
             messages.error(request, "اقدام نامعتبر.")
-    except WorkflowError as exc:
+    except (WorkflowError, ai_assist.AIError) as exc:
         messages.error(request, str(exc))
         return redirect(f"{reverse('data_quality_center:review')}?id={req.pk}")
     return redirect("data_quality_center:review")
@@ -483,7 +489,9 @@ def review_action(request, pk):
 def review_sync(request, pk):
     """AI rebuilds the language that lags behind in a pending request.
     Without `apply` it only proposes the text; with `apply` and the
-    reviewer's text it writes that column and re-runs the checks."""
+    reviewer's text it writes that column and re-runs the checks; with
+    `approve` the approver gets translation (if needed) and approval in
+    one transaction."""
     req = get_object_or_404(SectionEditRequest.objects.select_related("section__ingredient"), pk=pk)
     try:
         body = json.loads(request.body or b"{}")
@@ -494,8 +502,20 @@ def review_sync(request, pk):
     target = body.get("target") or None
     if target == "auto":
         target = None
+    approve_requested = bool(body.get("approve"))
     try:
-        if body.get("apply"):
+        if approve_requested and not access.can_approve(request.user):
+            raise services.WorkflowError("مجوز تأیید نهایی را ندارید.")
+        approved = False
+        if approve_requested and (body.get("auto") or target is None):
+            if target not in {"fa", "en"}:
+                target = ai_assist.sync_target(req)
+            services.approve_with_sync(req, request.user, "هم‌گام‌سازی با AI و تأیید", http_request=request)
+            req.refresh_from_db()
+            approved = True
+            applied = True
+            messages.success(request, f"#{req.pk} · {req.ingredient_name} با هم‌گام‌سازی AI تأیید و اعمال شد.")
+        elif body.get("apply"):
             if body.get("auto") or target is None:
                 run = ai_assist.sync_for_review(request.user, req)
                 target = run.target
@@ -504,29 +524,39 @@ def review_sync(request, pk):
                 text = body.get("text") or ""
             if target not in {"fa", "en"}:
                 raise services.WorkflowError("زبان مقصد مشخص نشده است.")
-            services.apply_review_sync(req, request.user, target, text, http_request=request)
+            with transaction.atomic():
+                services.apply_review_sync(req, request.user, target, text, http_request=request)
+                if approve_requested:
+                    req.refresh_from_db()
+                    services.approve(req, request.user, "هم‌گام‌سازی با AI و تأیید", http_request=request)
+                    approved = True
             req.refresh_from_db()
-            approved = False
-            if body.get("approve"):
-                if not access.can_approve(request.user):
-                    raise services.WorkflowError("مجوز تأیید نهایی را ندارید.")
-                services.approve(req, request.user, "هم‌گام‌سازی با AI و تأیید", http_request=request)
-                approved = True
-            # The page paints the new text in place from this answer, so the
-            # reviewer sees what was written without a reload.
-            diffs = _diffs(req.before_fa, req.after_fa, req.before_en, req.after_en)
-            response = JsonResponse({
-                "ok": True, "applied": True, "approved": approved, "target": target,
-                "text": req.after_fa if target == "fa" else req.after_en,
-                "diff": {"fa": diffs["fa"], "en": diffs["en"]},
-                "counts": {"fa": [diffs["fa_added"], diffs["fa_removed"]],
-                           "en": [diffs["en_added"], diffs["en_removed"]]},
-                "added": diffs["added"], "removed": diffs["removed"],
-            })
+            applied = True
+            if approved:
+                messages.success(request, f"#{req.pk} · {req.ingredient_name} با هم‌گام‌سازی AI تأیید و اعمال شد.")
+        elif approve_requested:
+            raise services.WorkflowError("برای تأیید، متن ترجمه یا حالت خودکار لازم است.")
         else:
             run = ai_assist.sync_for_review(request.user, req, target)
             text = run.summary_fa if run.target == "fa" else run.summary_en
-            response = JsonResponse({"ok": True, "applied": False, "target": run.target, "text": text, "notes": run.notes})
+            return JsonResponse(
+                {"ok": True, "applied": False, "approved": False, "target": run.target,
+                 "text": text, "notes": run.notes},
+                headers={"Cache-Control": "private, no-store"},
+            )
+        if target not in {"fa", "en"}:
+            target = ai_assist.sync_target(req)
+        # The page paints the new text in place from this answer, so the
+        # reviewer sees what was written without a reload.
+        diffs = _diffs(req.before_fa, req.after_fa, req.before_en, req.after_en)
+        response = JsonResponse({
+            "ok": True, "applied": applied, "approved": approved, "target": target,
+            "text": req.after_fa if target == "fa" else req.after_en,
+            "diff": {"fa": diffs["fa"], "en": diffs["en"]},
+            "counts": {"fa": [diffs["fa_added"], diffs["fa_removed"]],
+                       "en": [diffs["en_added"], diffs["en_removed"]]},
+            "added": diffs["added"], "removed": diffs["removed"],
+        })
     except services.WorkflowError as exc:
         return JsonResponse({"ok": False, "error": str(exc)}, status=409)
     except ai_assist.AIError as exc:
@@ -556,7 +586,7 @@ def review_bulk(request):
     for req in pending:
         try:
             if action == "approve":
-                services.approve(req, request.user, "تأیید گروهی", http_request=request)
+                services.approve_with_sync(req, request.user, "تأیید گروهی", http_request=request)
             else:
                 run = ai_assist.sync_for_review(request.user, req)
                 services.apply_review_sync(
