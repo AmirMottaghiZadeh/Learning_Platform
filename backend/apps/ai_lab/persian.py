@@ -52,7 +52,8 @@ _INTENT_HINTS = {
     "adverse": "adverse reactions side effects", "interaction": "interaction",
     "food_interaction": "food interaction", "mechanism": "mechanism", "indications": "indications",
     "contraindications": "contraindications", "warnings": "warnings", "monitoring": "monitoring",
-    "diagnosis": "diagnosis evaluation", "differential": "differential diagnosis", "treatment": "treatment", "prevention": "prevention",
+    "diagnosis": "diagnosis evaluation", "differential": "differential diagnosis", "treatment": "treatment",
+    "drug_therapy": "drug therapy pharmacotherapy medication", "prevention": "prevention",
     "comparison": "comparison", "pregnancy": "pregnancy", "renal": "renal dosing",
     "overdose": "overdose", "storage": "storage", "brand": "brand names",
 }

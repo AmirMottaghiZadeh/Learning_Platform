@@ -305,46 +305,63 @@ class StructuredAgentTests(SimpleTestCase):
                 self.assertEqual(part["items"][0]["title"], p.title)
                 self.assertEqual(model.call_count, 2)
 
-    def test_a_verifier_that_confirms_nothing_still_shows_the_draft(self):
-        """c3f537f's rule, restored in the scoped path: dropping every claim
-        must not erase the answer. The draft stays visible as partial, its
-        citations are labelled as the retrieved original text, and the reader
-        is told the automatic check did not complete."""
+    def test_joint_conditions_ignore_stage_and_use_combined_article(self):
+        from apps.ai_retrieval import evidence
+        value = profile(kind="disease_question", objectives=["drug_therapy"], regimen_requested=True,
+                        conditions=[{"name": "type 2 diabetes", "status": "reported"},
+                                    {"name": "hypertension", "status": "reported"},
+                                    {"name": "stage 2", "status": "reported"}],
+                        medications=[], findings=[], constraints=[])
+        stems = evidence.joint_condition_stems(value)
+        self.assertEqual(len(stems), 2)  # stage 2 is a qualifier, not a comorbid condition
+        self.assertTrue(all(stems))
+        passage = replace(reference(10), title="Treatment of hypertension in patients with diabetes mellitus")
+        self.assertIn(passage.article_id, evidence.joint_article_ids([passage], stems))
+        # A differential/diagnosis question must not use comorbidity targeting.
+        diagnostic = profile(kind="comparison", objectives=["differential"],
+                             conditions=[{"name": "otitis media", "status": "reported"},
+                                         {"name": "sinusitis", "status": "reported"}],
+                             medications=[], findings=[], constraints=[])
+        self.assertEqual(evidence.joint_condition_stems(diagnostic), [])
+
+    def test_broad_multi_condition_therapy_does_not_report_every_option_dose_missing(self):
+        value = profile(kind="disease_question", objectives=["drug_therapy"], regimen_requested=True,
+                        conditions=[{"name": "type 2 diabetes", "status": "reported"},
+                                    {"name": "hypertension", "status": "reported"}],
+                        medications=[], findings=[], constraints=[])
+        source = replace(reference(1, "We use combination therapy and prioritize an ACE inhibitor, ARB or "
+                                      "dihydropyridine calcium channel blocker."),
+                         title="Treatment of hypertension in patients with diabetes mellitus",
+                         heading_path=("Choice of antihypertensive drug therapy",))
+        question = "دارودرمانی افراد مبتلا به دیابت نوع دوم و فشار خون بالا چگونه است"
+        self.assertNotIn("dose", scoped.missing_facets(
+            [source], value, "type 2 diabetes hypertension drug therapy",
+            drugs=["amlodipine", "chlorthalidone"], question=question))
+        self.assertIn("dose", scoped.missing_facets(
+            [source], value, "type 2 diabetes hypertension drug therapy dose",
+            drugs=["amlodipine", "chlorthalidone"], question="دارودرمانی و دوز این بیماران چیست؟"))
+
+    def test_streamed_answer_is_final_without_a_post_stream_verification_call(self):
+        """The correction/verify pass used to run after streaming and hold the
+        worker for an extra model call. No such call may happen now."""
         p = reference(10, "Original adverse reactions with the source-defined qualifications.")
         r = self.retriever([p])
-        def verdicts(claims, passages, *_):
-            return ([{**claim, "verification": "unsupported"} for claim in claims],
-                    {"enabled": True, "checked": len(claims), "unsupported": len(claims)})
-        with patch.object(scoped, "stream_chat", side_effect=[
-                (self.plan(), {}), ({"content": "عارضهٔ مستند مطابق منبع. [P1]"}, {})]), \
-                patch.object(scoped.verify, "verify_claims", side_effect=verdicts):
-            part = agent.answer_hybrid("عوارض دارو چیست؟", [], None, retriever=r)["parts"][0]
-        self.assertEqual(part["retrieval"]["verification"]["fallback"], "unverified_draft")
-        self.assertEqual(part["status"], "partial")
-        self.assertEqual(len(part["items"]), 1)
-        self.assertEqual(part["items"][0]["verification"], "retrieved")
-        self.assertIn("تأیید خودکار", part["clarification_fa"])
-
-    def test_a_dropped_claim_keeps_its_article_among_the_checked_sources(self):
-        """One strict verdict must not hide an article that was retrieved and
-        read: the surviving claim is cited and the rest stay as related
-        original sources instead of disappearing with the dropped claim."""
-        first = reference(10, "Original adverse reactions with the source qualifications.")
         second = replace(reference(20, "Original monitoring schedule for the same medication."),
             article_id="20", section="Monitoring", heading_path=("Monitoring",),
             target={"screen": "uptodateArticle", "params": {"id": "20", "sectionId": "H2",
                     "searchAnchor": "utd-" + "c" * 32, "searchContentHash": "d" * 64}})
-        r = self.retriever([first, second])
-        def verdicts(claims, passages, *_):
-            return ([{**claim, "verification": "supported" if claim["source_ids"] == ["P1"] else "unsupported"}
-                     for claim in claims], {"enabled": True, "checked": len(claims), "unsupported": 1})
-        with patch.object(scoped, "stream_chat", side_effect=[
-                (self.plan(), {}), ({"content": "عارضهٔ مستند. [P1]\n\nپایش منظم. [P2]"}, {})]), \
-                patch.object(scoped.verify, "verify_claims", side_effect=verdicts):
+        r = self.retriever([p, second])
+        with override_settings(AI_LAB_VERIFY_ENABLED=True), \
+                patch.object(scoped, "stream_chat", side_effect=[
+                    (self.plan(), {}),
+                    ({"content": "عارضهٔ مستند. [P1]\n\nپایش منظم. [P2]"}, {})]) as model, \
+                patch.object(agent, "chat", side_effect=AssertionError("post-stream verification must not run")):
             part = agent.answer_hybrid("عوارض دارو چیست؟", [], None, retriever=r)["parts"][0]
-        self.assertEqual(part["retrieval"]["verification"]["dropped"], 1)
-        self.assertEqual([item["quote"] for item in part["items"]], [first.text])
-        self.assertIn(second.text, [item["quote"] for item in part["related_items"]])
+        self.assertEqual(model.call_count, 2)
+        self.assertFalse(part["retrieval"]["verification"]["enabled"])
+        self.assertEqual(part["retrieval"]["verification"]["dropped"], 0)
+        self.assertEqual([row["source_ids"] for row in part["answer_blocks"]], [["P1"], ["P2"]])
+        self.assertEqual([item["quote"] for item in part["items"]], [p.text, second.text])
 
     def test_a_malformed_plan_is_retried_once_before_the_search_fails(self):
         r = self.retriever([reference(10, "Original adverse reactions with the source-defined qualifications.")])

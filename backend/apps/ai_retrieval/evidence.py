@@ -11,7 +11,7 @@ from .chunking import token_count
 FOCUS_VERSION = 4
 BACKGROUND = re.compile(r"\b(?:epidemiology|etiology|aetiology|pathogenesis|pathophysiology|historical background|definition|diagnosis|diagnostic evaluation)\b", re.I)
 NON_DRUG = re.compile(r"\b(?:nonpharmacologic\w*|non[ -]drug|behavioral (?:therapy|treatment|interventions)|psychotherapy|surgical treatment)\b", re.I)
-RECOMMENDATION = re.compile(r"\bwe (?:recommend|suggest|prefer|use)\b|\b(?:first[ -]line|initial|preferred) (?:treatment|therapy|medication)|\btreatment of choice\b", re.I)
+RECOMMENDATION = re.compile(r"\bwe (?:recommend|suggest|prefer|use|initiate|start|prioritize|choose|select|treat|administer)\b|\b(?:first[ -]line|initial|preferred) (?:treatment|therapy|medication)|\btreatment of choice\b|\b(?:is|are) (?:preferred|recommended|indicated|used)\b|\b(?:typically|usually) (?:use|initiate|start|treat)\b", re.I)
 THERAPY_TEXT = re.compile(r"\b(?:we (?:recommend|suggest|use|prefer)|treatment|therapy|therapies|antibiotic|antimicrobial|myringotomy|surgical|surgery|dose|dosing|dosage|regimen)\b|\d\s*(?:mg|mcg|g|mL)\b", re.I)
 DIAGNOSIS_TEXT = re.compile(r"\b(?:differential|distinguish\w*|differentiat\w*|diagnos\w*|clinical (?:features|manifestations|criteria|presentation)|otoscop\w*|tympanometr\w*|symptoms?|signs?|physical examination|findings?|criteria)\b", re.I)
 NON_DIAGNOSTIC_HEADING = re.compile(
@@ -53,6 +53,54 @@ def condition_groups(question_profile):
 
 def condition_stems(groups):
     return [frozenset(lexical.title_stem(word) for word in group) for group in groups]
+
+
+CONDITION_QUALIFIERS = frozenset({"type", "types", "stage", "stages", "grade", "grades", "class", "level", "step"})
+
+
+def condition_core_stems(question_profile):
+    """Stems that identify each condition once subtype/stage qualifiers are removed.
+
+    A combined article title can say "diabetes mellitus" without the question's
+    "type 2" wording; the condition core still matches it. Full condition groups
+    stay intact for comparative/differential fairness.
+    """
+    groups = condition_groups(question_profile)
+    result = []
+    for group in groups:
+        core = frozenset(lexical.title_stem(word) for word in group
+                         if word not in CONDITION_QUALIFIERS and not word.isdigit())
+        # A severity/stage label ("stage 2") is a qualifier, not a comorbid condition.
+        if core:
+            result.append(core)
+    return result
+
+
+def joint_condition_stems(question_profile):
+    """Named conditions of a multi-condition treatment question (comorbidity
+    management, not a comparison or differential). Articles whose titles name
+    all of them are the primary sources for a combined answer."""
+    if not question_profile:
+        return []
+    objectives = set(question_profile.get("objectives") or ())
+    if question_profile.get("kind") in {"comparison", "drug_interaction"}:
+        return []
+    if objectives & {"diagnosis", "differential", "comparison", "emergency_care"}:
+        return []
+    if not objectives & {"treatment", "drug_therapy", "dose", "renal_dose"}:
+        return []
+    groups = condition_groups(question_profile)
+    if len(groups) < 2:
+        return []
+    return condition_core_stems(question_profile)
+
+
+def joint_article_ids(passages, stems):
+    """Articles whose title covers every condition in a joint-condition question."""
+    if not stems:
+        return set()
+    return {passage.article_id for passage in passages
+            if passage.article_id and all(group <= title_stems(passage) for group in stems)}
 
 
 def passage_stems(passage):
@@ -129,6 +177,7 @@ def seed_passages(passages, question, query, *, lookup_kind="topic", audience="g
     """
     context = lexical.search_context(question or query, [query], lookup_kind=lookup_kind,
         audience=audience, intent=intent, keywords=keywords, question_profile=question_profile)
+    joint_ids = joint_article_ids(passages, joint_condition_stems(question_profile))
     rows = []
     for position, passage in enumerate(passages):
         if passage.media:
@@ -137,7 +186,8 @@ def seed_passages(passages, question, query, *, lookup_kind="topic", audience="g
                  + lexical.text_score(passage.text, context)
                  + 12 * len(lexical.matching_constraints(
                      " ".join((" > ".join(passage.heading_path) or passage.section, passage.text)), context))
-                 + 6 * lexical.therapy_title_fit(passage.title, context))
+                 + 6 * lexical.therapy_title_fit(passage.title, context)
+                 + (18 if passage.article_id in joint_ids else 0))
         rows.append((score, position, passage))
     rows.sort(key=lambda row: (-row[0], row[1]))
     per_section, chosen = {}, []
@@ -183,6 +233,8 @@ def focus_passages(passages, question, query, *, lookup_kind="topic", audience="
         # condition, not only the two highest-scoring articles.
         target = max(target, min(maximum, 5 * len(groups)))
     group_stems = condition_stems(groups)
+    joint_stems = joint_condition_stems(question_profile)
+    joint_ids = joint_article_ids(passages, joint_stems)
     diagnostic_only = bool({"diagnosis", "differential"} & specific) and not therapy
 
     rows, seen, duplicates, off_scope = [], set(), 0, 0
@@ -240,7 +292,7 @@ def focus_passages(passages, question, query, *, lookup_kind="topic", audience="
         score = (lexical.heading_score(passage.section, passage.heading_path, context)
                  + 2 * lexical.text_score(passage.text, context) + 4 * len(roles)
                  + 4 * lexical.text_score(" ".join(label["quote"] for label in passage.context[-2:]), context)
-                 + aspect_bonus - penalty)
+                 + aspect_bonus - penalty + (18 if passage.article_id in joint_ids else 0))
         labels = " ".join(label["quote"] for label in passage.context[-2:])
         scope = lexical.matching_constraints(" ".join((path, labels, passage.text)), context)
         score += 12 * len(scope) + 6 * lexical.therapy_title_fit(passage.title, context)
@@ -252,6 +304,31 @@ def focus_passages(passages, question, query, *, lookup_kind="topic", audience="
         # A short dose line scores low on its own but carries a requested role;
         # a linear threshold used to delete exactly the regimen paragraph.
         eligible = [row for row in rows if row[1] >= threshold or row[2]]
+        # For a comorbidity treatment question, the combined-condition
+        # article carries the strategy's branches (stage/severity, drug
+        # selection, comorbidities, summary). Reserve its distinct branch
+        # paragraphs before incidental articles and monographs fill the writer
+        # input; a branch heading may span two chunks (a long summary).
+        if joint_ids and therapy:
+            branch_counts = {}
+            joint_limit = min(maximum, max(6, target))
+            joint_chosen = 0
+            for passage, _, roles, _ in rows:
+                if passage.article_id not in joint_ids or passage.media:
+                    continue
+                branch = tuple(passage.heading_path) or (passage.section,)
+                path = " > ".join(branch)
+                if (branch_counts.get(branch, 0) >= 2
+                        or (re.search(r"\b(?:introduction|epidemiology|pathogenesis|pathophysiology|"
+                                      r"etiology|aetiology|definition|society guideline|references?|"
+                                      r"acknowledg\w*|prognosis|complication)\b", path, re.I)
+                            and not roles)):
+                    continue
+                branch_counts[branch] = branch_counts.get(branch, 0) + 1
+                selected.add(passage.id)
+                joint_chosen += 1
+                if joint_chosen >= joint_limit:
+                    break
         # A retrieved article's own best paragraph is evidence even when the
         # lexical score underrates a synonym-titled source ("Drugs used for
         # hypertensive emergencies" for a stroke question). Keep one

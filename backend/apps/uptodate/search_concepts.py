@@ -242,14 +242,31 @@ class Tagging:
         return items
 
 
+_ORDINAL_WORDS = {
+    "1": ("1", "یک", "اول", "یکم"), "2": ("2", "دو", "دوم"), "3": ("3", "سه", "سوم"),
+    "4": ("4", "چهار", "چهارم"), "5": ("5", "پنج", "پنجم"), "6": ("6", "شش", "ششم"),
+    "7": ("7", "هفت", "هفتم"), "8": ("8", "هشت", "هشتم"), "9": ("9", "نه", "نهم"),
+    "10": ("10", "ده", "دهم"),
+}
+_CLASSIFIERS = frozenset({"نوع", "مرحله", "درجه", "تیپ", "سطح", "فاز", "رده", "کلاس"})
+
+
 def phrase_variants(form):
     """Other ways of writing a Persian phrase: organ noun ↔ adjective, کم ↔ پایین,
-    «X پایین/بالا» → «کاهش/افت/افزایش X», without «دستگاه», and with the ezafe «ی» after a vowel. The opposite direction is not
-    generated: «کاهش وزن» is weight loss, «وزن پایین» is underweight."""
+    «X پایین/بالا» → «کاهش/افت/افزایش X», without «دستگاه», with the ezafe «ی» after a vowel,
+    and cardinal/ordinal forms after a type/stage classifier (نوع دو ↔ نوع دوم ↔ نوع 2).
+    The opposite direction is not generated: «کاهش وزن» is weight loss, «وزن پایین» is underweight."""
     tokens = form.split()
     if len(tokens) < 2 or not is_persian(form):
         return set()
     found = {" ".join(tokens[:i] + [_SWAPS[t]] + tokens[i + 1:]) for i, t in enumerate(tokens) if t in _SWAPS}
+    for i in range(len(tokens) - 1):
+        if tokens[i] in _CLASSIFIERS:
+            for group in _ORDINAL_WORDS.values():
+                if tokens[i + 1] in group:
+                    found |= {" ".join(tokens[:i + 1] + [form_] + tokens[i + 2:])
+                              for form_ in group if form_ != tokens[i + 1]}
+                    break
     if "دستگاه" in tokens[1:] and len(tokens) > 2:  # "عفونت دستگاه تنفسی" = "عفونت تنفسی"
         found.add(" ".join(t for t in tokens if t != "دستگاه"))
     # The ezafe after a vowel is written: «ریزش موی سر», «زخم پای دیابتی».

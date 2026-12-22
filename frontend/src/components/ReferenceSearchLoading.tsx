@@ -44,7 +44,7 @@ const STEP_LABELS: [string, string][] = [
 ];
 
 function stepOf(stage?: string) {
-  if (stage === "answering" || stage === "verification") return 2;
+  if (stage === "answering") return 2;
   if (stage === "retrieving") return 1;
   return 0;
 }
@@ -54,7 +54,6 @@ function stageLabel(stage: string | undefined, hasResults: boolean, isFa: boolea
   if (stage === "starting") return isFa ? "در حال آماده‌سازی جست‌وجو…" : "Preparing the search…";
   if (stage === "planning") return isFa ? "در حال فهم سؤال…" : "Reading your question…";
   if (stage === "answering") return isFa ? "در حال نوشتن پاسخ…" : "Writing your answer…";
-  if (stage === "verification") return isFa ? "در حال بررسی استنادها…" : "Checking the citations…";
   if (hasResults) return isFa ? "در حال بررسی منابع بیشتر…" : "Checking more sources…";
   return isFa ? "در حال یافتن بخش‌های مرتبط…" : "Finding relevant passages…";
 }

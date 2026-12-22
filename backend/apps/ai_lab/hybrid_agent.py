@@ -6,7 +6,7 @@ from django.core.cache import caches
 from django.utils.crypto import salted_hmac
 
 from django.conf import settings
-from . import lexical, monographs, persian, question_profile, telemetry, verify
+from . import lexical, monographs, persian, question_profile, telemetry
 from .provider import ProviderError
 from .transport_pool import pooled
 from .streaming import stream_chat
@@ -534,9 +534,9 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
         claims,uncited=_claims(raw_answer,list(evidence.values()))
         if claims and not re.search(r"[\u0600-\u06ff]", raw_answer):
             raise ProviderError("INVALID_MODEL_OUTPUT")
-        claims,verification=verify.verify_claims(claims,evidence,original)
-        kept=[claim for claim in claims if claim.get("verification")!="unsupported"]
-        verification["dropped"]=len(claims)-len(kept)
+        # No post-stream verification/correction pass: the streamed answer is final.
+        kept=claims
+        verification={"enabled":False,"checked":0,"unsupported":0,"dropped":0}
         check_cancelled()
         retriever.validate(fresh=True)
         used=list(dict.fromkeys(identifier for claim in kept for identifier in claim["source_ids"]))
@@ -544,10 +544,11 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
         try:
             from .structured_agent import missing_facets
             missing = missing_facets(list(evidence.values()), profile, original,
-                drugs=(profile or {}).get("medications", ()), audience=audience) if profile else []
+                drugs=(profile or {}).get("medications", ()), audience=audience,
+                question=original) if profile else []
         except Exception:
             missing = []
-        sufficient = bool(citations) and not missing and not verification.get("unsupported")
+        sufficient = bool(citations) and not missing
         if "drug_regimen" in requirements and (profile and profile["regimen_requested"]
                 or re.search(lexical.INTENTS["dose"][0], original, re.I)):
             from apps.ai_retrieval.evidence import DOSE_NUMBER
@@ -561,12 +562,12 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
             "requirements":requirements,"coverage":missing,"overview_fa":overview,"items":citations,
             "answer_blocks":answer_blocks(kept),"related_items":related_citations(evidence.values(),used,include_unquoted=not kept),
             "status":"answered" if sufficient else "partial" if kept else "not_found",
-            "clarification_fa":clarification(sufficient,kept,evidence,missing,verification.get("dropped",0)),
+            "clarification_fa":clarification(sufficient,kept,evidence,missing,0),
             "retrieval":{"engine":"hybrid_agent","searches":searches,"selected_passages":len(evidence),
                 "reviewed_passages":len(short_ids),"discarded_prior_passages":len(short_ids)-len(evidence),
                 "selected_articles":len({p.article_id for p in evidence.values()}),
                 "early_stopped":True,
-                "stop_reason":"writer_answer" if kept else "unsupported_claims" if verification.get("dropped") else "evidence_exhausted",
+                "stop_reason":"writer_answer" if kept else "evidence_exhausted",
                 "missing_facets":missing,"verification":verification,
                 "context_tokens":used_tokens,"evidence_context_tokens_sent":evidence_tokens_sent,
                 "contains_uncited_text":uncited,"generation":str(retriever.generation.pk)}}

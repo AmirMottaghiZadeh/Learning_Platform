@@ -156,6 +156,41 @@ def requirements(profile):
     return result
 
 
+_DOSE_WORD = re.compile(
+    r"دوز|مقدار|دوزاژ|رژیم|نحوه\s*مصرف|راه\s*مصرف|مسیر\s*تجویز|دفعات|مدت\s*درمان|"
+    r"\bdos(?:e|es|ing|age)\b|\bregimen\b|\btitrat|\broute\b|\bfrequency\b|\bduration\b", re.I)
+
+
+def dose_required(profile, question="", query=""):
+    """Whether missing dose evidence should make an answer partial.
+
+    A broad 'how is this condition treated' question with several comorbid
+    conditions asks for treatment choices and their documented regimens, not
+    a dose line for every option its retrieved articles mention. A first-line
+    question without dosing words also does not demand a regimen for each
+    class. Explicit dose objectives, drug monographs, a named drug, a
+    qualifier (pregnancy/renal) and single-condition regimen questions stay
+    strict.
+    """
+    if not profile or not profile.get("regimen_requested"):
+        return False
+    from .lexical import first_line_without_regimen
+    if question and first_line_without_regimen(question):
+        return False
+    goals = set(profile.get("objectives") or ())
+    if profile.get("kind") == "drug_question" or goals & {"dose", "renal_dose"}:
+        return True
+    if profile.get("constraints") or profile.get("medications"):
+        return True
+    conditions = [c for c in profile.get("conditions", ())
+                  if isinstance(c, dict) and c.get("status") != "excluded"]
+    # Judge dosing from the patient's own wording, not a planner paraphrase.
+    text = question or query or ""
+    if len(conditions) >= 2 and not _DOSE_WORD.search(text):
+        return False
+    return True
+
+
 def for_question(profile, question):
     from .lexical import first_line_without_regimen
 

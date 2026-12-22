@@ -111,3 +111,4 @@ preterm,population,نوزادان نارس|زایمان زودرس|premature,pro
 immunocompromised,population,مبتلا به نقص ایمنی|نقص ایمنی|ایمونوکمپرومایز|سرکوب ایمنی|immunocompromised|immunosuppressed,proposed,
 transplant,population,پیوند عضو|بیمار پیوندی|دریافت کننده پیوند|transplant recipient|transplant,proposed,
 obese,population,چاقی مفرط,proposed,
+drug_therapy,intent,دارودرمانی|دارو درمانی|دارو‌درمانی|درمان با دارو|درمان با داروها|drug therapy|pharmacotherapy,proposed,

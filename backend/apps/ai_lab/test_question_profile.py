@@ -94,6 +94,21 @@ class ProfileValidationTests(SimpleTestCase):
         for goals in (["dose"], ["renal_dose"], ["drug_therapy"]):
             self.assertIn("drug_regimen", profiles.requirements(profile(objectives=goals,regimen_requested=False)))
 
+    def test_broad_multi_condition_therapy_does_not_require_every_options_dose(self):
+        value = profile(kind="disease_question", objectives=["drug_therapy"], regimen_requested=True,
+                        conditions=[{"name": "type 2 diabetes", "status": "reported"},
+                                    {"name": "hypertension", "status": "reported"}],
+                        medications=[], findings=[], constraints=[])
+        question = "دارودرمانی افراد مبتلا به دیابت نوع دوم و فشار خون بالا چگونه است"
+        self.assertFalse(profiles.dose_required(value, question=question))
+        # An explicit dosing question, a constraint or first-line wording keeps
+        # the strict regimen check.
+        self.assertTrue(profiles.dose_required(value, question="دارودرمانی و دوز این بیماران چیست؟"))
+        self.assertFalse(profiles.dose_required(
+            value, question="خط اول درمان دارویی این بیماران چیست"))
+        constrained = {**value, "constraints": ["pregnancy"]}
+        self.assertTrue(profiles.dose_required(constrained, question=question))
+
     def test_an_explicit_non_regimen_treatment_question_is_not_forced_into_dosing(self):
         # A nonpharmacologic or surgical treatment question is a treatment
         # question, but the planner's explicit "no regimen" is authoritative.

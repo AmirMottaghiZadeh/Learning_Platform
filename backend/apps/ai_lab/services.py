@@ -44,7 +44,7 @@ Set complete to false when the selected evidence supplies only part of the reque
 Use the SMALLEST set of paragraphs sufficient to answer the actual question. Avoid repeated statements or an exhaustive catalog.
 Include necessary alternatives and qualifications. Avoid exhaustive dosing catalogs; first-line regimen rules below take precedence.
 For drug therapy, definitions, causes or prevalence alone do not answer the question.
-For a broad drug therapy question, explain each clinically distinct relevant branch in the supplied batch.
+For a broad, general treatment or drug therapy question (how a condition is treated, drug therapy of a condition) when no specific stage/severity or patient details are given, DO NOT ask for patient details and DO NOT reply that the answer cannot be determined. Assume the source's general population and explain EVERY clinically distinct branch the supplied evidence documents conditionally — by disease stage/severity, kidney disease or albuminuria, comorbidities, special populations and contraindications. Name every recommended drug or drug class the evidence gives and include documented dose/route/schedule when supplied. Explain every relevant branch in the supplied batch.
 Keep different populations and indications separate and include relevant branches even if an earlier batch covered a different option.
 Write enough Persian detail to satisfy every applicable requirement; do not omit regimen or treatment steps to be brief. Preserve the actual recommendation, population, restrictions,
 negation, dose and uncertainty. Keep English generic drug names in parentheses. Translate rather than as به جای.

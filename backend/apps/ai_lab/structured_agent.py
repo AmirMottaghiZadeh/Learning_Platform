@@ -10,7 +10,7 @@ from apps.ai_retrieval.chunking import token_count
 from apps.ai_retrieval.query_terms import query_text
 from apps.ai_retrieval.retrieval import HybridRetriever
 from apps.uptodate.search_catalog import normalize
-from . import hybrid_agent as agent, lexical, monographs, persian, question_profile, telemetry, verify
+from . import hybrid_agent as agent, lexical, monographs, persian, question_profile, telemetry
 from .provider import ProviderError
 from .streaming import stream_chat
 
@@ -57,6 +57,7 @@ condition give its characteristic clinical features and presentation, how it is 
 named conditions in the supplied evidence, and the relevant diagnostic findings, tests, or criteria. Use the
 specific differentiating details the supplied paragraphs provide, cite each point with [P#], and do not merge
 all conditions into a few generic sentences or answer only the first condition.
+For a broad, general treatment or drug therapy question (how a condition is treated, drug therapy of a condition) when no specific stage/severity or patient details are given, DO NOT ask for more patient details and DO NOT reply that the answer cannot be determined. Assume the source's general population and explain EVERY clinically distinct branch the supplied evidence documents conditionally — for example by disease stage/severity, presence of kidney disease or albuminuria, comorbidities, special populations, and contraindications. Write each branch out ("for stage 1 ...; for stage 2 ...") rather than listing only general statements. Name every recommended drug or drug class the evidence gives and include its documented dose, route and schedule when evidence supplies them. Cover all relevant branches in the supplied batch, not just one.
 When the question asks for all, every, list or complete items (تمام، همه، فهرست، لیست), enumerate EVERY item the
 supplied evidence documents, grouped as the source groups them; never shorten with «...», «مانند» or skip items.
 Use every supplied paragraph of a listed section that contributes an item, and cite each item's paragraph.
@@ -99,7 +100,7 @@ def dose_line(text):
                 and not regimens.CONCENTRATION.search(text))
 
 
-def missing_facets(passages, profile, query="", *, drugs=(), audience="general", regimen_roles=None):
+def missing_facets(passages, profile, query="", *, drugs=(), audience="general", regimen_roles=None, question=""):
     """Retrieval hints only. Presence is never clinical verification or sufficient=true."""
     text = " ".join(p.text + " " + p.section for p in passages)
     missing = []
@@ -123,7 +124,7 @@ def missing_facets(passages, profile, query="", *, drugs=(), audience="general",
     if population and not any(population <= lexical.scope_words(" ".join((
             p.title, p.section, *p.heading_path, p.text, *(label["quote"] for label in p.context)))) for p in passages):
         missing.extend(sorted(population))
-    if profile["regimen_requested"]:
+    if profile["regimen_requested"] and question_profile.dose_required(profile, question=question, query=query):
         names = drugs or profile.get("medications", ())
         if regimen_roles is None:
             regimen_roles = regimens.regimen_roles(passages, names, profile, query, audience)
@@ -183,6 +184,8 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
     needed = set(requirements)
     groups = evidence.condition_groups(question_profile)
     group_stems = evidence.condition_stems(groups) if len(groups) > 1 else []
+    joint_stems = evidence.joint_condition_stems(question_profile)
+    joint_ids = evidence.joint_article_ids(passages, joint_stems)
     passage_conditions = {}
     if group_stems:
         for passage in passages:
@@ -206,7 +209,8 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
         heading_score = lexical.heading_score(passage.section, path, context)
         score = (heading_score + lexical.text_score(passage.text, context)
                  + lexical.text_score(labels, context) + 8 * len(scoped)
-                 + 6 * lexical.therapy_title_fit(passage.title, context))
+                 + 6 * lexical.therapy_title_fit(passage.title, context)
+                 + (16 if passage.article_id in joint_ids else 0))
         if diagnostic_only:
             section_path = " ".join((passage.title, *path))
             if evidence.DIAGNOSIS_TEXT.search(section_path) or evidence.DIAGNOSIS_TEXT.search(passage.text or ""):
@@ -267,6 +271,7 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
             condition_bonus = 30 * len(indices - covered_conditions) + 24 * max(0, largest - smallest)
         return (score + 10 * len(scoped - qualifiers) + 8 * len(roles - covered)
                 + 2 * (section not in sections) + condition_bonus
+                + (24 if passage.article_id in joint_ids else 0)
                 + (60 if pending_dose else 0)
                 + (40 if pending_aspect else 0) + (12 if linked else 0)
                 + (120 if linked_media else 0))
@@ -274,8 +279,36 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
     result, covered, qualifiers, sections, covered_conditions = [], set(), set(), set(), set()
     remaining = dict(regimen_roles or {})
     drug_covered, drug_amount_covered, drug_aspect_covered = set(), set(), set()
+    # For a combined-condition treatment question, prioritize the summary,
+    # drug-selection/stage and nonpharmacologic branches of the joint article
+    # for a bounded share of the writer budget; then normal role/dose ordering
+    # lets the recommended drugs' monographs in.
+    joint_cap = min(12, max(6, 2 * len({tuple(row[0].heading_path) or (row[0].section,)
+                                       for row in rows if row[0].article_id in joint_ids}))) if joint_ids else 0
+    joint_taken = 0
+    joint_branch_counts = {}
+
+    def joint_priority(passage, index):
+        if joint_taken >= joint_cap or passage.article_id not in joint_ids:
+            return 0
+        branch = tuple(passage.heading_path) or (passage.section,)
+        if joint_branch_counts.get(branch, 0) >= 2:
+            return 0
+        path = " > ".join(passage.heading_path or (passage.section,))
+        if re.search(r"summary|recommend", path, re.I):
+            return 4
+        if re.search(r"choice|selection|monotherapy|combination|drug selection|drug therapy|"
+                     r"initial|stage|severity", path, re.I):
+            return 3
+        if re.search(r"nonpharmacolog|approach to lowering", path, re.I):
+            return 2
+        if re.search(r"goal", path, re.I):
+            return 1
+        return 2
+
     while rows:
         position = max(range(len(rows)), key=lambda i: (
+            joint_priority(rows[i][0], i),
             rows[i][1],
             bool(remaining and "treatment_selection" in rows[i][3] - covered),
             any(part == "amount" for _, part in remaining.get(rows[i][0].id, set()) - drug_covered),
@@ -283,6 +316,10 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
             admission_score(rows[i]), -rows[i][6]))
         passage, _, scoped, roles, _, section, _ = rows.pop(position)
         result.append(passage)
+        if passage.article_id in joint_ids and joint_taken < joint_cap:
+            joint_taken += 1
+            branch = tuple(passage.heading_path) or (passage.section,)
+            joint_branch_counts[branch] = joint_branch_counts.get(branch, 0) + 1
         covered.update(roles)
         passage_group_indices = passage_conditions.get(passage.id, set())
         covered_conditions.update(passage_group_indices)
@@ -418,7 +455,7 @@ def answer_scoped(question, history, request, *, progress, publish, observe, on_
     audience = arguments["audience"]
     roles = regimens.regimen_roles(passages, drugs, profile, query, audience)
     missing = missing_facets(passages, profile, query, drugs=drugs, audience=audience,
-                             regimen_roles=roles) if found.get("status") != "answered" else []
+                             regimen_roles=roles, question=original) if found.get("status") != "answered" else []
     if (not explicit_media and lexical.initial_treatment_only(original)
             and intent in {"treatment", "drug_therapy", "dose", "renal_dose", "general"}
             and not any(lexical.initial_match(p.heading_path or (p.section,), p.text) > 0 for p in passages)):
@@ -462,7 +499,7 @@ def answer_scoped(question, history, request, *, progress, publish, observe, on_
         # them once. This is the only extra model call, and it is skipped when
         # the first round already covers every aspect.
         remaining = missing_facets(passages, profile, query, drugs=drugs, audience=audience,
-                                   regimen_roles=roles) if profile["objectives"] else []
+                                   regimen_roles=roles, question=original) if profile["objectives"] else []
         read = {p.article_id for p in passages}
         unread = [row for row in candidates if row["id"] not in read]
         if remaining and unread:
@@ -536,44 +573,32 @@ def answer_scoped(question, history, request, *, progress, publish, observe, on_
         raw=message.get("content") or ""
         claims,uncited=agent._claims(raw,selected)
         if claims and not re.search(r"[\u0600-\u06ff]",raw):raise ProviderError("INVALID_MODEL_OUTPUT")
-        claims,verification=verify.verify_claims(claims,{p.id:p for p in selected},original)
     else:
-        verification={"enabled":bool(settings.AI_LAB_VERIFY_ENABLED),"checked":0,"unsupported":0}
-    kept=[claim for claim in claims if claim.get("verification")!="unsupported"]
-    verification["dropped"]=len(claims)-len(kept)
-    if claims and not kept and not verification.get("numeric_mismatch"):
-        # The owner's rule (c3f537f): a checker that cannot confirm a single
-        # sentence must not erase the answer. A wrong number is the exception:
-        # it is the one error the reader cannot detect, so it is not restored.
-        kept=[{**claim,"unverified":True} for claim in claims]
-        verification["fallback"]="unverified_draft"
+        claims=[]
+    # The streamed answer is final: no post-stream claim-checking model or
+    # embedding call. The claim/citation parsing above is local and only maps
+    # the writer's [P#] markers back to the original passages.
+    kept=claims
+    verification={"enabled":False,"checked":0,"unsupported":0,"dropped":0}
     retriever.validate(fresh=True);check_cancelled()
     used=list(dict.fromkeys(identifier for claim in kept for identifier in claim["source_ids"]))
-    unverified=bool(kept) and all(claim.get("unverified") for claim in kept)
-    citations=[agent._citation(evidence_map[identifier],retrieved=unverified) for identifier in used]
+    citations=[agent._citation(evidence_map[identifier]) for identifier in used]
     final_missing = missing_facets([p for p in ordered if p.id in short_ids], profile, query, drugs=drugs,
-                                   audience=audience, regimen_roles=roles) if profile["objectives"] else []
-    sufficient = bool(citations) and not final_missing and not unverified
-    if profile["regimen_requested"]:
+                                   audience=audience, regimen_roles=roles, question=original) if profile["objectives"] else []
+    sufficient = bool(citations) and not final_missing
+    if profile["regimen_requested"] and question_profile.dose_required(profile, question=original, query=query):
         expected = drugs or [""]
         sufficient = sufficient and all((normalize(name), "amount") in admitted for name in expected)
     if "requested_media" in requirements and not any(c.get("media") for c in citations):sufficient=False
     if citations:telemetry.mark("first_citation_ms")
     supplemental = [passage for passage in ordered if passage.id not in short_ids]
-    # A checked article whose every sentence the verifier could not confirm
-    # must still reach the reader as a source; otherwise one strict verdict
-    # hides an article that was retrieved and read.
+    # An article that was retrieved and read still reaches the reader as a
+    # related original source when the writer used none of its sentences.
     related = agent.related_citations([*selected, *supplemental], used,
-        include_unquoted=not kept or bool(verification.get("dropped")))
+        include_unquoted=not kept)
     clarification = agent.clarification(sufficient, kept, selected)
     if kept and final_missing:
         clarification = f"پاسخ بخش‌های زیر را پوشش نداد: {missing_fa(final_missing)}."
-    elif not kept and verification.get("numeric_mismatch"):
-        clarification = "اعداد یا دوزهای نوشته‌شده با متن منبع هم‌خوان نبود؛ پاسخ نمایش داده نشد."
-    elif not kept and verification.get("unsupported"):
-        clarification = "شاهد بازیابی‌شده ادعای پاسخ را پشتیبانی نکرد؛ پاسخ نمایش داده نشد."
-    if unverified:
-        clarification = "پاسخ از متن منابع استخراج شد، اما تأیید خودکار کامل نشد؛ ارجاع‌ها به‌صورت متن اصلی نمایش داده می‌شوند."
     part={"question_fa":original,"queries":queries,"lookup_kind":arguments["lookup_kind"],"audience":arguments["audience"],
         "intent":intent,"requirements":requirements,"coverage":final_missing,
         "overview_fa":"\n\n".join(re.sub(r"\[(?:P\d+[\s,،;؛]*)+\]","",c["text"]).strip() for c in kept),
@@ -585,8 +610,7 @@ def answer_scoped(question, history, request, *, progress, publish, observe, on_
             "available_passages":len(ordered), "budget_omitted_passages":len(ordered)-len(selected),
             "selected_articles":len({p.article_id for p in selected}),"context_tokens":token_count(json.dumps(agent._evidence_payload(selected),ensure_ascii=False)),
             "early_stopped":sufficient and len(searches)<settings.AI_LAB_HYBRID_MAX_SEARCH_ROUNDS,
-            "stop_reason":("writer_answer" if kept else
-                           "unsupported_claims" if verification.get("unsupported") else "scoped_evidence_exhausted"),
+            "stop_reason":"writer_answer" if kept else "scoped_evidence_exhausted",
             "contains_uncited_text":uncited,"verification":verification,"missing_facets":final_missing,
             "question_kind":profile["kind"],"objectives":profile["objectives"],"generation":str(retriever.generation.pk)}}
     for article_id in dict.fromkeys(evidence_map[i].article_id for i in used):

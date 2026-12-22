@@ -197,10 +197,12 @@ class HybridRetriever:
         query_stems = {_title_stem(token) for token in (
             set(concepts) | set(context.aspects) | {token for entity in entities for token in entity})}
         entity_stems = [frozenset(_title_stem(token) for token in entity) for entity in entities]
+        joint_stems = evidence.joint_condition_stems(profile)
 
         def rank(article):
             words = set(lexical.tokens(article.title))
             title_stems = {_title_stem(token) for token in words}
+            joint_match = bool(joint_stems) and all(group <= title_stems for group in joint_stems)
             drug = "drug information" in article.title.lower()
             pediatric = bool(words & {"pediatric", "paediatric", "children"})
             exact_drug = set(lexical.tokens(monographs._monograph_root(article.title.split(":", 1)[0]))) == concepts
@@ -217,6 +219,7 @@ class HybridRetriever:
                 audience == "pediatric" and not pediatric,
                 (audience == "adult" or (lookup_kind == "drug" and audience == "general")) and pediatric,
                 article.source_id not in preferred,
+                not joint_match,
                 -max(overlap, default=0), -max(stem_overlap, default=0),
                 -sum(overlap) - sum(stem_overlap),
                 -len(lexical.matching_constraints(article.title, context)),
@@ -257,6 +260,8 @@ class HybridRetriever:
                     return True
                 if lexical.therapy_title_fit(article.title, context) > 0:
                     return True
+                if joint_stems and all(group <= title_stems for group in joint_stems):
+                    return True
                 return lexical.heading_score(article.title, [article.title], context) > 0
             relevant_rows = [row for row in rows if relevant(row)]
             if relevant_rows:
@@ -277,6 +282,16 @@ class HybridRetriever:
         # "hemorrhagic stroke"), which is how a scope ended up searching only
         # the ordinary hypertension chapter.
         by_id = {article.source_id: article for article in rows}
+        # For a comorbid-condition treatment question, the article whose title
+        # names every condition is the primary source for the combined answer.
+        if joint_stems:
+            joint_rows = sorted(
+                (article for article in rows
+                 if all(group <= {_title_stem(token) for token in lexical.tokens(article.title)}
+                        for group in joint_stems)),
+                key=rank)
+            for article in joint_rows:
+                take(article)
         if len(groups) > 1:
             # Each named condition keeps more than one root when the scope has
             # room: a comparative diagnosis needs both the main condition
@@ -803,7 +818,7 @@ class HybridRetriever:
         cache = caches["ai_lab"]
         context = query_context(query, question=question, lookup_kind=lookup_kind,
             audience=audience, intent=intent, keywords=keywords, question_profile=question_profile)
-        cache_key = "hybrid-ranking:v10:" + salted_hmac("hybrid-ranking", json.dumps([
+        cache_key = "hybrid-ranking:v11:" + salted_hmac("hybrid-ranking", json.dumps([
             str(getattr(getattr(self.request, "user", None), "pk", "diagnostic")), str(self.generation.pk),
             self.generation.embedding_profile, self.generation.embedding_ready, query, semantic_query or "",
             lookup_kind, audience, intent,
@@ -863,12 +878,20 @@ class HybridRetriever:
         concepts = concept_terms(query, intent)
         entity_terms = [set(lexical.tokens(entity))-lexical.STOP_WORDS for entity in profiles.entities(question_profile or {})]
         scope_ids = set(self.scope.ids) if settings.AI_LAB_TAG_SCOPED_SEARCH else set()
+        joint_stems = evidence.joint_condition_stems(question_profile)
         def rank(row):
             priority = .04 if lookup_kind == "drug" and row.source_kind == "drug" else 0
             if scope_ids and row.source_id in scope_ids:
                 # The bound article is a prior, not a guarantee; global vector
                 # candidates can still outrank it when they answer better.
                 priority += .02
+            if joint_stems:
+                title_stems = {lexical.title_stem(word) for word in lexical.tokens(row.title)}
+                if all(group <= title_stems for group in joint_stems):
+                    # The combined-condition article carries the treatment
+                    # strategy branches; prefer its chunks over incidental
+                    # monographs for this comorbidity question.
+                    priority += .08
             title_tokens = set(lexical.tokens(row.title))
             if concepts:
                 priority += .025 * sum(word in title_tokens for word in concepts) / len(concepts)
@@ -1152,6 +1175,39 @@ class HybridRetriever:
                              for row in chosen}.values())
             if articles:
                 on_candidates(articles)
+        if (lookup_kind == "topic" and not supplement and question_profile
+                and (joint_stems := evidence.joint_condition_stems(question_profile))):
+            # The lexical/curated channels pick the chunks that repeat the
+            # question words; the combined-condition article's stage/severity,
+            # nonpharmacologic and summary branches can be outside that chunk
+            # set. Add those original branch chunks (bounded) so a broad
+            # treatment answer explains every branch from the source.
+            joint_ids = {row.source_id for row in chosen
+                         if all(group <= {lexical.title_stem(token) for token in lexical.tokens(row.title)}
+                                for group in joint_stems)}
+            already = {row.pk for row in chosen}
+            branch_rows = []
+            for source_id in sorted(joint_ids):
+                for row in SearchChunk.objects.filter(
+                        generation=self.generation, source_id=source_id).order_by("ordinal"):
+                    if row.pk in already:
+                        continue
+                    path = " > ".join(row.heading_path) or row.heading
+                    background = re.search(
+                        r"\b(?:introduction|epidemiology|pathogenesis|pathophysiology|etiology|aetiology|"
+                        r"definition|society guideline links?|references?|acknowledg\w*|prognosis)\b",
+                        path, re.I)
+                    branch = re.search(
+                        r"\b(?:treatment|therap\w*|pharmacolog\w*|nonpharmacolog\w*|drug therapy|"
+                        r"medication|management|approach|initial|stage|severity|recommend\w*|summary)\b",
+                        path, re.I) or evidence.RECOMMENDATION.search(row.text or "")
+                    if branch and not background:
+                        branch_rows.append(row)
+                    if len(branch_rows) >= 12:
+                        break
+            for row in branch_rows[:12]:
+                chosen.append(row)
+                total_tokens += row.token_count
         with telemetry.operation("passage_build"):
             passages = self.passages(chosen, consume=False)
         from . import source_context

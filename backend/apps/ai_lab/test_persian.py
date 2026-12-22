@@ -63,6 +63,18 @@ class CuratedLexiconCoverageTests(SimpleTestCase):
         row = next(row for row in rows if row["en"] == "otitis media")
         self.assertIn("اوتیت", search_concepts.forms_of(row["fa"]))
 
+    def test_persian_type_ordinals_match_the_digit_form(self):
+        for written in ("دیابت نوع 2", "دیابت نوع ۲"):
+            variants = search_concepts.phrase_variants(search_concepts.normalize(written))
+            self.assertIn("دیابت نوع دوم", variants)
+        self.assertIn("مرحله سوم", search_concepts.phrase_variants("مرحله 3"))
+
+    def test_drug_therapy_is_an_intent_term(self):
+        rows = list(csv.DictReader((Path(search_concepts.LEXICON_DIR) / "terms.csv").open(encoding="utf-8")))
+        row = next(row for row in rows if row["key"] == "drug_therapy")
+        self.assertEqual(row["role"], "intent")
+        self.assertIn("دارودرمانی", search_concepts.forms_of(row["forms"]))
+
 
 class NegationTests(SimpleTestCase):
     def test_persian_negation_after_and_before_an_entity(self):
