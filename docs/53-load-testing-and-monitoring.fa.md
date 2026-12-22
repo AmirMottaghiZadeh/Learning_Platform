@@ -105,6 +105,56 @@ PROMETHEUS_RETENTION=6h
 
 اگر `LOCUST_ACCOUNTS` طولانی شد، آن را در فایل بگذارید و `LOCUST_ACCOUNTS_FILE=/path/accounts.json` را تنظیم کنید.
 
+## دستورهای آمادهٔ کاربران تست (اضافه و حذف)
+
+این دو دستور همهٔ کارهای مربوط به حساب‌های `loadtest_` را از ترمینال انجام می‌دهند. اگر `--prefix` ندهید، از مقدار `LOADTEST_USER_PREFIX` در env (پیش‌فرض `loadtest_`) استفاده می‌شود. روی سرور در کنسول سرویس بک‌اند و روی لپ‌تاپ از پوشهٔ `backend` با `.venv/bin/python manage.py ...` اجرا کنید.
+
+### اضافه‌کردن کاربر تست
+
+```bash
+# ۲۰ حساب: loadtest_1 تا loadtest_20
+python manage.py create_loadtest_accounts --count 20
+
+# ۱۰۰ حساب: loadtest_1 تا loadtest_100
+python manage.py create_loadtest_accounts --count 100
+
+# با پیشوند یا رمز دلخواه (رمز نمونه را با یک رمز موقت عوض کنید)
+python manage.py create_loadtest_accounts --count 10 --prefix loadtest_ --password "<رمز-موقت>"
+```
+
+- بدون `LOADTEST_FAKE_PROVIDER=True` دستور خطا می‌دهد و حسابی نمی‌سازد؛ این حساب‌ها نباید به provider واقعی وصل شوند.
+- خروجی `stdout` لیست JSON آمادهٔ `LOCUST_ACCOUNTS` است و `stderr` مقدار `AI_LAB_USER_IDS` را می‌دهد.
+- تعداد مجاز `--count` بین ۱ تا ۵۰۰ است (پیش‌فرض ۲۰).
+- اجرای دوباره روی نام‌های موجود، رمز همان حساب‌ها را با رمز تازه به‌روز می‌کند.
+
+### حذف کاربر تست
+
+```bash
+# فقط دیدن فهرست، بدون حذف
+python manage.py delete_loadtest_accounts --first 1 --last 100 --dry-run
+
+# حذف loadtest_1 تا loadtest_100
+python manage.py delete_loadtest_accounts --first 1 --last 100
+
+# حذف ۲۰ حساب اول
+python manage.py delete_loadtest_accounts --first 1 --last 20
+
+# حذف محدودهٔ دلخواه با پیشوند مشخص
+python manage.py delete_loadtest_accounts --first 1 --last 50 --prefix loadtest_
+```
+
+- پیش‌فرض `--first 1 --last 100` است؛ فقط نام‌های دقیقاً `loadtest_1` تا `loadtest_100` حذف می‌شوند و کاربران واقعی یا نام‌هایی مثل `loadtest_1_extra` دست نمی‌خورند.
+- حساب‌های staff/superuser حذف نمی‌شوند و در خروجی گزارش می‌شوند.
+- همراه هر حساب، کیف پول اعتبار سرچ هوشمند، رکوردهای مصرف و دفتر اعتبار، رویدادهای فعالیت، و سفارش‌های پرداخت‌نشده پاک می‌شوند؛ سفارش‌های پرداخت‌شده برای گزارش فروش به‌صورت جدا نگه داشته می‌شوند.
+- این حساب‌ها در فهرست کاربران پنل، خروجی CSV و پنل اعتبار سرچ هوشمند دیده نمی‌شوند و نام کاربری با پیشوند `loadtest_` برای ثبت‌نام واقعی رزرو شده است.
+
+خلاصهٔ گزینه‌ها:
+
+| دستور | گزینه‌ها | پیش‌فرض |
+|---|---|---|
+| `create_loadtest_accounts` | `--count N`، `--prefix P`، `--password P` | `--count 20`، پیشوند از `LOADTEST_USER_PREFIX` |
+| `delete_loadtest_accounts` | `--first N`، `--last N`، `--prefix P`، `--dry-run` | `--first 1 --last 100`، پیشوند از `LOADTEST_USER_PREFIX` |
+
 ## ۵. اجرا و مشاهده
 
 - `https://<دامنه-سرویس>/` → رابط Locust (با Basic Auth). تعداد کاربر و نرخ افزایش را همان‌جا هم می‌توانید عوض کنید.

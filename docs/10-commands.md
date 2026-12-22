@@ -93,6 +93,8 @@
 | `offline_bucket_cors` | `--origin --show` | تنظیم و بررسی CORS باکت | [07](07-data.md) |
 | `backup_database` | `--output-dir --name --dry-run` | بکاپ Postgres | [09](09-operations.md) |
 | `delete_guest_accounts` | — | پاک کردن حساب‌های مهمان | [07](07-data.md) |
+| `create_loadtest_accounts` | `--count --prefix --password` | ساخت حساب‌های تست Locust (نیازمند `LOADTEST_FAKE_PROVIDER=True`)؛ خروجی JSON برای `LOCUST_ACCOUNTS` | [53](53-load-testing-and-monitoring.fa.md) |
+| `delete_loadtest_accounts` | `--first --last --prefix --dry-run` | حذف امن حساب‌های تست `loadtest_1` تا `loadtest_100` همراه کیف پول اعتبار و داده‌های مصرف | [53](53-load-testing-and-monitoring.fa.md) |
 
 ## ساخت دوبارهٔ بستهٔ UpToDate با جست‌وجوی مفهومی
 
