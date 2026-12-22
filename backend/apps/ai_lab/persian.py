@@ -329,6 +329,35 @@ def normalize_profile(profile):
     return result
 
 
+def enrich_profile(profile, analysis):
+    """Merge deterministic lexicon contexts (pregnancy, renal, pediatric, …)
+    into a planner profile. A planner omission must not drop the population
+    context the Persian lexicon already recognized."""
+    if not isinstance(profile, dict):
+        return profile
+    from . import lexical
+    result = {**profile}
+    existing = [str(item).strip() for item in result.get("constraints", [])
+                if isinstance(item, str) and str(item).strip()]
+    known = set().union(*(lexical.context_categories(item) for item in existing)) if existing else set()
+    seen = {item.casefold() for item in existing}
+    extras = []
+    for value in [*(analysis.get("contexts") or ()), *(analysis.get("population") or ())]:
+        term = str(value).strip() if isinstance(value, str) else ""
+        if not term:
+            continue
+        categories = lexical.context_categories(term)
+        if categories and categories <= known:
+            continue
+        if term.casefold() in seen:
+            continue
+        extras.append(term)
+        seen.add(term.casefold())
+        known |= categories
+    result["constraints"] = list(dict.fromkeys([*extras, *existing]))[:6]
+    return result
+
+
 def analyze(question):
     """Resolve the Persian question to canonical English concepts.
 
@@ -456,6 +485,11 @@ def clinical_query(query, analysis, profile=None):
     for name in (profile or {}).get("medications", ()):
         if isinstance(name, str) and name.strip():
             terms.append(name.strip())
+    for constraint in (profile or {}).get("constraints", ()):
+        if isinstance(constraint, str) and constraint.strip():
+            from . import lexical
+            if lexical.context_categories(constraint):
+                terms.append(" ".join(sorted(lexical.scope_words(constraint))))
     for token in (query or "").split():
         clean = token.strip(".,;:()[]").lower()
         if clean and clean not in GENERIC_QUERY_TERMS:

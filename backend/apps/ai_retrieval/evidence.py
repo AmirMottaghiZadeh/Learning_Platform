@@ -375,22 +375,89 @@ def focus_passages(passages, question, query, *, lookup_kind="topic", audience="
             branch_counts = {}
             context_limit = min(maximum, max(6, target))
             context_chosen = 0
-            for passage, _, roles, _ in rows:
+            candidates = []
+            for row in rows:
+                passage, _, roles, _ = row
                 if passage.article_id not in context_ids or passage.media:
                     continue
                 branch = tuple(passage.heading_path) or (passage.section,)
                 path = " > ".join(branch)
-                if (branch_counts.get(branch, 0) >= 2
-                        or (re.search(r"\b(?:introduction|epidemiology|pathogenesis|pathophysiology|"
-                                      r"etiology|aetiology|definition|society guideline|references?|"
-                                      r"acknowledg\w*|prognosis|complication)\b", path, re.I)
-                            and not roles)):
+                if (re.search(r"\b(?:introduction|epidemiology|pathogenesis|pathophysiology|"
+                              r"etiology|aetiology|definition|society guideline|references?|"
+                              r"acknowledg\w*|prognosis|complication)\b", path, re.I)
+                        and not roles):
+                    continue
+                candidates.append(row)
+            # First cover every major treatment branch (section + first
+            # subsection) — e.g. noninsulin drugs beside insulin — preferring
+            # a paragraph that carries a recommendation or a dose. Then fill
+            # the remaining context slots with at most two chunks per path.
+            # Cover every major treatment branch (section + first subsection)
+            # — e.g. noninsulin drugs beside insulin — preferring a paragraph
+            # that mentions the named condition and carries a dose or a
+            # recommendation. One dose-bearing paragraph per branch is kept
+            # even when a branch has many recommendation paragraphs.
+            condition_phrases = [
+                str(row.get("name", "") if isinstance(row, dict) else row).strip().lower()
+                for row in (question_profile or {}).get("conditions", ())
+                if (isinstance(row, dict) and row.get("status") != "excluded") or isinstance(row, str)
+            ]
+            condition_phrases = [phrase for phrase in condition_phrases if phrase]
+
+            def row_rank(row):
+                passage, score, roles, _ = row
+                text = (passage.text or "").lower()
+                condition_hit = any(phrase in text for phrase in condition_phrases)
+                dose_hit = bool(DOSE_NUMBER.search(text))
+                role_hit = bool(roles or RECOMMENDATION.search(text))
+                return (condition_hit and dose_hit, dose_hit, condition_hit, role_hit, score)
+
+            groups = {}
+            for row in candidates:
+                passage = row[0]
+                key = tuple(passage.heading_path[:2]) or (passage.section,)
+                groups.setdefault(key, []).append(row)
+            ordered_groups = [
+                sorted(group_rows, key=row_rank, reverse=True)
+                for _, group_rows in sorted(groups.items(),
+                    key=lambda item: max(row_rank(row) for row in item[1]), reverse=True)
+            ]
+            for group_rows in ordered_groups:
+                if context_chosen >= context_limit:
+                    break
+                passage = group_rows[0][0]
+                branch = tuple(passage.heading_path) or (passage.section,)
+                if branch_counts.get(branch, 0) >= 2:
                     continue
                 branch_counts[branch] = branch_counts.get(branch, 0) + 1
                 selected.add(passage.id)
                 context_chosen += 1
+            for group_rows in ordered_groups:
                 if context_chosen >= context_limit:
                     break
+                for row in group_rows:
+                    passage = row[0]
+                    if passage.id in selected:
+                        continue
+                    branch = tuple(passage.heading_path) or (passage.section,)
+                    if branch_counts.get(branch, 0) >= 2:
+                        continue
+                    branch_counts[branch] = branch_counts.get(branch, 0) + 1
+                    selected.add(passage.id)
+                    context_chosen += 1
+                    break
+            for row in candidates:
+                if context_chosen >= context_limit:
+                    break
+                passage, _, _, _ = row
+                if passage.id in selected:
+                    continue
+                branch = tuple(passage.heading_path) or (passage.section,)
+                if branch_counts.get(branch, 0) >= 3:
+                    continue
+                branch_counts[branch] = branch_counts.get(branch, 0) + 1
+                selected.add(passage.id)
+                context_chosen += 1
         # A retrieved article's own best paragraph is evidence even when the
         # lexical score underrates a synonym-titled source ("Drugs used for
         # hypertensive emergencies" for a stroke question). Keep one

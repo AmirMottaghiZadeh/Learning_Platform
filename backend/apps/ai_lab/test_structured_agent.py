@@ -342,7 +342,7 @@ class StructuredAgentTests(SimpleTestCase):
                                     {"name": "hypertension", "status": "reported"}],
                         medications=[], findings=[], constraints=[])
         source = replace(reference(1, "We use combination therapy and prioritize an ACE inhibitor, ARB or "
-                                      "dihydropyridine calcium channel blocker."),
+                                      "dihydropyridine calcium channel blocker; amlodipine 5 mg daily is one option."),
                          title="Treatment of hypertension in patients with diabetes mellitus",
                          heading_path=("Choice of antihypertensive drug therapy",))
         question = "دارودرمانی افراد مبتلا به دیابت نوع دوم و فشار خون بالا چگونه است"

@@ -103,6 +103,10 @@ def dose_line(text):
                 and not regimens.CONCENTRATION.search(text))
 
 
+def _has_dose_evidence(passages):
+    return any(evidence.DOSE_NUMBER.search(passage.text or "") for passage in passages)
+
+
 def missing_facets(passages, profile, query="", *, drugs=(), audience="general", regimen_roles=None, question=""):
     """Retrieval hints only. Presence is never clinical verification or sufficient=true."""
     text = " ".join(p.text + " " + p.section for p in passages)
@@ -132,7 +136,14 @@ def missing_facets(passages, profile, query="", *, drugs=(), audience="general",
         if regimen_roles is None:
             regimen_roles = regimens.regimen_roles(passages, names, profile, query, audience)
         covered = set().union(*regimen_roles.values())
-        if any((normalize(name), "amount") not in covered for name in (names or [""])):
+        if question_profile.broad_general_therapy(question, profile):
+            # A general "what drug therapy" question should show documented
+            # doses when present, but one option's missing dose line does not
+            # make the whole answer partial. Report a gap only when no dose
+            # evidence arrived at all (which also triggers a dosing follow-up).
+            if names and not _has_dose_evidence(passages):
+                missing.append("dose")
+        elif any((normalize(name), "amount") not in covered for name in (names or [""])):
             missing.append("dose")
     return list(dict.fromkeys(missing))
 
@@ -303,6 +314,14 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
                                          for row in rows if row[0].article_id in context_ids}))) if context_ids else 0
     context_taken = 0
     context_branch_counts = {}
+    context_group_counts = {}
+    context_top_counts = {}
+    condition_phrases = [
+        str(row.get("name", "") if isinstance(row, dict) else row).strip().lower()
+        for row in (question_profile or {}).get("conditions", ())
+        if (isinstance(row, dict) and row.get("status") != "excluded") or isinstance(row, str)
+    ]
+    condition_phrases = [phrase for phrase in condition_phrases if phrase]
 
     def joint_priority(passage, index):
         if joint_taken >= joint_cap or passage.article_id not in joint_ids:
@@ -329,6 +348,7 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
         if context_branch_counts.get(branch, 0) >= 2:
             return 0
         path = " > ".join(passage.heading_path or (passage.section,))
+        group = tuple(passage.heading_path[:2]) or (passage.section,)
         if re.search(r"insulin|pharmacotherap|dosing|dosage", path, re.I):
             score = 4
         elif re.search(r"summary|recommend|delivery", path, re.I):
@@ -337,6 +357,16 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
             score = 2
         else:
             score = 1
+        if context_group_counts.get(group, 0) == 0:
+            score += 4
+        top = (passage.heading_path or (passage.section,))[0]
+        if context_top_counts.get(top, 0) == 0:
+            score += 5
+        text = (passage.text or "").lower()
+        if any(phrase in text for phrase in condition_phrases):
+            score += 3
+        if evidence.DOSE_NUMBER.search(text):
+            score += 4
         title = (passage.title or "").lower()
         # During-pregnancy management outranks prepregnancy counseling when
         # the question asks about pregnant patients.
@@ -364,6 +394,10 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
             context_taken += 1
             branch = tuple(passage.heading_path) or (passage.section,)
             context_branch_counts[branch] = context_branch_counts.get(branch, 0) + 1
+            group = tuple(passage.heading_path[:2]) or (passage.section,)
+            context_group_counts[group] = context_group_counts.get(group, 0) + 1
+            top = (passage.heading_path or (passage.section,))[0]
+            context_top_counts[top] = context_top_counts.get(top, 0) + 1
         covered.update(roles)
         passage_group_indices = passage_conditions.get(passage.id, set())
         covered_conditions.update(passage_group_indices)
@@ -456,6 +490,9 @@ def answer_scoped(question, history, request, *, progress, publish, observe, on_
     # The planner may write a Persian condition or drug name; regimens, the
     # monograph dose sweep and title filters only match English source text.
     profile = persian.normalize_profile(profile)
+    # Deterministic lexicon contexts (pregnancy/renal/pediatric/…) are part
+    # of the question even when the planner leaves them out of the profile.
+    profile = persian.enrich_profile(profile, analysis)
     # The planner's population/objective filler must not be embedded: it once
     # turned a rheumatoid arthritis question into a darunavir-interaction
     # vector. FTS still gets the full query; the vector gets the concept only.
@@ -631,7 +668,8 @@ def answer_scoped(question, history, request, *, progress, publish, observe, on_
     final_missing = missing_facets([p for p in ordered if p.id in short_ids], profile, query, drugs=drugs,
                                    audience=audience, regimen_roles=roles, question=original) if profile["objectives"] else []
     sufficient = bool(citations) and not final_missing
-    if profile["regimen_requested"] and question_profile.dose_required(profile, question=original, query=query):
+    if (profile["regimen_requested"] and question_profile.dose_required(profile, question=original, query=query)
+            and not question_profile.broad_general_therapy(original, profile)):
         expected = drugs or [""]
         sufficient = sufficient and all((normalize(name), "amount") in admitted for name in expected)
     if "requested_media" in requirements and not any(c.get("media") for c in citations):sufficient=False

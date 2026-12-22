@@ -76,6 +76,20 @@ class CuratedLexiconCoverageTests(SimpleTestCase):
         self.assertIn("دارودرمانی", search_concepts.forms_of(row["forms"]))
 
 
+class ProfileContextEnrichmentTests(SimpleTestCase):
+    def test_lexicon_context_is_merged_when_the_planner_omits_it(self):
+        profile = {"kind": "disease_question", "constraints": [], "medications": []}
+        enriched = persian.enrich_profile(profile, {"contexts": ["pregnancy"], "population": []})
+        self.assertIn("pregnancy", enriched["constraints"])
+        # An existing equivalent qualifier is not duplicated.
+        existing = {"kind": "disease_question", "constraints": ["pregnant women"], "medications": []}
+        merged = persian.enrich_profile(existing, {"contexts": ["pregnancy"], "population": []})
+        self.assertEqual(merged["constraints"], ["pregnant women"])
+        # The context still reaches the vector query.
+        self.assertIn("pregnancy", persian.clinical_query(
+            "type 2 diabetes treatment", {"subjects": []}, {"constraints": ["pregnancy"]}))
+
+
 class NegationTests(SimpleTestCase):
     def test_persian_negation_after_and_before_an_entity(self):
         self.assertTrue(persian.negated("بیمار دیابت ندارد", "دیابت"))

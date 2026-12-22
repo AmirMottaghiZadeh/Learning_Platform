@@ -118,6 +118,10 @@ CONTEXT_SYNONYMS = {
     "renal": ("renal", "kidney", "nephro", "dialysis"),
     "pediatric": ("pediatric", "paediatric", "children", "child", "infant", "neonate", "adolescent"),
     "lactation": ("lactation", "breastfeeding", "nursing"),
+    "liver": ("liver", "hepatic"),
+    "dialysis": ("dialysis", "hemodialysis", "haemodialysis", "peritoneal"),
+    "obesity": ("obesity", "obese", "overweight", "bariatric"),
+    "postpartum": ("postpartum", "postnatal", "after delivery"),
 }
 _CONTEXT_ALIASES = {alias: canonical for canonical, aliases in CONTEXT_SYNONYMS.items() for alias in aliases}
 
@@ -133,6 +137,11 @@ def context_words(text):
     """Scope words plus the source's population synonyms (pregestational/antenatal → pregnancy)."""
     words = scope_words(text)
     return frozenset(words | {_CONTEXT_ALIASES[word] for word in words if word in _CONTEXT_ALIASES})
+
+
+def context_categories(text):
+    """Canonical context categories named in a phrase (pregnancy, renal, …)."""
+    return frozenset(word for word in context_words(text) if word in CONTEXT_SYNONYMS)
 
 
 def therapy_title_fit(title, context):

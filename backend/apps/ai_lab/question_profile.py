@@ -161,6 +161,21 @@ _DOSE_WORD = re.compile(
     r"\bdos(?:e|es|ing|age)\b|\bregimen\b|\btitrat|\broute\b|\bfrequency\b|\bduration\b", re.I)
 
 
+def broad_general_therapy(question, profile):
+    """A general 'what drug therapy is appropriate for this condition'
+    question, without a specific dosing request. Its answer should include
+    documented doses, but a missing dose for an incidental option must not
+    mark the whole answer partial when some dosing evidence is supplied."""
+    if not question or not profile or profile.get("kind") != "disease_question":
+        return False
+    if not ({"treatment", "drug_therapy"} & set(profile.get("objectives") or ())):
+        return False
+    if profile.get("medications"):
+        return False
+    from .lexical import first_line_without_regimen
+    return not (first_line_without_regimen(question) or _DOSE_WORD.search(question))
+
+
 def dose_required(profile, question="", query=""):
     """Whether missing dose evidence should make an answer partial.
 
