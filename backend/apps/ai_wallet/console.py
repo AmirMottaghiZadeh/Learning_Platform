@@ -9,6 +9,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.conf import settings
 from django.utils import timezone
 from django.views.decorators.http import require_POST
+from apps.accounts.loadtest import not_loadtest_q
 from apps.billing.console.views import billing_required, user_label
 from apps.billing.services import record
 from apps.core.exceptions import PlatformAPIError
@@ -46,12 +47,13 @@ def dashboard(request):
     pricing_issue = services.pricing_issue(config)
     query = request.GET.get("q", "").strip()[:150]
     wallets = CreditWallet.objects.select_related("owner").filter(owner__isnull=False)
+    wallets = wallets.filter(not_loadtest_q("owner__username"))
     if query:
         wallets = wallets.filter(Q(owner__username__icontains=query)|Q(owner__email__icontains=query)
             |Q(owner__learner_profile__phone__icontains=query)|Q(owner__learner_profile__display_name__icontains=query))
     packages = CreditPackage.objects.all()
-    usage = CreditReservation.objects.filter(created_at__gte=timezone.now()-timedelta(days=30),
-        input_cost_usd__isnull=False).aggregate(searches=Count("pk"), credits=Sum("charged"),
+    usage = CreditReservation.objects.filter(not_loadtest_q("wallet__owner__username"),
+        created_at__gte=timezone.now()-timedelta(days=30), input_cost_usd__isnull=False).aggregate(searches=Count("pk"), credits=Sum("charged"),
         input_tokens=Sum("prompt_tokens"), output_tokens=Sum("completion_tokens"),
         input_usd=Sum("input_cost_usd"), output_usd=Sum("output_cost_usd"), embedding_usd=Sum("embedding_cost_usd"))
     if usage["searches"]:

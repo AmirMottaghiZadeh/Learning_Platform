@@ -6,6 +6,7 @@ from django.utils import timezone
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
+from apps.accounts.loadtest import is_loadtest_username
 from apps.billing.enforcement import require_feature
 from apps.lessons.data.study_topics import CATEGORIES
 from apps.progress.planning import plan_from_onboarding, save_atc_plan
@@ -57,6 +58,8 @@ class RegisterSerializer(serializers.ModelSerializer):
         attrs["username"] = attrs["username"].strip()
         if not attrs["username"]:
             raise serializers.ValidationError({"name": "نام کاربری نمی‌تواند خالی باشد."})
+        if is_loadtest_username(attrs["username"]):
+            raise serializers.ValidationError({"name": "این نام کاربری رزرو شده است؛ نام دیگری انتخاب کنید."})
         if User.objects.filter(username__iexact=attrs["username"]).exists():
             raise serializers.ValidationError({"name": "این نام کاربری قبلاً ثبت شده است."})
         prospective_user = User(

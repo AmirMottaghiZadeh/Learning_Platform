@@ -19,6 +19,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.timesince import timesince
 from django.views.decorators.http import require_POST
 
+from apps.accounts.loadtest import exclude_loadtest_users, not_loadtest_q
 from apps.accounts.models import SecurityAuditEvent, UserSession
 from apps.accounts.services import record_security_event
 from apps.billing import jalali
@@ -341,8 +342,9 @@ def _profile_pct(user):
 def _tiles(user, now):
     tiles = []
     if access.billing_admin(user):
-        active = UserSession.objects.filter(last_used_at__gte=now - timedelta(days=7)).values("user").distinct().count()
-        joined = User.objects.filter(date_joined__gte=now - timedelta(days=7)).count()
+        active = (UserSession.objects.filter(last_used_at__gte=now - timedelta(days=7))
+                  .filter(not_loadtest_q("user__username")).values("user").distinct().count())
+        joined = exclude_loadtest_users(User.objects.filter(date_joined__gte=now - timedelta(days=7))).count()
         tiles.append({"label": "کاربران", "value": jalali.fa_digits(f"{active:,}").replace(",", "٬"),
                       "sub": f"فعال در ۷ روز · {jalali.fa_digits(joined)} ثبت‌نام تازه", "url": _url("console:users")})
         from apps.billing.models import Order
@@ -519,10 +521,10 @@ def search(request):
         from apps.billing.models import DiscountCode, Plan
 
         latin = q.translate(_LATIN)
-        people = User.objects.filter(
+        people = exclude_loadtest_users(User.objects.filter(
             Q(username__icontains=latin) | Q(email__icontains=latin) | Q(learner_profile__phone__icontains=latin)
             | Q(first_name__icontains=q) | Q(last_name__icontains=q)
-        ).distinct()[:5]
+        )).distinct()[:5]
         out += [{"type": "کاربر", "label": u.get_full_name() or u.get_username(), "url": _url("console:user", u.pk)} for u in people]
         out += [{"type": "پلن", "label": p.name_fa, "url": _url("console:plan_basics", p.pk)}
                 for p in Plan.objects.filter(Q(name_fa__icontains=q) | Q(name_en__icontains=q))[:4]]

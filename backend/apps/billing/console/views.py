@@ -27,6 +27,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from apps.accounts.access import billing_admin, platform_admin
+from apps.accounts.loadtest import exclude_loadtest_users, not_loadtest_q
 from apps.accounts.models import Role, RoleAssignment, UserSession
 from apps.accounts.services import (
     assign_platform_role,
@@ -179,9 +180,10 @@ def _daily_counts(qs, field, days=7):
 
 
 def _people():
-    """Real accounts: guests (made while guest access is on) are left out of
-    the users list, its counts and the export."""
-    return User.objects.filter(guest_account__isnull=True)
+    """Real accounts: guests (made while guest access is on) and Locust
+    load-test accounts are left out of the users list, its counts and the
+    export."""
+    return exclude_loadtest_users(User.objects.filter(guest_account__isnull=True))
 
 
 def _grantable_plans():
@@ -216,9 +218,10 @@ def users(request):
             "selected": str(user.pk) == selected_id,
         })
 
-    subscribed = User.objects.filter(Exists(Entitlement.objects.filter(_active_q(when=now), user=OuterRef("pk"))))
+    people = _people()
+    subscribed = people.filter(Exists(Entitlement.objects.filter(_active_q(when=now), user=OuterRef("pk"))))
     paid = Order.objects.filter(status=Order.STATUS_PAID)
-    expiring = Entitlement.objects.filter(_active_q(when=now), ends_at__lte=now + timedelta(days=7))
+    expiring = Entitlement.objects.filter(_active_q(when=now), ends_at__lte=now + timedelta(days=7), user__in=people)
     week_ago = now - timedelta(days=7)
     kpis = [
         {"label": "مشترک فعال", "value": subscribed.count(), "bars": _sparkline(_daily_counts(paid, "paid_at"))},
@@ -1258,7 +1261,7 @@ def sales(request):
             {"label": "فروش این ماه", "value": revenue, "money": True},
             {"label": "خرید موفق این ماه", "value": count},
             {"label": "میانگین هر خرید", "value": revenue // count if count else 0, "money": True},
-            {"label": "مشترک فعال", "value": User.objects.filter(Exists(Entitlement.objects.filter(_active_q(when=now), user=OuterRef("pk")))).count()},
+            {"label": "مشترک فعال", "value": _people().filter(Exists(Entitlement.objects.filter(_active_q(when=now), user=OuterRef("pk")))).count()},
         ],
         "by_plan": [{**r, "pct": round(100 * (r["total"] or 0) / peak)} for r in by_plan],
         "page": page, "status": status, "statuses": Order.STATUS_CHOICES,

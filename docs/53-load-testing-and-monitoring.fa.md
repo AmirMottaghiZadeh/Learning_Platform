@@ -73,6 +73,14 @@ python manage.py create_loadtest_accounts --count 20
 
 خروجی stdout لیست JSON برای `LOCUST_ACCOUNTS` است و stderr مقدار `AI_LAB_USER_IDS` را چاپ می‌کند. دستور بدون `LOADTEST_FAKE_PROVIDER=True` اجرا نمی‌شود تا اشتباهی حسابِ متصل به provider واقعی ساخته نشود.
 
+بعد از پایان تست، حساب‌ها و کیف‌های اعتبارشان را با این دستور پاک کنید (پیش‌فرض `loadtest_1` تا `loadtest_100` است؛ `--dry-run` فقط فهرست می‌دهد):
+
+```bash
+python manage.py delete_loadtest_accounts --first 1 --last 100
+```
+
+حساب‌های `loadtest_` در فهرست کاربران پنل، خروجی CSV و گزارش اعتبار سرچ هوشمند نمایش داده نمی‌شوند و ثبت‌نام با این پیشوند رزرو شده است.
+
 ### ۴.۳ سرویس بار را بسازید
 در پنل Runflare یک سرویس Docker جدید از همین مخزن با **شاخهٔ `deploy-loadtest`** بسازید. Dockerfile ریشهٔ این شاخه ایمیج سرویس بار است؛ این شاخه را با main merge نکنید (Dockerfile ریشه‌اش با اپ فرق دارد).
 
