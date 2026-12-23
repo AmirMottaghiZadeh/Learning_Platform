@@ -442,12 +442,13 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
             return (-initial, -sim, not is_linked_media, index)
 
         foreground, background = [], []
-        for position, pair in enumerate(passages):
+        for position, passage in enumerate(passages):
             # A paragraph inside the winning hierarchical subtree is core
             # evidence by construction; the background heuristic must not
             # demote it to the tail behind the token budget.
-            chosen_subtree = bool(subtree_ids and pair[1].id in subtree_ids)
-            if _is_background_or_xref(pair[1]) and not chosen_subtree:
+            chosen_subtree = bool(subtree_ids and passage.id in subtree_ids)
+            pair = (position, passage)
+            if _is_background_or_xref(passage) and not chosen_subtree:
                 background.append(pair)
             else:
                 foreground.append(pair)

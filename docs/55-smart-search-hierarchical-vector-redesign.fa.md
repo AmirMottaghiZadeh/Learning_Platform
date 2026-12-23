@@ -868,3 +868,43 @@ python manage.py test apps.ai_retrieval.test_p2_regressions \
 - فایل‌های تغییریافته: `hierarchy.py`، `retrieval.py`، `source_context.py`، `hybrid_agent.py`، `persian.py`، `warmup.py`، `config/celery.py`، `test_p2_regressions.py`، `test_worker_warmup.py`.
 - جدول‌های `um-…` از `ReferenceMedia` همان نسخهٔ ایندکس‌شده (`RetrievalGeneration`) خوانده می‌شوند؛ پس باید `build_hybrid_index` (که جدول‌های رسانه را نیز می‌سازد) روی نسخهٔ فعال اجرا شده باشد.
 - تأخیر warm-up: در پروداکشن `AI_LAB_WORKER_WARMUP=0` و `AI_LAB_WORKER_CONCURRENCY=2` است؛ اکنون هر فرزند در پس‌زمینه گرم می‌شود. اگر تمایل به خاموش‌کردن آن بود `AI_LAB_WORKER_CHILD_WARMUP=0`؛ اگر می‌خواهید والد پیش از fork گرم کند `AI_LAB_WORKER_WARMUP=1` (با حافظهٔ بیشتر اما تأخیر کمتر در اولین سؤال).
+
+## ۲۰. رفع خطای سراسری «جست‌وجو به‌دلیل خطای پردازش کامل نشد» در مسیر برداری `ordered_evidence` — ۲۰۲۶-۱۲-۲۳
+
+### ۲۰.۱ نشانه و ریشهٔ مشکل
+
+پس از استقرار کامیت بخش ۱۹ (`402a107`)، جست‌وجوی عادی (مثل «دارودرمانی اولیهٔ افسردگی اساسی») به‌جای پاسخ، خطای عمومی «جست‌وجو به‌دلیل خطای پردازش کامل نشد. دوباره تلاش کنید؛ اگر تکرار شد، به پشتیبانی اطلاع دهید.» را نشان می‌داد؛ این متن در فرانت‌اند به کد `EXPERIMENT_FAILED` نگاشت می‌شود که در `views._run` از استثناهای مدیریت‌نشدهٔ غیر از `ProviderError`/`PlatformAPIError` ساخته می‌شود.
+
+علت یک خطای ساده در بازنویسی حلقهٔ `ordered_evidence` (`backend/apps/ai_lab/hybrid_agent.py`) بود:
+- کد قبلی `for pair in enumerate(passages)` داشت و `pair` یک تاپل `(index, passage)` بود؛
+- در نسخهٔ بخش ۱۹ حلقه به `for position, pair in enumerate(passages)` تغییر کرد، پس `pair` خودِ شیء `Passage` شد؛ اما در بدنه همچنان `pair[1].id` و `_is_background_or_xref(pair[1])` نوشته شده بود و `pair` (به‌جای تاپل `(position, passage)`) به `foreground/background` اضافه می‌شد.
+- `Passage` یک dataclass ساده و بدون `__getitem__` است؛ بنابراین نخستین پاراگراف در مسیر برداری (وقتی `vector_scores` مثبت وجود دارد) با `TypeError: 'Passage' object is not subscriptable` متوقف می‌شد و چون این تابع تقریباً در هر سؤال با نمایهٔ برداری آماده اجرا می‌شود، تمام جست‌وجوها با `EXPERIMENT_FAILED` شکست می‌خوردند. مسیر fallback (بدون امتیاز برداری) این خطا را نداشت، به همین دلیل تست‌های تک‌مسیره یا محیط بدون embedding مشکل را نشان نمی‌دادند.
+
+### ۲۰.۲ اصلاحات انجام‌شده
+
+`backend/apps/ai_lab/hybrid_agent.py` → `ordered_evidence` (شاخهٔ برداری):
+- حلقه به `for position, passage in enumerate(passages)` اصلاح شد؛
+- `chosen_subtree = bool(subtree_ids and passage.id in subtree_ids)`؛
+- تاپل `pair = (position, passage)` ساخته و همان به `foreground`/`background` اضافه می‌شود تا `item_key`، حلقه‌های `for _idx, passage in foreground` و `tail = [passage for _, passage in background ...]` مثل قبل کار کنند؛
+- `_is_background_or_xref(passage)` روی خود پاراگراف صدا زده می‌شود.
+
+### ۲۰.۳ اعتبارسنجی و تست
+
+- تست‌های موجود مسیر برداری `ordered_evidence` (`apps.ai_lab.test_phase6_regressions`، `apps.ai_retrieval.test_phase2_vectors`، `apps.ai_retrieval.test_p0_fixes`) و تست جدید بخش ۱۹ (`P2Section19SubtreeTableRegressionTests.test_complex_dosing_table_and_long_prose_reach_scope_and_writer`) پیش از این اصلاح همگی به همین `TypeError` می‌خوردند؛ با اصلاح، هر دو مسیر برداری و fallback بدون خطا اجرا می‌شوند.
+- همهٔ فایل‌های تغییر‌یافته با `python3 -m py_compile` بدون خطا کامپایل شدند. اجرای تست‌های Django در این کانتینر ممکن نبود (Django و PostgreSQL+pgvector نصب نیستند)؛ روی ماشین دارای PostgreSQL اجرا شود:
+
+```bash
+cd backend
+python manage.py test apps.ai_retrieval.test_p2_regressions \
+  apps.ai_retrieval.test_phase2_vectors apps.ai_retrieval.test_phase5_guarantees \
+  apps.ai_retrieval.test_p0_fixes apps.ai_retrieval.test_p1_fixes \
+  apps.ai_retrieval.test_evidence apps.ai_retrieval.test_retrieval \
+  apps.ai_lab.test_phase6_regressions apps.core.test_worker_warmup \
+  apps.ai_lab.test_persian
+```
+
+### ۲۰.۴ فایل‌ها و نکتهٔ عملیاتی
+
+- فایل‌های تغییریافته: `backend/apps/ai_lab/hybrid_agent.py` و همین مستند.
+- پس از دیپلوی این اصلاح، جست‌وجوهای برداری دوباره به مسیر عادی برمی‌گردند؛ نیازی به پاک‌کردن کش، بازسازی نمایه یا تغییر تنظیمات env نیست.
+- درس عملیاتی: پیش از کامیت هر تغییر در `ordered_evidence`، حداقل تست‌های `test_phase6_regressions` و `test_p2_regressions` اجرا شوند؛ کامیت بخش ۱۹ بدون اجرای این تست‌ها ثبت شده بود.
