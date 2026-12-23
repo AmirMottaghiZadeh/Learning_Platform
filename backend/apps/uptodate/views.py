@@ -10,7 +10,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.core.exceptions import PlatformAPIError
-from apps.billing.enforcement import require_feature
+from apps.billing.enforcement import feature_details, require_feature
 
 from . import services
 from .search_extraction import extract_article
@@ -120,7 +120,12 @@ class SearchMetadataView(APIView):
         if not build_matches_dataset(build, "uptodate"):
             raise ValidationError("A valid UpToDate package build is required.")
         if not offline_services.is_entitled(request.user, "uptodate"):
-            raise PlatformAPIError("Offline access requires a paid plan.", code="PREMIUM_REQUIRED", status_code=402)
+            raise PlatformAPIError(
+                "Offline access requires a paid plan.",
+                code="PREMIUM_REQUIRED",
+                status_code=402,
+                details=feature_details(request.user, "uptodate"),
+            )
         _require_available()
         version = services.snapshot_version()
         if request.query_params.get("version", "") != version or not build.startswith(f"uptodate-{version or 'v'}-"):

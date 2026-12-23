@@ -12,8 +12,25 @@ from apps.lessons.data.study_topics import STUDY_TOPICS
 
 from . import config, services
 from .catalog import SCOPE_ATC_PREFIX, SCOPE_TOPIC_CATEGORY
+from .models import Feature
 
 _TOPIC_CATEGORY = {t["key"]: t["category"] for t in STUDY_TOPICS}
+
+
+def feature_details(user, key):
+    """The extra facts the app shows in its plan-limit box: the feature's
+    name, unit and whether the learner already holds a paid subscription
+    (so the box can say subscribe vs renew/upgrade). Works for built-in,
+    content and custom features alike; unknown keys keep just the key."""
+    row = Feature.objects.filter(key=key).values("name_fa", "name_en", "unit_fa").first() or {}
+    active = any(not ent.plan.is_free for ent in services.active_entitlements(user))
+    return {
+        "feature": key,
+        "feature_name_fa": row.get("name_fa") or "",
+        "feature_name_en": row.get("name_en") or "",
+        "unit_fa": row.get("unit_fa") or "",
+        "subscription_active": active,
+    }
 
 
 def _applies(request):
@@ -48,18 +65,20 @@ def require_feature(request, key, *, item=None, consume=False):
                 memo[(key, item)] = access
     if access.allowed:
         return
+    details = feature_details(request.user, key)
     if access.reason == "quota":
+        details.update({"limit": access.limit, "period": access.period, "used": access.used})
         raise PlatformAPIError(
             "You have used this feature's allowance for now.",
             code="QUOTA_EXCEEDED",
             status_code=402,
-            details={"feature": key, "limit": access.limit, "period": access.period, "used": access.used},
+            details=details,
         )
     raise PlatformAPIError(
         "Your plan does not include this feature.",
         code="PREMIUM_REQUIRED",
         status_code=402,
-        details={"feature": key},
+        details=details,
     )
 
 
@@ -68,11 +87,13 @@ def _require_content(request, scope_type, value):
         return
     fences = services.content_lock(request.user, scope_type, value)
     if fences:
+        details = feature_details(request.user, fences[0].key)
+        details["features"] = [f.key for f in fences]
         raise PlatformAPIError(
             "This content is part of a plan you do not have.",
             code="PREMIUM_REQUIRED",
             status_code=402,
-            details={"feature": fences[0].key, "features": [f.key for f in fences]},
+            details=details,
         )
 
 

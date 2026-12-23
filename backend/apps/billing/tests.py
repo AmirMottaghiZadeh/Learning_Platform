@@ -558,7 +558,13 @@ class EnforcementTests(TestCase):
         narrow_free_plan("lessons")
         res = self.client.get("/api/v1/me/statistics/")
         self.assertEqual(res.status_code, 402)
-        self.assertEqual(res.json()["code"], "PREMIUM_REQUIRED")
+        body = res.json()
+        self.assertEqual(body["code"], "PREMIUM_REQUIRED")
+        details = body["details"]
+        self.assertEqual(details["feature"], "stats")
+        self.assertEqual(details["feature_name_fa"], "آمار و برنامه‌ریزی مطالعه")
+        self.assertEqual(details["feature_name_en"], "Statistics and study planning")
+        self.assertFalse(details["subscription_active"])
 
     def test_staff_are_never_locked(self):
         narrow_free_plan()
@@ -582,4 +588,45 @@ class EnforcementTests(TestCase):
         self.assertEqual(self.client.get("/api/v1/calculators/calc-0/").status_code, 200)
         res = self.client.get("/api/v1/calculators/calc-1/")
         self.assertEqual(res.status_code, 402)
-        self.assertEqual(res.json()["code"], "QUOTA_EXCEEDED")
+        body = res.json()
+        self.assertEqual(body["code"], "QUOTA_EXCEEDED")
+        details = body["details"]
+        self.assertEqual(details["feature"], "calculators")
+        self.assertEqual(details["feature_name_fa"], "ماشین‌حساب‌های بالینی")
+        self.assertEqual((details["limit"], details["used"], details["period"]), (1, 1, "day"))
+        self.assertFalse(details["subscription_active"])
+
+    def test_quota_details_flag_an_active_paid_subscription(self):
+        from apps.calculators.models import Calculator
+
+        narrow_free_plan("calculators")
+        PlanFeature.objects.filter(plan__is_free=True).update(limit=1, period="day")
+        plan = make_plan("clinical", [("calculators", 1, "day")])
+        services.grant(self.user, plan, days=30, source=Entitlement.SOURCE_ADMIN)
+        for i in range(2):
+            Calculator.objects.create(uid=f"p{i}", calculator_id=str(i), slug=f"pcalc-{i}", name=f"PaidCalc {i}")
+        self.assertEqual(self.client.get("/api/v1/calculators/pcalc-0/").status_code, 200)
+        res = self.client.get("/api/v1/calculators/pcalc-1/")
+        self.assertEqual(res.status_code, 402)
+        self.assertTrue(res.json()["details"]["subscription_active"])
+
+    def test_content_fence_names_the_fencing_feature(self):
+        from types import SimpleNamespace
+
+        from apps.billing.catalog import SCOPE_TOPIC_CATEGORY
+        from apps.billing.enforcement import _require_content
+        from apps.core.exceptions import PlatformAPIError
+
+        Feature.objects.create(
+            key="cardio_lessons", name_fa="درس‌نامه‌های قلب", name_en="Cardiology lessons",
+            kind=Feature.KIND_CONTENT, scope_type=SCOPE_TOPIC_CATEGORY, scope_value="cardiology",
+        )
+        narrow_free_plan("lessons")
+        with self.assertRaises(PlatformAPIError) as caught:
+            _require_content(SimpleNamespace(user=self.user), SCOPE_TOPIC_CATEGORY, "cardiology")
+        exc = caught.exception
+        self.assertEqual((exc.code, exc.status_code), ("PREMIUM_REQUIRED", 402))
+        self.assertEqual(exc.details["feature"], "cardio_lessons")
+        self.assertEqual(exc.details["feature_name_fa"], "درس‌نامه‌های قلب")
+        self.assertEqual(exc.details["features"], ["cardio_lessons"])
+        self.assertFalse(exc.details["subscription_active"])

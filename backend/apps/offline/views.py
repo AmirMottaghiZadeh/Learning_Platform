@@ -10,6 +10,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.billing.enforcement import feature_details
 from apps.core.exceptions import PlatformAPIError
 
 from . import services, storage
@@ -35,11 +36,13 @@ def _dataset(value):
 
 def _require_entitled(request, dataset):
     if not services.is_entitled(request.user, dataset):
+        details = feature_details(request.user, services.FEATURE_FOR[dataset])
+        details["reason"] = "offline_paid_plan"
         raise PlatformAPIError(
             "Offline download needs a paid plan that includes this reference.",
             code="PREMIUM_REQUIRED",
             status_code=402,
-            details={"feature": services.FEATURE_FOR[dataset], "reason": "offline_paid_plan"},
+            details=details,
         )
 
 

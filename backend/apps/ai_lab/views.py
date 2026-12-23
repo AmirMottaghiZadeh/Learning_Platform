@@ -278,7 +278,7 @@ def _run(job_id, user, payload, slot, *, durable=False):
         }})
     except PlatformAPIError as exc:
         telemetry.log_failure(job_id, exc, stage=last_stage)
-        finish({"status": "failed", "error": {"code": exc.code}})
+        finish({"status": "failed", "error": {"code": exc.code, "details": exc.details}})
     except Exception as exc:
         telemetry.log_failure(job_id, exc, stage=last_stage)
         finish({"status": "failed", "error": {"code": "EXPERIMENT_FAILED"}})

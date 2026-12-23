@@ -99,6 +99,7 @@ class DurableSearchTests(TestCase):
         result = jobs.read(identifier, learner.pk)
         self.assertEqual(result["status"], "failed")
         self.assertEqual(result["error"]["code"], "PREMIUM_REQUIRED")
+        self.assertEqual(result["error"]["details"]["feature"], "smart_search")
         reservation = CreditReservation.objects.get(pk=identifier)
         self.assertEqual(reservation.charged, 0)
         self.assertEqual(reservation.status, "settled")
