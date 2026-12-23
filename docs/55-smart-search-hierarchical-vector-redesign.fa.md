@@ -799,3 +799,72 @@ flowchart TD
 ### ۱۸.۵ نکتهٔ عملیاتی
 
 - این تغییر مستقل از env است؛ برای فعال شدن کافی است کد پروداکشن دیپلوی شود. مقدار `AI_LAB_SOURCE_CONTEXT_DOSE_DRUGS=8` برای وارد کردن دو مونوگراف خط اول و چند گزینهٔ دیگر کافی است، اما اگر در پاسخ‌های عملی سقف ۸ باز هم با فهرست جایگزین‌ها پر شد، می‌توان آن را به ۱۲ تا ۱۶ افزایش داد.
+
+## ۱۹. رسیدن کامل زیردرختِ انتخاب‌شده و جدول‌های دوز به اسکوپ و مدل + حذف تأخیر اولیهٔ warm-up — ۲۰۲۶-۱۲-۲۳
+
+### ۱۹.۱ نشانه و ریشهٔ مشکل
+
+در مثال «دارودرمانی اولیهٔ افسردگی اساسی» مقاله، موضوع و داروها درست انتخاب می‌شدند، اما پاسخ می‌گفت «دوزهای معمول شروع در متنِ جدول ارجاع‌شده آمده‌اند، اما در شواهد بازیابی‌شده مقدارهای آن جدول موجود نیست». سه علت ساختاری پیدا شد:
+
+1. **جدول‌های پیچیده و بلوک‌های بلند اصلاً وارد بازیابی نمی‌شدند.** در `document.py` بلاک‌هایی که جدول دارای rowspan/colspan یا متنِ بیش از ۶۰۰۰ نویسه دارند به‌ترتیب با `exclusion_reason="complex_table"` و `"too_long"` و `retrieval_number=None` ذخیره می‌شوند. `hierarchy.select_section_subtrees` فقط `retrieval_number__isnull=False` (و `too_short` فقط در بخش‌های دوز) را برمی‌گرداند؛ `chunking` هم بلاک‌های بدون شمارهٔ بازیابی را رد می‌کند. نتیجه: جدول دوزِ زیرِ تیتر درست، حتی وقتی آن تیتر انتخاب شده بود، هرگز به اسکوپ نمی‌رسید. `retrieval._article_section_rows` و `source_context` هم همان فیلتر را داشتند.
+2. **متن کامل جدول (`ReferenceMedia` با `kind="table"` و کلید `um-…`) به زیردرخت متصل نبود.** جدول پیچیده هم به‌صورت ردیف‌های `complex_table` (بدون سرستون) و هم به‌صورت یک رکورد رسانه‌ای کامل ذخیره می‌شود؛ فقط ردیف‌ها در scope می‌آمدند و سرستون‌ها/سلول‌های ادغام‌شده در `evidence_text` جدول باقی می‌ماند.
+3. **پاراگراف‌های زیردرختِ برنده در `ordered_evidence` به انتهای صف یا پشت سقف توکن می‌رفتند.** در مسیر برداری، اولویت پیش‌فرض بر اساس کساینوس و سپس تقسیم نوبتی بین مقاله‌ها بود؛ پاراگراف‌های تازه‌واردِ زیردرخت (بدون امتیاز کساینوس) می‌توانستند پشت پاراگراف‌های پرشمار و پرمتیاز یک مونوگراف بیفتند و در برش بودجهٔ `_admit_evidence` حذف شوند. علاوه بر این، اگر یک پاراگراف زیردرخت با الگوی «پس‌زمینه/ارجاع» تطبیق می‌خورد، جریمه می‌گرفت.
+
+### ۱۹.۲ اصلاحات انجام‌شده
+
+`backend/apps/ai_retrieval/hierarchy.py`:
+- `select_section_subtrees` اکنون علاوه بر پاراگراف‌های شماره‌دار، ردیف‌های `complex_table` و `too_long` همان بخش‌های انتخاب‌شده را هم برمی‌گرداند (به‌همراه `too_short` در بخش‌های دوز). چون انتخاب بخش بر اساس امتیاز سلسله‌مراتبی انجام شده، این ردیف‌ها متن اصلی همان زیرتیترِ برنده‌اند.
+
+`backend/apps/ai_retrieval/retrieval.py`:
+- ثابت `RETRIEVABLE_EXCLUSIONS_Q` برای پذیرش `too_short`، `complex_table` و `too_long` در کنار `retrieval_number__isnull=False`؛ به‌کار رفته در `usable`، بازنویسی نهایی و `_article_section_rows`.
+- متد `subtree_tables(subtree_rows)` برای پیوست‌دادن متن کامل جدول‌های `ReferenceMedia` (`kind="table"` با کلید `um-`) متعلق به مقاله‌های زیردرخت:
+  - اگر متن/اثرانگشت ردیف‌های `complex_table` با `evidence_text` جدول هم‌پوشانی معنادار داشته باشد امتیاز بالاتر (۲)؛
+  - وگرنه اگر عنوان/کپشن جدول سرتیتر بخش انتخاب‌شده را داشته باشد امتیاز (۱)؛
+  - دسترسی `uptodate` برای هر جدول جدا بررسی می‌شود و رد سهمیه با `_note_denial` ثبت می‌شود؛ سقف پیش‌فرض ۴ جدول.
+- شناسه‌های ردیف‌ها و جدول‌های زیردرخت در audit جست‌وجو ثبت می‌شوند: `subtree_passage_ids` و `subtree_table_ids`.
+- خروجی `passages` شامل جدول‌ها و ردیف‌های زیردرخت است تا به مراحل بعدی (source_context، focus و writer) برسند.
+
+`backend/apps/ai_retrieval/source_context.py`:
+- پذیرش `complex_table`/`too_long` در `retrievable`، `branch_rows`، `monograph_dose_rows`، جدول‌های ایندکس‌شده و `linked_article` (در کنار `too_short` جایی که بود).
+
+`backend/apps/ai_lab/hybrid_agent.py`:
+- `ordered_evidence` پارامتر `subtree_ids` گرفت. مسیر برداری:
+  - پاراگراف زیردرخت برنده حتی اگر با الگوی پس‌زمینه/ارجاع تطبیق کند از `background` خارج و در `foreground` می‌ماند؛
+  - پس از تضمین‌های صریح نقش‌ها (نیازمندی/رژیم/محدودیت) و پیش از بقیهٔ شواهد و صف نوبتی، همهٔ پاراگراف‌ها و جدول‌های زیردرخت قرار می‌گیرند: ترتیب نهایی `[guaranteed, subtree_passages, interleaved, tail]`؛
+  - در مسیر fallback (بدون امتیاز برداری) هم زیردرخت نخست رتبه‌بندی می‌شود.
+- `_answer_agent_loop` مجموعهٔ `subtree_passage_ids ∪ subtree_table_ids` را از audit به `ordered_evidence` می‌دهد.
+
+`backend/apps/ai_lab/persian.py`:
+- قفل بین‌پروسه‌ای `_cache_build_lock` با `fcntl.flock` روی فایل قفل در temp: وقتی چند فرزند worker هم‌زمان با کش سرد بیدار می‌شوند، فقط یکی واژه‌نامه را می‌سازد و بقیه منتظر می‌مانند و سپس pickle آماده را بارگذاری می‌کنند (جلوگیری از چند برابر شدن ساخت ~۲۳ ثانیه‌ای و حافظهٔ ~۱۱۱ مگابایتی).
+
+`backend/apps/ai_lab/warmup.py` و `backend/config/celery.py`:
+- `warm_worker(close_shared=True)` پارامتر گرفت؛ در نخ پس‌زمینهٔ فرزند، اتصال‌های UpToDate سراسری پردازه بسته نمی‌شوند (چون ممکن است هم‌زمان درخواست دیگری در جریان باشد).
+- `warm_worker_in_background()` گرم‌سازی را در نخ daemon فرزند شروع می‌کند.
+- سیگنال `worker_process_init` → `_warm_search_worker_child`: اگر والد گرم‌سازی نکرده باشد (`AI_LAB_WORKER_WARMUP=0` یا هم‌زمانی بالاتر از سقف)، هر فرزندِ نقش‌های `ai-search-worker`/`web-with-ai-worker` (یا نقش خالی) بلافاصله پس از fork گرم‌سازی را در پس‌زمینه آغاز می‌کند؛ `_PARENT_WARMED` فقط وقتی ست می‌شود که گرم‌سازی والد واقعاً موفق باشد. متغیر جدید `AI_LAB_WORKER_CHILD_WARMUP` (پیش‌فرض `auto`، مقدار `0` خاموش) و همان سقف `AI_LAB_WORKER_WARMUP_MAX_CONCURRENCY` برای جلوگیری از تکثیر حافظه در استخرهای پرتعداد.
+- نتیجه: هزینهٔ ~۲۰ ثانیه‌ای واژه‌نامه/کش‌ها از مسیر «اولین سؤال» به زمان بیکاری فرزند منتقل می‌شود؛ سؤالی که زودتر برسد پشت همان قفل منتظر می‌ماند، نه اینکه چند بار بسازد.
+
+### ۱۹.۳ تست‌ها
+
+- `backend/apps/ai_retrieval/test_p2_regressions.py` → کلاس `P2Section19SubtreeTableRegressionTests`:
+  - فیکسچر مقالهٔ افسردگی با outline واقعی (Choosing an antidepressant → Initial therapy → Dosing)، جدول دوز دارای `rowspan` و متن بلند >۶۰۰۰ نویسه؛
+  - assert می‌کند ردیف‌های `complex_table` و `too_long` با `retrieval_number=None` وجود دارند و وارد `subtree_passage_ids` می‌شوند؛ جدول `ReferenceMedia` در `subtree_table_ids` است و متن کاملش («50 mg once daily»، «20 mg once daily») در passages حاضر است؛
+  - در `ordered_evidence` همهٔ ردیف‌های جدول، جدول کامل و متن بلند جلوتر از پاراگراف‌های مونوگراف با کساینوس بالاتر قرار می‌گیرند؛
+  - `_article_section_rows` و `SourceContext.retrievable` هر دو ردیف‌های `complex_table` و `too_long` را می‌پذیرند.
+- `backend/apps/core/test_worker_warmup.py` → سه تست: گرم‌سازی پس‌زمینهٔ فرزند وقتی والد نکرده؛ تکرارنکردن وقتی والد کرده؛ نادیده‌گرفتن استخر با هم‌زمانی بالا.
+
+اعتبارسنجی: همهٔ فایل‌های تغییریافته با `python3 -m py_compile` بدون خطا کامپایل شدند. اجرای تست‌های Django در این کانتینر ممکن نبود (Django و PostgreSQL+pgvector نصب نیستند)؛ باید روی ماشین دارای PostgreSQL اجرا شود:
+
+```bash
+cd backend
+python manage.py test apps.ai_retrieval.test_p2_regressions \
+  apps.ai_retrieval.test_phase6_regressions apps.ai_retrieval.test_phase5_guarantees \
+  apps.ai_retrieval.test_p0_fixes apps.ai_retrieval.test_p1_fixes \
+  apps.ai_retrieval.test_evidence apps.ai_retrieval.test_retrieval \
+  apps.core.test_worker_warmup apps.ai_lab.test_persian
+```
+
+### ۱۹.۴ فایل‌ها و نکتهٔ عملیاتی
+
+- فایل‌های تغییریافته: `hierarchy.py`، `retrieval.py`، `source_context.py`، `hybrid_agent.py`، `persian.py`، `warmup.py`، `config/celery.py`، `test_p2_regressions.py`، `test_worker_warmup.py`.
+- جدول‌های `um-…` از `ReferenceMedia` همان نسخهٔ ایندکس‌شده (`RetrievalGeneration`) خوانده می‌شوند؛ پس باید `build_hybrid_index` (که جدول‌های رسانه را نیز می‌سازد) روی نسخهٔ فعال اجرا شده باشد.
+- تأخیر warm-up: در پروداکشن `AI_LAB_WORKER_WARMUP=0` و `AI_LAB_WORKER_CONCURRENCY=2` است؛ اکنون هر فرزند در پس‌زمینه گرم می‌شود. اگر تمایل به خاموش‌کردن آن بود `AI_LAB_WORKER_CHILD_WARMUP=0`؛ اگر می‌خواهید والد پیش از fork گرم کند `AI_LAB_WORKER_WARMUP=1` (با حافظهٔ بیشتر اما تأخیر کمتر در اولین سؤال).
