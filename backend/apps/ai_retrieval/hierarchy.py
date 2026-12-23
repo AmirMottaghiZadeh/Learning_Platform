@@ -1,11 +1,18 @@
 """Hierarchical article -> section subtree -> full paragraph retrieval.
 
-First rank articles by title relevance (without raw title length beating a
-primary management chapter), then score each article's real section tree
-(article title -> section -> subsection -> sub-subsection -> deeper levels)
-using both heading relevance and the scores of chunks inside each subtree.
-Winning section subtrees are scoped in full (all nested descendants and
-eligible paragraphs), never sliced to the first N chunks by ordinal.
+The selection order is strictly top-down and never starts from chunks:
+
+1. Rank articles by title relevance (without raw title length beating a
+   primary management chapter).
+2. Inside each article, score every real section node (article title ->
+   section -> subsection -> sub-subsection -> deeper levels) by its own
+   heading/path relevance. Chunk scores are only a tiny tiebreak, never an
+   early gate or a dominant term.
+3. Select every matching heading at every level (no ancestor flattening and no
+   per-article/total subtree cap) and expand each selected node to its full
+   subtree.
+4. Load ALL paragraphs of the selected sections (all exclusion reasons except
+   navigation rows) without ordinal caps or chunk pre-selection.
 """
 from collections import defaultdict
 import re
@@ -81,11 +88,17 @@ DOSING_HIGH_PRIORITY = re.compile(
     r"initial|first[-\s]line|choosing|selection|monotherapy|"
     r"antiseizure|antiepileptic|antidepressants?|ssris?|snris?)\b", re.I)
 SUBTREE_DOSING_PATH = re.compile(r"\bdos(?:e|es|ing|age)\b(?!\s+forms?)", re.I)
-# Article-title relevance contributes enough to keep the primary chapter ahead
-# without burying a direct section match (raised from 0.35 in P1).
-ARTICLE_SCORE_WEIGHT = 0.60
-SUBTREE_FLOOR_RATIO = 0.30
-SUBTREE_FLOOR_MIN = 3.0
+# Section selection is heading-first. Article title relevance orders the
+# articles themselves (``rank_articles``) and is never added as an
+# article-wide constant to every section: that constant used to hide missing
+# sub-heading matches and let an unrelated article's generic section score
+# like a specific one. A chunk score is only a bounded tiebreak.
+CHUNK_TIEBREAK_WEIGHT = 0.25
+SECTION_DIRECT_MIN = 4.0
+# Deprecated compatibility names (no longer used to flatten or prune sections).
+ARTICLE_SCORE_WEIGHT = 0.0
+SUBTREE_FLOOR_RATIO = 0.0
+SUBTREE_FLOOR_MIN = 0.0
 # Words that may follow a qualifier without naming another disease.
 QUALIFIER_FILLER = frozenset({
     "mild", "moderate", "severe", "chronic", "acute", "adult", "adults",
@@ -360,14 +373,17 @@ def score_article_sections(article, sections, query, *, context, chunks=(),
                            chunk_scores=None, paragraphs_to_section=None,
                            profile=None, audience="general", lookup_kind="topic",
                            intent="general"):
-    """Score every section node of an article together with its subtree chunks."""
+    """Score every section node of an article from its own heading and path.
+
+    Returns ``(scored, by_id, children)`` where ``scored`` contains every
+    section sorted by direct heading relevance. Chunk scores contribute only a
+    bounded tiebreak (``CHUNK_TIEBREAK_WEIGHT``); ancestors are not boosted by
+    their children, so a specific sub-heading is never masked by a generic
+    parent and a low-relevance branch is never pulled in by a chunk hit.
+    """
     if not sections:
         return [], {}, {}
     by_id, children, _roots = build_section_tree(sections)
-    article_score = article_title_score(
-        article.title, query, context=context, profile=profile,
-        audience=audience, lookup_kind=lookup_kind, intent=intent,
-    )
     therapy_intent = (intent in {"treatment", "drug_therapy", "dose", "renal_dose"}
                       or lexical.regimen_evidence(profile))
     primary_conditions, modifier_conditions = _weighted_conditions(profile)
@@ -425,37 +441,18 @@ def score_article_sections(article, sections, query, *, context, chunks=(),
                 score += 10.0
             elif DOSING_SECTION.search(path_text):
                 score += 6.0
-        # Incorporate actual chunk scores from inside this section.
+        # Chunk evidence is a tiebreak only: it must never dominate a heading
+        # match or lift an unrelated section above a matching sub-heading.
         c_scores = section_chunk_map.get(section.pk)
         if c_scores:
-            top = sorted(c_scores, reverse=True)
-            best = top[0]
-            top_avg = sum(top[:3]) / min(3, len(top))
-            # Scale normalized/RRF scores cleanly onto the section score axis.
-            score += 20.0 * best + 10.0 * top_avg
+            score += CHUNK_TIEBREAK_WEIGHT * min(1.0, max(c_scores))
         direct_scores[section.pk] = score
 
-    # Bubble subtree chunk/child strength upward so a parent section (e.g.
-    # "Pharmacotherapy") reflects strong dosing/insulin subsections beneath it.
-    subtree_scores = {}
-    for section in sections:
-        desc = _descendant_ids(section.pk, children)
-        own = direct_scores.get(section.pk, 0.0)
-        if own <= -50.0:
-            subtree_scores[section.pk] = own
-            continue
-        best_child = max((direct_scores.get(cid, 0.0) for cid in desc[1:]), default=0.0)
-        # Prefer a focused subsection when its own heading is at least as
-        # strong as the ancestor; let an ancestor win only when multiple
-        # strong subsections live directly under it.
-        strong_children = sum(1 for cid in children.get(section.pk, ()) if direct_scores.get(cid, 0.0) >= 8.0)
-        combined = own + 0.35 * max(0.0, best_child) + (4.0 if strong_children >= 2 else 0.0)
-        # Add attenuated article title relevance so primary articles outrank
-        # tangential ones without burying a direct section match.
-        subtree_scores[section.pk] = combined + ARTICLE_SCORE_WEIGHT * article_score
-
+    # No subtree bubbling and no article-wide constant: every section keeps
+    # exactly the relevance of its own heading/path. Selection walks the tree
+    # from the title-ranked article down and takes every matching node.
     ranked = sorted(
-        ((subtree_scores[s.pk], s.ordinal, s.pk) for s in sections if subtree_scores[s.pk] > 0),
+        ((direct_scores[s.pk], s.ordinal, s.pk) for s in sections),
         key=lambda item: (-item[0], item[1]),
     )
     return [(score, sid) for score, _ord, sid in ranked], by_id, children
@@ -489,14 +486,20 @@ def is_excluded_article_title(title, query="", profile=None, *, audience="genera
 def select_section_subtrees(generation_id, articles, query, *, context,
                             chunks=(), chunk_scores=None, profile=None,
                             audience="general", lookup_kind="topic", intent="general",
-                            max_subtrees_per_article=6, max_total_subtrees=24,
+                            max_subtrees_per_article=0, max_total_subtrees=0,
                             exclude_paragraph_ids=()):
-    """Select winning section subtrees across the top articles and load ALL their paragraphs.
+    """Select every matching section heading across the top articles and load ALL paragraphs.
 
-    Returns ``(rows, audit)`` where ``rows`` are ``ReferenceParagraph`` instances
-    (with ``article`` and ``section`` selected), ordered by article priority and
-    source order ``(section.ordinal, ordinal)``. No arbitrary "first 8 chunks"
-    cap is applied inside a winning section subtree.
+    Selection is strictly title -> section -> subsection -> ... : articles are
+    ordered by clinical title relevance, each matching heading at any depth is
+    selected directly from its own heading score (no ancestor flattening, no
+    score floor, and no implicit per-article/total cap; ``0`` means unlimited for
+    compatibility with callers that still pass an explicit positive cap), and
+    every selected node is expanded to its full subtree. Returns ``(rows,
+    audit)`` where ``rows`` are ``ReferenceParagraph`` instances ordered by
+    article priority and source order. Every paragraph of a selected section
+    enters scope (all exclusion reasons except ``navigation``), including short
+    dose labels, complex tables and long prose.
     """
     if not articles:
         return [], {"enabled": True, "articles": 0, "subtrees": 0, "paragraphs": 0, "selected": []}
@@ -524,6 +527,25 @@ def select_section_subtrees(generation_id, articles, query, *, context,
         audience=audience, lookup_kind=lookup_kind, intent=intent,
         limit=len(filtered_articles),
     )
+    # Title relevance gates article participation: an article whose title does
+    # not match the question's condition/context at all (for example a drug
+    # monograph pulled in only by a chunk cosine hit) must not inject its own
+    # headings into the scope. If no title scores positively, keep the single
+    # best title-ranked article so the question still has a starting chapter.
+    concepts = _requested_stems(query, profile)
+    title_scores = {
+        article.source_id: article_title_score(
+            article.title, query, context=context, profile=profile,
+            audience=audience, lookup_kind=lookup_kind, intent=intent, concepts=concepts,
+        )
+        for article in ranked_articles
+    }
+    relevant_articles = [
+        article for article in ranked_articles if title_scores.get(article.source_id, 0.0) > 0
+    ]
+    if not relevant_articles and ranked_articles:
+        relevant_articles = ranked_articles[:1]
+    ranked_articles = relevant_articles
     # Index chunks per article once so we never re-scan unrelated articles.
     chunks_by_article = defaultdict(list)
     chunk_block_ids = set()
@@ -542,12 +564,10 @@ def select_section_subtrees(generation_id, articles, query, *, context,
     for section in ReferenceSection.objects.filter(article_id__in=article_pks).order_by("article_id", "ordinal"):
         all_sections[section.article_id].append(section)
 
-    therapy_intent = (intent in {"treatment", "drug_therapy", "dose", "renal_dose"}
-                      or lexical.regimen_evidence(profile))
     chosen_entries = []
     article_choices = []
     article_trees = {}
-    for article in ranked_articles:
+    for article_index, article in enumerate(ranked_articles):
         sections = all_sections.get(article.pk, [])
         if not sections:
             continue
@@ -559,44 +579,51 @@ def select_section_subtrees(generation_id, articles, query, *, context,
             profile=profile, audience=audience,
             lookup_kind=lookup_kind, intent=intent,
         )
-        if not scored:
-            continue
-        # Only take genuinely relevant subtrees (above threshold vs article's best).
-        top_score = scored[0][0]
-        floor = max(SUBTREE_FLOOR_MIN, top_score * SUBTREE_FLOOR_RATIO)
-        eligible = [(score, sid) for score, sid in scored if score >= floor]
-        non_overlapping = _prune_covered_roots(eligible, children)[:max(1, max_subtrees_per_article)]
-        if not non_overlapping:
-            # Keep the article's best positive subtree as its fallback; the
-            # per-top-article guarantee below decides whether it enters the
-            # final set instead of letting one article fill every slot.
-            best_score, best_sid = scored[0]
-            if best_score <= 0:
-                continue
-            non_overlapping = [(best_score, best_sid)]
         article_trees[article.pk] = (article, sections, by_id, children)
-        article_choices.append((article.pk, non_overlapping))
+        # Every matching heading is selected at its own level: a sub-heading,
+        # sub-sub-heading or deeper section is never replaced by its generic
+        # ancestor and never dropped by a relative score floor.
+        matching = [(score, sid) for score, sid in scored if score >= SECTION_DIRECT_MIN]
+        if not matching and article_index == 0:
+            # The highest title-ranked article is the answer chapter. When its
+            # headings do not repeat the query wording, keep its best heading
+            # (or its first section) as the starting scope.
+            matching = [scored[0]] if scored else [(0.0, sections[0].pk)]
+        if not matching:
+            continue
+        if max_subtrees_per_article and int(max_subtrees_per_article) > 0:
+            matching = matching[:int(max_subtrees_per_article)]
+        article_choices.append((article.pk, matching))
 
-    # Guarantee at least one subtree for each top-ranked article (up to half of
-    # the global cap), then fill the rest by subtree score. Ranked order is the
-    # title-relevance order returned by rank_articles.
-    chosen_entries = []
+    # Unlimited by default: every relevant subtree selected above is kept. An
+    # explicit positive total cap (legacy callers/tests) still guarantees a
+    # representative subtree for the top-ranked articles first.
+    article_order = {article.pk: idx for idx, article in enumerate(ranked_articles)}
     used = set()
-    guarantee_slots = max(1, max(1, max_total_subtrees) // 2)
-    for article_pk, choices in article_choices[:guarantee_slots]:
-        score, sid = choices[0]
-        chosen_entries.append((score, article_pk, sid))
-        used.add((article_pk, sid))
-    remaining = []
-    for article_pk, choices in article_choices:
-        for score, sid in choices:
-            if (article_pk, sid) not in used:
-                remaining.append((score, article_pk, sid))
-    remaining.sort(key=lambda item: -item[0])
-    capacity = max(1, max_total_subtrees) - len(chosen_entries)
-    if capacity > 0:
-        chosen_entries.extend(remaining[:capacity])
-    chosen_entries.sort(key=lambda item: -item[0])
+    total_cap = int(max_total_subtrees or 0)
+    if total_cap > 0:
+        guarantee_slots = max(1, total_cap // 2)
+        for article_pk, choices in article_choices[:guarantee_slots]:
+            score, sid = choices[0]
+            chosen_entries.append((score, article_pk, sid))
+            used.add((article_pk, sid))
+        remaining = []
+        for article_pk, choices in article_choices:
+            for score, sid in choices:
+                if (article_pk, sid) not in used:
+                    remaining.append((article_order.get(article_pk, 999), -score, sid, article_pk, score))
+        remaining.sort(key=lambda item: (item[0], item[1], item[2]))
+        capacity = total_cap - len(chosen_entries)
+        for _order, _neg, _sid, article_pk, score in remaining[:max(0, capacity)]:
+            chosen_entries.append((score, article_pk, _sid))
+    else:
+        for article_pk, choices in article_choices:
+            for score, sid in choices:
+                if (article_pk, sid) in used:
+                    continue
+                used.add((article_pk, sid))
+                chosen_entries.append((score, article_pk, sid))
+    chosen_entries.sort(key=lambda item: (article_order.get(item[1], 999), -item[0]))
     if not chosen_entries:
         return [], {"enabled": True, "articles": len(ranked_articles), "subtrees": 0, "paragraphs": 0, "selected": []}
 
@@ -616,9 +643,9 @@ def select_section_subtrees(generation_id, articles, query, *, context,
             sec = by_id.get(sid)
             if sec is None:
                 continue
-            path_text = _section_path_text(sec)
-            if therapy_intent and BACKGROUND_SECTION.search(path_text) and not DOSING_HIGH_PRIORITY.search(sec.heading or ""):
-                continue
+            # Every descendant of a selected heading enters scope: once a
+            # section is chosen, its background-labelled sub-paragraphs are
+            # still part of that selected section (no hidden pruning).
             selected_section_ids.add(sid)
             if sid not in section_score_map or score > section_score_map[sid]:
                 section_score_map[sid] = score
@@ -635,38 +662,23 @@ def select_section_subtrees(generation_id, articles, query, *, context,
     if not selected_section_ids:
         return [], {"enabled": True, "articles": len(ranked_articles), "subtrees": 0, "paragraphs": 0, "selected": []}
 
-    # Keep short dose lines / labels inside dosing sections or drug monographs.
-    dosing_short_ids = {
-        sid for article_pk, (article, _sections, by_id, _children) in article_trees.items()
-        for sid in selected_section_ids
-        if sid in by_id and (
-            "drug information" in (article.title or "").lower()
-            or SUBTREE_DOSING_PATH.search(_section_path_text(by_id[sid]))
-            or DOSING_HIGH_PRIORITY.search(_section_path_text(by_id[sid]))
-        )
-    }
-    # A winning subtree is read as a whole. Complex tables (rowspan/colspan)
-    # and long prose blocks were previously excluded from retrieval entirely,
-    # so a dosing table inside the right section never reached the scope even
-    # though the section itself had been selected. Admit those original rows
-    # together with the ordinary retrievable paragraphs.
+    # A selected section is read as a whole: every paragraph inside it enters
+    # scope, regardless of chunk numbering or exclusion reason (short dose
+    # labels, complex tables, long prose). Only directory navigation rows are
+    # not clinical content.
     qs = ReferenceParagraph.objects.filter(
         section_id__in=list(selected_section_ids),
-    ).filter(
-        Q(retrieval_number__isnull=False)
-        | Q(exclusion_reason__in=["complex_table", "too_long"])
-        | Q(section_id__in=list(dosing_short_ids), exclusion_reason="too_short")
-    )
+    ).exclude(exclusion_reason="navigation").exclude(text__isnull=True).exclude(text="")
     if exclude_paragraph_ids:
         qs = qs.exclude(pk__in=list(exclude_paragraph_ids))
     rows = list(qs.select_related("article", "section").order_by("article_id", "section__ordinal", "ordinal"))
 
-    # Preserve winning article/subtree order while keeping every paragraph inside
-    # a subtree in exact source order.
+    # Article title rank is primary; inside an article, section relevance then
+    # exact source order keeps every paragraph of every selected section.
     article_rank = {article.pk: idx for idx, article in enumerate(ranked_articles)}
     rows.sort(key=lambda row: (
-        -round(section_score_map.get(row.section_id, 0.0), 2),
         article_rank.get(row.article_id, 999),
+        -round(section_score_map.get(row.section_id, 0.0), 2),
         row.section.ordinal,
         row.ordinal,
     ))

@@ -184,12 +184,16 @@ def _identity(passage):
             re.sub(r"\s+", " ", passage.text).strip())
 
 
-def retain_with_context(passages, identifiers):
+def retain_with_context(passages, identifiers, *, protected=()):
     """Keep adjacent source qualifications together with their cited evidence.
 
     Only source ordinals and original short labels may bridge paragraphs;
     neither retrieval rank nor paragraph-ID proximity proves adjacency.
+    ``protected`` identifiers belong to a selected hierarchical section and
+    are never removed as "broken" linked evidence: every paragraph of a
+    selected section stays in scope.
     """
+    protected = set(protected or ())
     selected = set(identifiers)
     by_id = {p.id:p for p in passages}
     groups = {}
@@ -225,6 +229,7 @@ def retain_with_context(passages, identifiers):
     # recommendation/negation. Iterate to cover dependencies of dependencies.
     while True:
         broken = {p.id for p in passages if p.id in selected
+                  and p.id not in protected
                   and p.relations
                   and not any(r["source_id"] in selected for r in p.relations)}
         if not broken:
@@ -298,8 +303,12 @@ def focus_passages(passages, question, query, *, lookup_kind="topic", audience="
         for position, passage in enumerate(passages):
             identity = _identity(passage)
             if identity in seen:
-                duplicates += 1
-                continue
+                # A winning section subtree is scoped in full: an identical
+                # paragraph at another position in the same subtree must not
+                # disappear from the writer input through identity dedupe.
+                if not (subtree_ids and passage.id in subtree_ids):
+                    duplicates += 1
+                    continue
             seen.add(identity)
             sim = float(vector_scores.get(passage.id, 0.0) or 0.0)
             kept.append((sim, position, passage))
@@ -364,7 +373,8 @@ def focus_passages(passages, question, query, *, lookup_kind="topic", audience="
         ) if article_best else min_sim
         if not selected and kept:
             selected.add(kept[0][2].id)
-        focused = retain_with_context([row[2] for row in kept], selected)
+        focused = retain_with_context([row[2] for row in kept], selected,
+                                      protected=subtree_ids or ())
         after_tokens = sum(token_count(passage.text) for passage in focused)
         return focused, {
             "version": FOCUS_VERSION, "enabled": True, "mode": "vector",
@@ -401,8 +411,9 @@ def focus_passages(passages, question, query, *, lookup_kind="topic", audience="
     for position, passage in enumerate(passages):
         identity = _identity(passage)
         if identity in seen:
-            duplicates += 1
-            continue
+            if not (subtree_ids and passage.id in subtree_ids):
+                duplicates += 1
+                continue
         seen.add(identity)
         path = " > ".join(passage.heading_path) or passage.section
         path = path.lower()
@@ -650,7 +661,8 @@ def focus_passages(passages, question, query, *, lookup_kind="topic", audience="
         # A cited paragraph's explicit source link (original table, monograph
         # indication block) is part of the answer, not optional background: keep
         # the linked evidence of the selected paragraphs within a bounded cap.
-        linked_cap = max(0, settings.AI_LAB_HYBRID_EVIDENCE_LINKED_PASSAGES)
+        linked_cap = (len(rows) if subtree_ids
+                      else max(0, settings.AI_LAB_HYBRID_EVIDENCE_LINKED_PASSAGES))
         if subtree_ids:
             # Winning hierarchical section subtrees are intentionally scoped in
             # full (all nested subsections and paragraphs); do not drop them here.
@@ -673,7 +685,8 @@ def focus_passages(passages, question, query, *, lookup_kind="topic", audience="
                         or re.search(lexical.REGIMEN_HEADING, path, re.I)):
                     selected.add(passage.id)
                     linked += 1
-    focused = retain_with_context([row[0] for row in sorted(rows, key=lambda row: row[3])], selected)
+    focused = retain_with_context([row[0] for row in sorted(rows, key=lambda row: row[3])], selected,
+                                  protected=subtree_ids or ())
     after_tokens = sum(token_count(passage.text) for passage in focused)
     return focused, {"version": FOCUS_VERSION, "enabled": True, "input_passages": len(passages),
                      "selected_passages": len(focused), "target_passages": target,

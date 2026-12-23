@@ -697,16 +697,23 @@ def _evidence_payload(passages):
             "notice":"Use only this current evidence; earlier tool results are superseded. Report missing requested details explicitly."}
 
 
-def _admit_evidence(evidence, short_ids, passages, *, token_budget=None):
+def _admit_evidence(evidence, short_ids, passages, *, token_budget=None, priority_ids=()):
     """Apply the model-input ceiling without separating attached qualifiers."""
     budget = settings.AI_LAB_HYBRID_CONTEXT_TOKENS if token_budget is None else token_budget
     used = token_count(json.dumps(_evidence_payload(list(evidence.values())), ensure_ascii=False))
+    priority_ids = set(priority_ids or ())
+    if priority_ids:
+        # Paragraphs of the hierarchy-selected sections are the answer's
+        # scope: admit them before any other candidate so the token ceiling
+        # can never drop them behind unrelated high-cosine rows.
+        passages = [*[p for p in passages if p.id in priority_ids],
+                    *[p for p in passages if p.id not in priority_ids]]
     fresh = []
     for passage in passages:
         mapped = short_ids.get(passage.id)
         if mapped is not None and mapped in evidence:
             continue
-        group = retain_with_context(passages,[passage.id])
+        group = retain_with_context(passages,[passage.id], protected=priority_ids)
         additions, bindings, next_id = [], {}, len(short_ids)+1
         for original in group:
             mapped = short_ids.get(original.id)
@@ -909,6 +916,8 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                     regimens.regimen_roles(passages, regimen_drugs, profile, query, audience)
                     if lexical.regimen_evidence(profile) else {}
                 )
+                subtree_scope_ids = (set(audit.get("subtree_passage_ids") or ())
+                                     | set(audit.get("subtree_table_ids") or ())) or None
                 ordered = ordered_evidence(
                     passages, query, _requirements(original, intent, profile),
                     original, question_profile=profile, intent=intent,
@@ -916,8 +925,7 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                     keywords=arguments.get("keywords", ()),
                     regimen_roles=roles or None,
                     vector_scores=vector_scores,
-                    subtree_ids=(set(audit.get("subtree_passage_ids") or ())
-                                 | set(audit.get("subtree_table_ids") or ())) or None,
+                    subtree_ids=subtree_scope_ids,
                 )
                 # Subtract the fixed writer input overhead: system prompt,
                 # the search tool schema (sent on every call), the actual
@@ -936,7 +944,8 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                 evidence_budget = settings.AI_LAB_HYBRID_CONTEXT_TOKENS - overhead
                 if evidence_budget <= 0:
                     evidence_budget = 1200
-                fresh = _admit_evidence(evidence,short_ids,ordered,token_budget=evidence_budget)
+                fresh = _admit_evidence(evidence,short_ids,ordered,token_budget=evidence_budget,
+                                        priority_ids=subtree_scope_ids or ())
                 used_tokens=token_count(json.dumps(_evidence_payload(list(evidence.values())),ensure_ascii=False))
                 audit["model_passages_after_search"] = len(evidence)
                 audit["model_context_tokens_after_search"] = used_tokens

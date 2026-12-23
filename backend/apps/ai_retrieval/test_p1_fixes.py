@@ -152,8 +152,8 @@ class P1GeneralizedRegexAndQualifierTests(SimpleTestCase):
         self.assertGreaterEqual(scores[3] - scores[2], 4.0)
 
 
-class P1ArticleScoreWeightTests(SimpleTestCase):
-    def test_article_score_contributes_more_than_half_to_equal_sections(self):
+class P1HeadingFirstScoreTests(SimpleTestCase):
+    def test_title_orders_articles_and_section_score_has_no_article_constant(self):
         profile = profiles.validate({
             "kind": "disease_question",
             "objectives": ["drug_therapy"],
@@ -185,19 +185,21 @@ class P1ArticleScoreWeightTests(SimpleTestCase):
             qualifier.title, query, context=context, profile=profile, intent="drug_therapy",
         )
         self.assertGreater(title_delta, 0)
-        self.assertAlmostEqual(
-            primary_score[0][0] - qualifier_score[0][0],
-            hierarchy.ARTICLE_SCORE_WEIGHT * title_delta,
-            places=3,
+        # Heading-first: the same heading scores identically in both articles;
+        # title relevance orders articles instead of adding a constant.
+        self.assertAlmostEqual(primary_score[0][0], qualifier_score[0][0], places=3)
+        self.assertEqual(hierarchy.ARTICLE_SCORE_WEIGHT, 0.0)
+        ranked = hierarchy.rank_articles(
+            [qualifier, primary], query, context=context, profile=profile,
+            intent="drug_therapy", limit=10,
         )
-        self.assertGreaterEqual(hierarchy.ARTICLE_SCORE_WEIGHT, 0.5)
-        self.assertLessEqual(hierarchy.SUBTREE_FLOOR_RATIO, 0.35)
+        self.assertEqual([row.source_id for row in ranked], ["4201", "4202"])
 
-    def test_default_subtree_caps_are_widened(self):
+    def test_default_subtree_caps_are_unlimited(self):
         import inspect
         params = inspect.signature(hierarchy.select_section_subtrees).parameters
-        self.assertEqual(params["max_subtrees_per_article"].default, 6)
-        self.assertEqual(params["max_total_subtrees"].default, 24)
+        self.assertEqual(params["max_subtrees_per_article"].default, 0)
+        self.assertEqual(params["max_total_subtrees"].default, 0)
 
 
 class _SubtreeFixture(TestCase):
@@ -273,7 +275,7 @@ class P1SubtreeGuaranteeAndCapTests(_SubtreeFixture):
         self.assertLessEqual(len(selected_articles), 2)
         self.assertIn("4301", selected_articles)
 
-    def test_default_caps_limit_total_and_per_article_subtrees(self):
+    def test_default_has_no_total_or_per_article_subtree_cap(self):
         query = "focal seizure treatment"
         profile = self._profile()
         context = lexical.search_context(
@@ -281,7 +283,7 @@ class P1SubtreeGuaranteeAndCapTests(_SubtreeFixture):
         )
         headings = [
             "Initial therapy", "Dosing", "Monotherapy", "First-line therapy",
-            "Selection", "Antiseizure medications", "Titration", "Monitoring",
+            "Selection", "Antiseizure medications", "Dosing regimen", "Initial selection",
         ]
         articles = [
             self._article(f"431{idx}", f"Focal seizures: Treatment option {idx}", headings)
@@ -304,12 +306,62 @@ class P1SubtreeGuaranteeAndCapTests(_SubtreeFixture):
             context=context, chunks=chunks, chunk_scores=chunk_scores,
             profile=profile, intent="drug_therapy",
         )
-        self.assertLessEqual(audit["subtrees"], 24)
         per_article = {}
         for item in audit["selected"]:
             per_article[item["article_id"]] = per_article.get(item["article_id"], 0) + 1
-        self.assertTrue(per_article)
-        self.assertLessEqual(max(per_article.values()), 6)
+        # No implicit per-article (old 6) or total (old 24) cap: every matching
+        # heading of every title-ranked article stays selected.
+        self.assertEqual(set(per_article), {article.source_id for article in articles})
+        self.assertTrue(all(count >= len(headings) for count in per_article.values()),
+                        per_article)
+        self.assertGreaterEqual(audit["subtrees"], len(headings) * len(articles))
+
+    def test_nested_sub_headings_and_every_paragraph_enter_scope(self):
+        article = self._article("4321", "Focal seizures: Treatment", [])
+        paths = [
+            ("S1", "Pharmacotherapy", ("Treatment", "Pharmacotherapy"), 1),
+            ("S2", "Initial therapy", ("Treatment", "Pharmacotherapy", "Initial therapy"), 2),
+            ("S3", "Monotherapy", ("Treatment", "Pharmacotherapy", "Initial therapy", "Monotherapy"), 3),
+        ]
+        sections = []
+        for source_id, heading, path, ordinal in paths:
+            sections.append(ReferenceSection.objects.create(
+                article=article, ordinal=ordinal, source_id=source_id, heading=heading,
+                heading_path=list(path), hierarchy_known=True,
+            ))
+        paragraphs = []
+        for index, (section, reason, text) in enumerate([
+            (sections[0], "", "Pharmacotherapy overview."),
+            (sections[0], "too_short", "Short label in the same section."),
+            (sections[1], "", "Initial therapy recommendation."),
+            (sections[1], "too_long", "Long prose in the selected section."),
+            (sections[1], "complex_table", "Table row inside the selected section."),
+            (sections[1], "navigation", "Directory navigation row."),
+            (sections[2], "", "Monotherapy with lamotrigine."),
+        ], 1):
+            paragraphs.append(ReferenceParagraph.objects.create(
+                article=article, section=section, ordinal=index, retrieval_number=index,
+                source_anchor=f"A{index}", kind="text", text=text,
+                exclusion_reason=reason,
+            ))
+        profile = self._profile()
+        query = "focal seizure treatment"
+        context = lexical.search_context(
+            query, [query], intent="drug_therapy", question_profile=profile,
+        )
+        rows, audit = hierarchy.select_section_subtrees(
+            self.generation.pk, [article], query,
+            context=context, profile=profile, intent="drug_therapy",
+        )
+        selected_paths = {" > ".join(item["path"]) for item in audit["selected"]}
+        self.assertIn("Treatment > Pharmacotherapy > Initial therapy > Monotherapy",
+                      selected_paths)
+        included = {row.pk for row in rows}
+        for row in paragraphs:
+            if row.exclusion_reason == "navigation":
+                self.assertNotIn(row.pk, included)
+            else:
+                self.assertIn(row.pk, included)
 
 
 class P1TitleTokenMatchTests(_SubtreeFixture):

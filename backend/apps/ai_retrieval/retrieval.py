@@ -1248,6 +1248,56 @@ class HybridRetriever:
             return (drug_gate, audience_gate, -line, -scores[row.pk], str(row.pk))
         with telemetry.operation("candidate_rank"):
             candidates.sort(key=rank)
+        # Phase 1 hierarchical scoping runs BEFORE any chunk selection.
+        # Article discovery comes from the title catalog (alias/tag roots,
+        # condition-title matching and the planner's picks), never from chunk
+        # rank: the order is article title -> section -> subsection -> deeper
+        # levels -> every paragraph of the chosen sections. Chunks only break
+        # ties inside a selected section.
+        hierarchy_audit = {"enabled": False}
+        subtree_rows = []
+        if lookup_kind == "topic" and not supplement:
+            hierarchy_limit = max(1, int(
+                getattr(settings, "AI_LAB_HIERARCHY_ARTICLES", 48)
+                or settings.AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES))
+            catalog = self.catalog_ids(query, audience, intent, lookup_kind, question_profile)
+            shortlist = self.article_shortlist(
+                catalog, query, audience, intent, lookup_kind, question_profile)
+            # Article discovery is title/catalog driven: alias and tag roots,
+            # condition-title matching, and the planner's picks. Chunk hits
+            # never decide which articles enter the hierarchy (chunks belong to
+            # the lowest level of the tree and may only break ties inside a
+            # selected section). Chunk articles are a last-resort fallback when
+            # no title-based candidate exists at all.
+            top_article_ids = list(dict.fromkeys([
+                *shortlist,
+                *(self.scope.ids if settings.AI_LAB_TAG_SCOPED_SEARCH else ()),
+                *[str(aid) for aid in article_ids],
+            ]))
+            if not top_article_ids:
+                top_article_ids = list(dict.fromkeys(
+                    row.source_id for row in candidates))[:hierarchy_limit]
+            if top_article_ids:
+                missing_ids = [aid for aid in top_article_ids if aid not in self._article_cache]
+                if missing_ids:
+                    for art in ReferenceArticle.objects.filter(
+                            generation_id=self.generation.source_generation,
+                            source_id__in=missing_ids, is_directory=False):
+                        self._article_cache[art.source_id] = art
+                top_articles = [
+                    self._article_cache[aid] for aid in top_article_ids
+                    if aid in self._article_cache and self.permitted(aid)
+                ]
+                if top_articles:
+                    with telemetry.operation("hierarchy_scope"):
+                        subtree_rows, hierarchy_audit = hierarchy.select_section_subtrees(
+                            self.generation.source_generation, top_articles, query,
+                            context=context, chunks=candidates, chunk_scores=scores,
+                            profile=question_profile, audience=audience,
+                            lookup_kind=lookup_kind, intent=intent,
+                        )
+                    hierarchy_audit["catalog_articles"] = len(shortlist)
+                    hierarchy_audit["candidate_articles"] = len(top_article_ids)
         # A comparative question names several conditions. RRF can let one
         # condition appear in all three channels and take every writer slot
         # while another condition has no lexical hit at all. Reserve the best
@@ -1509,55 +1559,14 @@ class HybridRetriever:
             # context expansion; the reader can see titles seconds earlier.
             articles = list({row.source_id: {"id": row.source_id, "title": row.title}
                              for row in chosen}.values())
+            seen_articles = {article["id"] for article in articles}
+            for item in (hierarchy_audit.get("selected") or []):
+                article_id = item.get("article_id")
+                if article_id and article_id not in seen_articles:
+                    seen_articles.add(article_id)
+                    articles.append({"id": article_id, "title": item.get("title", "")})
             if articles:
                 on_candidates(articles)
-        # Phase 1 hierarchical scoping: rank the top articles (up to 16) by
-        # clinical title relevance (never raw title length), score each
-        # article's real section tree (article -> section -> subsection ->
-        # sub-subsection -> deeper levels) using heading relevance AND chunk
-        # scores inside each subtree, then scope the FULL winning subtrees
-        # instead of slicing the first N chunks by ordinal.
-        hierarchy_audit = {"enabled": False}
-        subtree_rows = []
-        if lookup_kind == "topic" and not supplement:
-            # P0: select section subtrees over the real union of articles, not
-            # only the articles that already produced chosen chunks. Scope roots
-            # and top lexical/vector candidate articles are added before the
-            # hierarchy runs, and the wider cap lets title scoring discover the
-            # correct article even when its chunks were outside ``chosen``.
-            hierarchy_limit = max(1, int(
-                getattr(settings, "AI_LAB_HIERARCHY_ARTICLES", 48)
-                or settings.AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES))
-            candidate_article_ids = []
-            for row in candidates:
-                if row.source_id not in candidate_article_ids:
-                    candidate_article_ids.append(row.source_id)
-                if len(candidate_article_ids) >= hierarchy_limit:
-                    break
-            top_article_ids = list(dict.fromkeys([
-                *(row.source_id for row in chosen),
-                *(self.scope.ids if settings.AI_LAB_TAG_SCOPED_SEARCH else ()),
-                *candidate_article_ids,
-            ]))[:hierarchy_limit]
-            if top_article_ids:
-                missing_ids = [aid for aid in top_article_ids if aid not in self._article_cache]
-                if missing_ids:
-                    for art in ReferenceArticle.objects.filter(
-                            generation_id=self.generation.source_generation,
-                            source_id__in=missing_ids, is_directory=False):
-                        self._article_cache[art.source_id] = art
-                top_articles = [
-                    self._article_cache[aid] for aid in top_article_ids
-                    if aid in self._article_cache and self.permitted(aid)
-                ]
-                if top_articles:
-                    with telemetry.operation("hierarchy_scope"):
-                        subtree_rows, hierarchy_audit = hierarchy.select_section_subtrees(
-                            self.generation.source_generation, top_articles, query,
-                            context=context, chunks=candidates, chunk_scores=scores,
-                            profile=question_profile, audience=audience,
-                            lookup_kind=lookup_kind, intent=intent,
-                        )
         with telemetry.operation("passage_build"):
             passages = self.passages(chosen, consume=False)
         subtree_ids = set()
@@ -1846,7 +1855,7 @@ class HybridRetriever:
             grouped.setdefault(row.section.source_id, []).append(row)
         return grouped
 
-    def subtree_tables(self, subtree_rows, *, limit=4):
+    def subtree_tables(self, subtree_rows, *, limit=0):
         """Original tables that belong to the winning subtree sections.
 
         A complex table (rowspan/colspan) is stored both as row paragraphs and
@@ -1904,7 +1913,7 @@ class HybridRetriever:
                 self._note_denial(exc)
                 continue
             found.append(passage)
-            if len(found) >= limit:
+            if limit and len(found) >= limit:
                 break
         return found
 
