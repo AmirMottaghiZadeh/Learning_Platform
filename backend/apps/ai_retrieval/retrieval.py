@@ -32,7 +32,7 @@ from apps.ai_lab.retrieval import Passage
 from apps.uptodate import services as uptodate
 from apps.uptodate.search_catalog import SearchCatalog, normalize
 from . import embeddings, evidence, hierarchy, indexing, monograph_facts, regimens, vectors
-from .models import RetrievalHead, SearchAlias, SearchChunk
+from .models import ReferenceMedia, RetrievalHead, SearchAlias, SearchChunk
 from .chunking import BRAND_DB_PATTERN, token_count
 from .query_terms import query_text
 from .scope import SourceScope
@@ -41,6 +41,16 @@ from .scope import SourceScope
 def _test_owns_connection():
     """True when closing the connection would break the running TestCase."""
     return settings.RUNNING_TESTS and threading.current_thread() is threading.main_thread()
+
+
+# Paragraphs that carry original source text even though the chunk index does
+# not number them: short dose labels, complex tables (rowspan/colspan) and
+# long prose blocks. They are admitted when they sit inside a selected section
+# or subtree, so a dosing table in the right section reaches the writer.
+RETRIEVABLE_EXCLUSIONS_Q = (
+    Q(retrieval_number__isnull=False)
+    | Q(exclusion_reason__in=["too_short", "complex_table", "too_long"])
+)
 
 
 def reciprocal_rank_fusion(rankings, weights=None):
@@ -1552,6 +1562,7 @@ class HybridRetriever:
         with telemetry.operation("passage_build"):
             passages = self.passages(chosen, consume=False)
         subtree_ids = set()
+        subtree_tables = []
         if subtree_rows:
             existing_ids = {p.id for p in passages}
             for passage in self._passages_from_rows(subtree_rows):
@@ -1559,6 +1570,14 @@ class HybridRetriever:
                 if passage.id not in existing_ids:
                     existing_ids.add(passage.id)
                     passages.append(passage)
+            # The full original table (headers + merged cells) for a complex
+            # table admitted inside the subtree, so dose values are not read
+            # only from unlabeled row fragments.
+            for passage in self.subtree_tables(subtree_rows):
+                if passage.id not in existing_ids:
+                    existing_ids.add(passage.id)
+                    passages.append(passage)
+                    subtree_tables.append(passage.id)
         from . import source_context
         if supplement:
             # A follow-up only adds lexical chunks inside the established scope;
@@ -1710,6 +1729,8 @@ class HybridRetriever:
             "drug_fact_completion":drug_audit,
             "regimen_supplement_chunks":supplemented,"selected_media":media_count,"source_context":source_audit,
             "hierarchy":hierarchy_audit,
+            "subtree_passage_ids":sorted(subtree_ids),
+            "subtree_table_ids":sorted(subtree_tables),
             "vector_scores":passage_vector_scores,
             "semantic_queries":used_semantic_queries,
             "score_mode":"cosine" if real_vector_scores else "lexical",
@@ -1807,7 +1828,7 @@ class HybridRetriever:
             article__generation_id=self.generation.source_generation,
             article__source_id=article_id,
             section__source_id=section_id,
-        ).filter(Q(retrieval_number__isnull=False) | Q(exclusion_reason="too_short"))
+        ).filter(RETRIEVABLE_EXCLUSIONS_Q)
         if start is not None:
             query = query.filter(ordinal__gte=start)
         if end is not None:
@@ -1819,12 +1840,74 @@ class HybridRetriever:
             article__generation_id=self.generation.source_generation,
             article__source_id=article_id,
             section__source_id__in=section_ids,
-        ).filter(Q(retrieval_number__isnull=False) | Q(exclusion_reason="too_short")
+        ).filter(RETRIEVABLE_EXCLUSIONS_Q
         ).select_related("article", "section").order_by("ordinal")
         grouped = {}
         for row in rows:
             grouped.setdefault(row.section.source_id, []).append(row)
         return grouped
+
+    def subtree_tables(self, subtree_rows, *, limit=4):
+        """Original tables that belong to the winning subtree sections.
+
+        A complex table (rowspan/colspan) is stored both as row paragraphs and
+        as one ReferenceMedia table. The rows are now admitted into the chosen
+        subtree, so the complete table (headers and merged cells) is attached
+        when its own text overlaps those rows or its caption names a selected
+        heading. This keeps a dosing table inside the asked section in scope.
+        """
+        from . import media
+
+        def norm(value):
+            return " ".join(re.sub(r"[^0-9a-z\u0600-\u06FF]+", " ", (value or "").lower()).split())
+
+        articles = list(dict.fromkeys(row.article.source_id for row in subtree_rows))
+        if not articles:
+            return []
+        fingerprints, headings = set(), set()
+        for row in subtree_rows:
+            # A heading can be short and generic ("Treatment"); only a reasonably
+            # specific heading may link a table by its own title/caption.
+            heading = norm(row.section.heading)
+            if len(heading) >= 8:
+                headings.add(heading)
+            if row.exclusion_reason == "complex_table":
+                text = norm(row.text)
+                if len(text) >= 30:
+                    fingerprints.add(text[:80])
+                    tokens = [token for token in text.split() if len(token) >= 4]
+                    if len(tokens) >= 6:
+                        fingerprints.add(" ".join(tokens[:6]))
+        if not fingerprints and not headings:
+            return []
+        scored = []
+        rows = ReferenceMedia.objects.filter(
+            generation=self.generation, source_id__in=articles,
+            kind="table", media_key__startswith="um-",
+        ).order_by("pk")
+        for media_row in rows:
+            body = norm(media_row.evidence_text)
+            label = norm(" ".join(filter(None, (media_row.title, media_row.caption))))
+            if body and any(fingerprint in body for fingerprint in fingerprints):
+                scored.append((2, media_row))
+            elif label and any(heading in label for heading in headings):
+                scored.append((1, media_row))
+        # A table whose rows were admitted beats one linked only by a caption.
+        scored.sort(key=lambda item: (-item[0], item[1].pk))
+        found = []
+        for _, media_row in scored:
+            passage = media.passage(media_row)
+            if passage is None:
+                continue
+            try:
+                require_feature(self.request, "uptodate", item=passage.article_id, consume=False)
+            except PlatformAPIError as exc:
+                self._note_denial(exc)
+                continue
+            found.append(passage)
+            if len(found) >= limit:
+                break
+        return found
 
     def _passages_from_rows(self, rows):
         if not rows:
@@ -2173,7 +2256,7 @@ class HybridRetriever:
             return dose_like(row, path) or bool(re.search(aspect, path, re.I))
 
         def usable(queryset):
-            return queryset.filter(Q(retrieval_number__isnull=False) | Q(exclusion_reason="too_short"))
+            return queryset.filter(RETRIEVABLE_EXCLUSIONS_Q)
 
         selected_rows = []
         selected_ids = {int(passage.id[1:]) for passage in passages

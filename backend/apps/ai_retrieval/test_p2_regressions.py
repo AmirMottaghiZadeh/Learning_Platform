@@ -22,21 +22,49 @@ from django.test import TestCase, override_settings
 
 from apps.ai_lab import question_profile as profiles
 from apps.ai_lab import test_reference_index as fixtures
-from .models import RetrievalGeneration, SearchChunk
+from apps.ai_lab.models import ReferenceArticle, ReferenceParagraph
+from .models import ReferenceMedia, RetrievalGeneration, SearchChunk
 from .retrieval import HybridRetriever
 
 
 def _body(*sections):
-    """Build UpToDate-like heading html with real h1/h2/h3 nesting."""
+    """Build UpToDate-like heading html with real h1/h2/h3 nesting.
+
+    A paragraph that already looks like markup (for example a ``<table>``) is
+    appended verbatim so a test can place a real merged-cell table under a
+    heading.
+    """
     parts = ['<div id="topicText">']
     for anchor, level, heading, paragraphs in sections:
         parts.append(
             f'<p class="headingAnchor" id="{anchor}"><span class="h{level}">{heading}</span></p>'
         )
         for paragraph in paragraphs:
-            parts.append(f"<p>{paragraph}</p>")
+            if paragraph.lstrip().startswith("<"):
+                parts.append(paragraph)
+            else:
+                parts.append(f"<p>{paragraph}</p>")
     parts.append("</div>")
     return "".join(parts)
+
+
+def _outline(*tree):
+    """Render nested ``outlineHtml`` links for heading anchors.
+
+    The source outline is what gives each heading its real parent/child path;
+    without it the fixture sections would all be siblings.
+    """
+    def render(nodes):
+        if not nodes:
+            return ""
+        parts = ["<ul>"]
+        for anchor, heading, children in nodes:
+            parts.append(
+                f'<li><a id="outline-link-{anchor}">{heading}</a>{render(children)}</li>'
+            )
+        parts.append("</ul>")
+        return "".join(parts)
+    return render(tree)
 
 
 class P2EnvironmentConfigTests(TestCase):
@@ -490,3 +518,193 @@ class P2FirstLineDoseSweepRegressionTests(TestCase):
         self.assertIn("sertraline", completion["covered"])
         self.assertIn("escitalopram", completion["covered"])
         self.assertEqual(completion["drugs"], [])
+
+
+class P2Section19SubtreeTableRegressionTests(TestCase):
+    """Section 19: merged-cell tables and long prose inside the winning subtree.
+
+    A dosing table with ``rowspan`` is indexed as row paragraphs marked
+    ``complex_table`` (no retrieval number or chunk), and a paragraph longer
+    than 6000 characters is marked ``too_long``.  Both used to be excluded from
+    retrieval, so the hierarchy could select the right section ("Dosing") and
+    still never pass its table rows to the writer.  The original table
+    (``ReferenceMedia``) was not attached to the subtree either.
+    """
+    databases = "__all__"
+    setUp_source = fixtures.ReferenceIndexTests.setUp
+    write_article = fixtures.ReferenceIndexTests.write_article
+    add_title = fixtures.ReferenceIndexTests.add_title
+    build_reference = fixtures.ReferenceIndexTests.build
+
+    LONG_PROSE = "Long clinical explanation about depression follow-up. " * 130
+
+    def setUp(self):
+        self.setUp_source()
+        outline = _outline(
+            (
+                "C1", "Choosing an antidepressant", [
+                    ("C2", "Initial therapy", [
+                        ("C3", "Dosing", []),
+                    ]),
+                    ("C4", "Special populations", []),
+                ],
+            ),
+        )
+        table = (
+            "<table>"
+            "<tr><th>Drug</th><th>Initial dose</th><th>Usual dose</th></tr>"
+            '<tr><td rowspan="2">Sertraline</td><td>50 mg once daily</td>'
+            "<td>100 to 200 mg once daily</td></tr>"
+            "<tr><td>25 mg once daily in older adults</td><td>Titrate slowly</td></tr>"
+            "<tr><td>Escitalopram</td><td>10 mg once daily</td><td>20 mg once daily</td></tr>"
+            "</table>"
+        )
+        self._article(
+            "5501", "Major depressive disorder in adults: Initial treatment with antidepressants",
+            _body(
+                ("C1", 1, "Choosing an antidepressant", [
+                    "Select an initial antidepressant for major depressive disorder based on symptom "
+                    "profile, comorbid conditions, prior response, and adverse effect profile.",
+                ]),
+                ("C2", 2, "Initial therapy", [
+                    "For most adults with moderate to severe major depressive disorder, we recommend an "
+                    "SSRI (such as sertraline or escitalopram) as initial therapy.",
+                ]),
+                ("C3", 3, "Dosing", [table, self.LONG_PROSE]),
+                ("C4", 2, "Special populations", [
+                    "In older adults, start sertraline at 25 mg daily and titrate slowly.",
+                ]),
+            ),
+            outline=outline,
+        )
+        self._article(
+            "5502", "Sertraline: Drug information",
+            _body(
+                ("T1", 1, "Dosing: Adult", [
+                    "Major depressive disorder: Initial 50 mg once daily; increase by 25 to 50 mg at "
+                    "weekly intervals. Usual dose: 100 to 200 mg once daily.",
+                ]),
+            ),
+        )
+        self.build_reference()
+        call_command("build_hybrid_index", stdout=StringIO())
+        self.generation = RetrievalGeneration.objects.latest("created_at")
+        self.generation.embedding_ready = True
+        self.generation.save(update_fields=["embedding_ready"])
+        self.article = ReferenceArticle.objects.get(
+            generation_id=self.generation.source_generation, source_id="5501")
+        self.media = ReferenceMedia.objects.create(
+            generation=self.generation, source_id="5501",
+            content_hash=self.article.content_hash, media_key="um-" + "5" * 32,
+            kind="table", article_title=self.article.title, title="Dosing",
+            caption="Sertraline and escitalopram dosing",
+            search_text="Dosing sertraline escitalopram initial dose usual dose",
+            evidence_text=(
+                "Sertraline 50 mg once daily 100 to 200 mg once daily "
+                "Escitalopram 10 mg once daily 20 mg once daily"
+            ),
+            audience="general", descriptor={"content_complete": True},
+        )
+        self.request = SimpleNamespace(
+            user=SimpleNamespace(pk=f"p2-s19-{uuid.uuid4().hex}", is_authenticated=True, is_staff=True),
+        )
+
+    def _article(self, identifier, title, body, *, outline=""):
+        self.add_title(identifier)
+        self.write_article(identifier, body, outline=outline, title=title)
+
+    def _profile(self):
+        return profiles.validate({
+            "kind": "disease_question",
+            "objectives": ["drug_therapy", "dose"],
+            "focus": "initial antidepressant selection in major depressive disorder",
+            "regimen_requested": True,
+            "conditions": [{"name": "major depressive disorder", "status": "reported"}],
+        })
+
+    def _search(self, query, profile, source_scores):
+        retriever = HybridRetriever(self.request, generation=self.generation)
+        scores = {}
+        for chunk in SearchChunk.objects.filter(generation=self.generation):
+            if chunk.source_id in source_scores:
+                scores[chunk.pk] = source_scores[chunk.source_id]
+
+        def fake_scores(queries, audience, *, source_ids=None, min_similarity=None):
+            return dict(scores), {"queries": len(queries), "requests": 0}
+
+        with patch.object(retriever, "semantic_scores", side_effect=fake_scores):
+            passages, audit = retriever.search(
+                query, intent="drug_therapy", question_profile=profile, question=query,
+            )
+        return retriever, passages, audit
+
+    def test_complex_dosing_table_and_long_prose_reach_scope_and_writer(self):
+        from apps.ai_lab import hybrid_agent
+
+        query = "initial antidepressant selection major depressive disorder"
+        profile = self._profile()
+        _, passages, audit = self._search(query, profile, {"5501": 0.55, "5502": 0.92})
+        table_rows = list(ReferenceParagraph.objects.filter(
+            article=self.article, exclusion_reason="complex_table").order_by("ordinal"))
+        long_rows = list(ReferenceParagraph.objects.filter(
+            article=self.article, exclusion_reason="too_long"))
+        self.assertTrue(table_rows, "fixture table should be indexed as complex_table rows")
+        self.assertTrue(long_rows, "fixture long prose should be indexed as too_long")
+        self.assertTrue(all(row.retrieval_number is None for row in [*table_rows, *long_rows]))
+
+        selected = [item for item in audit["hierarchy"]["selected"]
+                    if item["article_id"] == "5501"]
+        self.assertTrue(selected, audit["hierarchy"]["selected"])
+        selected_paths = [" > ".join(item["path"]) for item in selected]
+        self.assertTrue(
+            any(term in path for path in selected_paths
+                for term in ("Initial therapy", "Choosing an antidepressant", "Dosing")),
+            selected_paths,
+        )
+
+        subtree = set(audit["subtree_passage_ids"])
+        for row in [*table_rows, *long_rows]:
+            self.assertIn("P" + str(row.pk), subtree)
+        table_id = "M" + str(self.media.pk)
+        self.assertIn(table_id, audit["subtree_table_ids"])
+
+        texts = "\n".join(p.text or "" for p in passages if p.article_id == "5501")
+        self.assertIn("50 mg once daily", texts)
+        self.assertIn("Escitalopram", texts)
+        self.assertIn(self.LONG_PROSE[:80], texts)
+        table_passage = next(p for p in passages if p.id == table_id)
+        self.assertIn("50 mg once daily", table_passage.text)
+        self.assertIn("20 mg once daily", table_passage.text)
+
+        # The writer ordering must keep the winning subtree ahead of a
+        # high-cosine distractor monograph, not drop it behind the token cap.
+        self.assertTrue(any(p.article_id == "5502" for p in passages))
+        ordered = hybrid_agent.ordered_evidence(
+            passages, query, set(), query, question_profile=profile,
+            intent="drug_therapy", vector_scores=audit["vector_scores"],
+            subtree_ids=subtree | set(audit["subtree_table_ids"]),
+        )
+        position = {passage.id: index for index, passage in enumerate(ordered)}
+        distractor = min(position[p.id] for p in ordered if p.article_id == "5502")
+        for row in table_rows:
+            self.assertLess(position["P" + str(row.pk)], distractor)
+        self.assertLess(position[table_id], distractor)
+        self.assertLess(position["P" + str(long_rows[0].pk)], distractor)
+
+    def test_linked_section_rows_and_source_context_admit_complex_table_and_long_prose(self):
+        from apps.ai_retrieval import source_context
+
+        retriever = HybridRetriever(self.request, generation=self.generation)
+        rows = retriever._article_section_rows("5501", ["C3"]).get("C3", [])
+        reasons = {row.exclusion_reason for row in rows}
+        self.assertIn("complex_table", reasons)
+        self.assertIn("too_long", reasons)
+        self.assertTrue(all(row.retrieval_number is None
+                            for row in rows if row.exclusion_reason in {"complex_table", "too_long"}))
+
+        context = source_context.SourceContext(
+            retriever, "major depressive disorder dosing", "major depressive disorder dosing",
+            audience="general", intent="drug_therapy", concepts=["major depressive disorder"],
+        )
+        for row in rows:
+            self.assertTrue(context.retrievable(row), row.exclusion_reason)

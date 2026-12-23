@@ -82,6 +82,8 @@ def _close_task_connection(**_):
 
 from celery.signals import worker_init  # noqa: E402
 
+_PARENT_WARMED = False
+
 
 @worker_init.connect
 def _warm_search_worker(**kwargs):
@@ -113,7 +115,52 @@ def _warm_search_worker(**kwargs):
             return
         from apps.ai_lab.warmup import warm_worker
 
-        warm_worker()
+        global _PARENT_WARMED
+        if warm_worker():
+            _PARENT_WARMED = True
     except Exception:
         # A cold worker still works; it just pays the build on its first task.
+        pass
+
+
+from celery.signals import worker_process_init  # noqa: E402
+
+
+@worker_process_init.connect
+def _warm_search_worker_child(**kwargs):
+    """Warm each search-worker child in the background when the parent skipped.
+
+    An operator may set ``AI_LAB_WORKER_WARMUP=0`` to keep the parent from
+    blocking worker startup (or from copying caches into many children). In
+    that case every child used to build the Persian lexicon and the UpToDate
+    caches lazily on the first question, adding ~20s before the question was
+    understood. The child now starts that work in a daemon thread immediately
+    after fork, so the caches are ready by the time a search arrives; a
+    question that still arrives early waits on the same lock as before.
+    A high-concurrency pool is still skipped because each child gets its own
+    copy of the caches once touched.
+    """
+    try:
+        if _PARENT_WARMED:
+            return
+        from django.conf import settings
+
+        if not getattr(settings, "AI_LAB_ENABLED", False):
+            return
+        if os.environ.get("AI_LAB_WORKER_CHILD_WARMUP", "auto") == "0":
+            return
+        role = os.environ.get("SERVICE_ROLE", "")
+        if role not in {"", "ai-search-worker", "web-with-ai-worker"}:
+            return
+        concurrency = int(
+            getattr(kwargs.get("sender"), "concurrency", 0)
+            or os.environ.get("AI_LAB_WORKER_CONCURRENCY", "1") or 1)
+        ceiling = int(os.environ.get("AI_LAB_WORKER_WARMUP_MAX_CONCURRENCY", "4") or 4)
+        if concurrency > ceiling:
+            return
+        from apps.ai_lab.warmup import warm_worker_in_background
+
+        warm_worker_in_background()
+    except Exception:
+        # A child without warmed caches still works and builds on demand.
         pass

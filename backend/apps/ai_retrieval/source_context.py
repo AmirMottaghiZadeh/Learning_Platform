@@ -114,6 +114,11 @@ class SourceContext:
         """
         if row.retrieval_number is not None:
             return True
+        # Complex tables and long prose blocks carry original clinical text
+        # (e.g. a dose table) but no chunk number. A linked section or a
+        # winning subtree already established relevance, so admit them.
+        if row.exclusion_reason in {"complex_table", "too_long"}:
+            return True
         text = row.text or ""
         if not (DOSE_TEXT.search(text) or self.profile and self.profile["regimen_requested"]
                 and (regimens.INTERVAL.search(text) or regimens.DURATION.search(text))):
@@ -318,10 +323,14 @@ class SourceContext:
             # branches; elsewhere in the article they are only labels.
             dosing = {section.pk for section in sections if DOSING_HEADING.search(section.heading or "")}
             short = set(expand_sections(sections, dosing)) & set(allowed)
-            rows = rows.filter(Q(retrieval_number__isnull=False)
-                               | Q(section_id__in=short, exclusion_reason="too_short"))
+            rows = rows.filter(
+                Q(retrieval_number__isnull=False)
+                | Q(exclusion_reason__in=["complex_table", "too_long"])
+                | Q(section_id__in=short, exclusion_reason="too_short"))
         else:
-            rows = rows.filter(retrieval_number__isnull=False)
+            rows = rows.filter(
+                Q(retrieval_number__isnull=False)
+                | Q(exclusion_reason__in=["complex_table", "too_long"]))
         return balanced_paragraphs(rows.select_related("article", "section"), 24)
 
     def therapy_subsections(self, seeds):
@@ -376,7 +385,8 @@ class SourceContext:
         if not allowed:
             return []
         rows = list(ReferenceParagraph.objects.filter(article=monograph, section_id__in=allowed)
-            .filter(Q(retrieval_number__isnull=False) | Q(exclusion_reason="too_short"))
+            .filter(Q(retrieval_number__isnull=False) | Q(exclusion_reason="too_short")
+                    | Q(exclusion_reason__in=["complex_table", "too_long"]))
             .select_related("article", "section").order_by("section__ordinal", "ordinal")[:400])
         profile = self.profile or {}
         conditions = profile.get("conditions", ()) or ()
@@ -465,7 +475,9 @@ class SourceContext:
             if matches:
                 rows = self.indication_rows(base, matches)
             else:
-                rows = balanced_paragraphs(base.filter(retrieval_number__isnull=False)
+                rows = balanced_paragraphs(base.filter(
+                    Q(retrieval_number__isnull=False)
+                    | Q(exclusion_reason__in=["complex_table", "too_long"]))
                     .select_related("article", "section"), 16)
         self.add_group(self.passages(rows,audience=audience), parent, kind, link["label"])
 

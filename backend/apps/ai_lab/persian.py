@@ -6,7 +6,9 @@ module resolves them against the live search catalog and returns canonical
 English concept labels.  It never calls a model: the planner may still phrase
 the query, but it cannot silently drop an entity the lexicon recognized.
 """
+from contextlib import contextmanager
 from functools import lru_cache
+import fcntl
 import hashlib
 import json
 import os
@@ -195,6 +197,37 @@ def _save_cached(path, value):
                 pass
 
 
+@contextmanager
+def _cache_build_lock(path):
+    """Let one process build a missing pickle while siblings wait for it.
+
+    Every prefork child used to start ``_build`` at the same time on a cold
+    worker, multiplying a ~111MB structure and a ~23s build by the pool size.
+    The lock lives in the host temp directory, not the cache directory, so it
+    never looks like a stale pickle to pruning.
+    """
+    lock_path = Path(tempfile.gettempdir()) / (
+        "persian-lexicon-" + hashlib.sha256(str(path).encode()).hexdigest()[:16] + ".lock")
+    handle = None
+    try:
+        descriptor = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
+        handle = os.fdopen(descriptor, "w")
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+    except Exception:
+        if handle is not None:
+            handle.close()
+            handle = None
+    try:
+        yield
+    finally:
+        if handle is not None:
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            except Exception:
+                pass
+            handle.close()
+
+
 def lexicon():
     """One process-wide lexicon per snapshot; shared across processes on disk.
 
@@ -215,15 +248,19 @@ def lexicon():
         path = _cache_path(version)
         value = _load_cached(path)
         if value is None:
-            try:
-                value = _build(version)
-            except Exception:
-                return None
-            # An unknown source version (a brief MySQL miss at worker start)
-            # must not become a second cache entry: it would never be reused.
-            if value is not None and version:
-                _save_cached(path, value)
-                _prune_cached()
+            with _cache_build_lock(path):
+                value = _load_cached(path)
+                if value is None:
+                    try:
+                        value = _build(version)
+                    except Exception:
+                        return None
+                    # An unknown source version (a brief MySQL miss at worker
+                    # start) must not become a second cache entry: it would
+                    # never be reused.
+                    if value is not None and version:
+                        _save_cached(path, value)
+                        _prune_cached()
         if value is not None:
             _RESOLVED.clear()
             _RESOLVED[version] = value

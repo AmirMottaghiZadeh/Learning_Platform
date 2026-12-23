@@ -417,7 +417,7 @@ def _is_background_or_xref(passage):
 
 def ordered_evidence(passages, query, requirements, question="", *, question_profile=None,
                      intent="general", lookup_kind="topic", audience="general", keywords=(),
-                     regimen_roles=None, vector_scores=None):
+                     regimen_roles=None, vector_scores=None, subtree_ids=None):
     """Order retrieved passages inside the vector-driven pipeline (Phase 5).
 
     1. Structural 2-layer sort: non-background/non-xref passages precede
@@ -442,8 +442,15 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
             return (-initial, -sim, not is_linked_media, index)
 
         foreground, background = [], []
-        for pair in enumerate(passages):
-            (_background := background if _is_background_or_xref(pair[1]) else foreground).append(pair)
+        for position, pair in enumerate(passages):
+            # A paragraph inside the winning hierarchical subtree is core
+            # evidence by construction; the background heuristic must not
+            # demote it to the tail behind the token budget.
+            chosen_subtree = bool(subtree_ids and pair[1].id in subtree_ids)
+            if _is_background_or_xref(pair[1]) and not chosen_subtree:
+                background.append(pair)
+            else:
+                foreground.append(pair)
         foreground.sort(key=item_key)
         background.sort(key=item_key)
 
@@ -493,6 +500,19 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
                 if p.id not in used_ids:
                     guaranteed.append(p)
                     used_ids.add(p.id)
+
+        # Section 19: the hierarchy's own winning subtrees come right after
+        # the explicit role guarantees. They were selected for the asked
+        # section/subheading, so a higher cosine from an unrelated monograph or
+        # a background paragraph must not push them past the evidence budget.
+        subtree_passages = []
+        if subtree_ids:
+            subtree_passages = [
+                passage for _idx, passage in foreground
+                if passage.id in subtree_ids and passage.id not in used_ids
+            ]
+            for passage in subtree_passages:
+                used_ids.add(passage.id)
 
         # Group remaining foreground passages by article (each sorted best-first).
         by_article = {}
@@ -554,7 +574,9 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
             depth += 1
 
         tail = [passage for _, passage in background if passage.id not in used_ids]
-        return [*guaranteed, *interleaved, *tail]
+        # Explicit role guarantees first, then the hierarchy's winning
+        # subtree, then the round-robin remainder and background tail.
+        return [*guaranteed, *subtree_passages, *interleaved, *tail]
 
     needed = set(requirements)
     def fallback_key(pair):
@@ -572,7 +594,8 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
                  + lexical.text_score(passage.text, context)
                  + 8 * len(scoped) + 6 * len(roles))
         initial = lexical.initial_match(path, passage.text) if context.initial_only else 0
-        return (-initial, int(_is_background_or_xref(passage)), -score, index)
+        return (not (subtree_ids and passage.id in subtree_ids), -initial,
+                int(_is_background_or_xref(passage)), -score, index)
 
     return [passage for _, passage in sorted(enumerate(passages), key=fallback_key)]
 
@@ -868,6 +891,8 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                     keywords=arguments.get("keywords", ()),
                     regimen_roles=roles or None,
                     vector_scores=vector_scores,
+                    subtree_ids=(set(audit.get("subtree_passage_ids") or ())
+                                 | set(audit.get("subtree_table_ids") or ())) or None,
                 )
                 # Subtract prompt + metadata overhead so total writer input stays
                 # inside AI_LAB_HYBRID_CONTEXT_TOKENS (Phase 4 item و-۶).

@@ -28,3 +28,25 @@ class WorkerWarmupTests(SimpleTestCase):
                 patch.dict("os.environ", {"SERVICE_ROLE": "otp-worker"}):
             celery_module._warm_search_worker(sender=SimpleNamespace(concurrency=2))
         warm.assert_not_called()
+
+    def test_a_child_warms_in_the_background_when_the_parent_skipped(self):
+        with patch.object(celery_module, "_PARENT_WARMED", False), \
+                patch("apps.ai_lab.warmup.warm_worker_in_background") as warm, \
+                patch.dict("os.environ", {"SERVICE_ROLE": "ai-search-worker",
+                                          "AI_LAB_WORKER_CONCURRENCY": "2"}):
+            celery_module._warm_search_worker_child(sender=SimpleNamespace(concurrency=2))
+        self.assertEqual(warm.call_count, 1)
+
+    def test_a_child_never_repeats_a_parent_warmup(self):
+        with patch.object(celery_module, "_PARENT_WARMED", True), \
+                patch("apps.ai_lab.warmup.warm_worker_in_background") as warm, \
+                patch.dict("os.environ", {"SERVICE_ROLE": "ai-search-worker"}):
+            celery_module._warm_search_worker_child(sender=SimpleNamespace(concurrency=2))
+        warm.assert_not_called()
+
+    def test_a_high_concurrency_child_skips_background_warmup(self):
+        with patch.object(celery_module, "_PARENT_WARMED", False), \
+                patch("apps.ai_lab.warmup.warm_worker_in_background") as warm, \
+                patch.dict("os.environ", {"SERVICE_ROLE": "ai-search-worker"}):
+            celery_module._warm_search_worker_child(sender=SimpleNamespace(concurrency=12))
+        warm.assert_not_called()

@@ -645,10 +645,16 @@ def select_section_subtrees(generation_id, articles, query, *, context,
             or DOSING_HIGH_PRIORITY.search(_section_path_text(by_id[sid]))
         )
     }
+    # A winning subtree is read as a whole. Complex tables (rowspan/colspan)
+    # and long prose blocks were previously excluded from retrieval entirely,
+    # so a dosing table inside the right section never reached the scope even
+    # though the section itself had been selected. Admit those original rows
+    # together with the ordinary retrievable paragraphs.
     qs = ReferenceParagraph.objects.filter(
         section_id__in=list(selected_section_ids),
     ).filter(
         Q(retrieval_number__isnull=False)
+        | Q(exclusion_reason__in=["complex_table", "too_long"])
         | Q(section_id__in=list(dosing_short_ids), exclusion_reason="too_short")
     )
     if exclude_paragraph_ids:

@@ -36,7 +36,7 @@ def warm_lexicon_in_background():
     threading.Thread(target=warm_lexicon, name="ai-lexicon-warmup", daemon=True).start()
 
 
-def warm_worker():
+def warm_worker(*, close_shared=True):
     """Build the search caches once, in the worker parent, before the fork.
 
     Warming in every child multiplied a ~111MB lexicon by the worker's
@@ -56,11 +56,14 @@ def warm_worker():
         logger.warning("ai_lab_worker_search_warmup_failed")
     finally:
         # Never leave a Postgres or MySQL socket open in a parent whose
-        # children would inherit it.
-        try:
-            utd.close_all()
-        except Exception:
-            pass
+        # children would inherit it. In a pool child running this in a
+        # background thread the UpToDate connections are process-wide and may
+        # already be serving an in-flight task, so leave them alone there.
+        if close_shared:
+            try:
+                utd.close_all()
+            except Exception:
+                pass
         try:
             from django.db import connections
             connections.close_all()
@@ -69,6 +72,20 @@ def warm_worker():
     logger.info("ai_lab_worker_warmup_complete elapsed_ms=%s lexicon=%s",
                 round((time.monotonic() - started) * 1000), warmed)
     return warmed
+
+
+def warm_worker_in_background():
+    """Preload search caches in a pool child while it waits for its first task.
+
+    With ``AI_LAB_WORKER_WARMUP=0`` the parent deliberately does not pay the
+    build before fork, so each child used to do it lazily on the first
+    question (~20s before the question is even planned). Starting the same
+    work in a daemon thread at child startup moves that cost out of the
+    question path without delaying worker readiness. The disk cache and its
+    cross-process lock keep this to one build per container.
+    """
+    threading.Thread(target=lambda: warm_worker(close_shared=False),
+                     name="ai-worker-warmup", daemon=True).start()
 
 
 def warm_search(*, lexicon=True):
