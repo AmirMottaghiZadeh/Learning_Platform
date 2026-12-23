@@ -908,3 +908,50 @@ python manage.py test apps.ai_retrieval.test_p2_regressions \
 - فایل‌های تغییریافته: `backend/apps/ai_lab/hybrid_agent.py` و همین مستند.
 - پس از دیپلوی این اصلاح، جست‌وجوهای برداری دوباره به مسیر عادی برمی‌گردند؛ نیازی به پاک‌کردن کش، بازسازی نمایه یا تغییر تنظیمات env نیست.
 - درس عملیاتی: پیش از کامیت هر تغییر در `ordered_evidence`، حداقل تست‌های `test_phase6_regressions` و `test_p2_regressions` اجرا شوند؛ کامیت بخش ۱۹ بدون اجرای این تست‌ها ثبت شده بود.
+
+## ۲۱. تشخیص «خط اول» در سؤال‌های دارودرمانی اولیه و اصلاح بودجهٔ واقعی ورودی نویسنده — ۲۰۲۶-۱۲-۲۳
+
+### ۲۱.۱ ریشه‌یابی پاسخ ناقص «دارودرمانی اولیهٔ افسردگی اساسی»
+
+پس از استقرار بخش‌های ۱۸ تا ۲۰، در مثال «دارودرمانی اولیهٔ افسردگی اساسی» مقاله و داروها درست انتخاب می‌شدند اما پاسخ همچنان می‌گفت «دوز شروع و برنامهٔ دقیق مصرف در منابع بازیابی‌شده مشخص نشده است». سه علت هم‌زمان پیدا شد:
+
+1. **الگوی `first_line_treatment` عبارت دقیق فارسی را نمی‌شناخت.** الگوی قبلی در `backend/apps/ai_lab/lexical.py` فقط حالت‌هایی مثل «درمان اولیه» یا «داروی خط اول» را می‌گرفت و «دارودرمانی اولیهٔ …» (به‌هم‌چسبیده یا با «خط اول» بعد از «دارودرمانی») را False برمی‌گرداند. در نتیجه `context.first_line_regimen` و `first_line_without_regimen` false می‌شدند، امتیاز «درمان اولیه» به بخش‌ها داده نمی‌شد، بخش‌های پس از درمان اولیه کنار نمی‌رفتند و `first_line_without_regimen` برای `for_question` هم false بود.
+2. **سوییپ دوز فقط به `regimen_requested` گره خورده بود.** وقتی پلنر برای سؤال «انتخاب داروی خط اول» مقدار `regimen_requested=false` می‌داد (که از نظر معنایی درست است؛ کاربر «دوز» نخواسته)، مسیر `complete_regimens`/`sweep_drug_doses` و نقش‌های رژیم در `focus_passages`، `hierarchy`، `source_context` و `ordered_evidence` اصلاً اجرا نمی‌شدند؛ در نتیجه شواهد دوز مونوگراف‌های خط اول (escitalopram/sertraline) وارد scope نمی‌شد.
+3. **بودجهٔ توکن ورودی نویسنده کمتر از واقع محاسبه می‌شد.** در `_answer_agent_loop` سربار فقط `AGENT_PROMPT` و بخشی از متادیتا کسر می‌شد، اما اسکیمای ابزار `SEARCH_TOOL` (که در هر درخواست نویسنده ارسال می‌شود) و پیام اولیهٔ واقعی (`initial_payload`) در بودجه لحاظ نمی‌شدند؛ پس شواهدِ پذیرفته‌شده می‌توانست از سقف واقعی `AI_LAB_HYBRID_CONTEXT_TOKENS` عبور کند یا برعکس، برش `_admit_evidence` زودهنگام شود.
+
+### ۲۱.۲ اصلاحات انجام‌شده
+
+- **`backend/apps/ai_lab/lexical.py`**
+  - الگوی `first_line_treatment` تعمیم یافت تا «دارودرمانی اولیه»، «دارودرمانی اولیهٔ …»، «دارودرمانی خط اول»، «درمان دارویی اولیه» و «دارو درمانی اولیه» را هم بشناسد (با نرمال‌سازی نیم‌فاصله/ی/ک مانند قبل). عبارت‌های منفی مثل «عوارض دارو»، «خط دوم درمان» و «درمان نگهدارنده» همچنان False می‌مانند.
+  - تابع جدید `regimen_evidence(profile)` اضافه شد: «برای پاسخ باید شاهد دوز/رژیم از منبع جمع شود» را از «نبود دوز پاسخ را ناقص می‌کند» جدا می‌کند. مقدار True است اگر `regimen_requested` یا `regimen_evidence` پروفایل درست باشد.
+- **`backend/apps/ai_lab/question_profile.py`**
+  - `for_question` برای سؤال `first_line_without_regimen` (وقتی Niّت درمان/دارودرمانی دارد یا پروفایل قبلاً رژیم‌خواه بوده) اهداف دوز/کلیوی را از `objectives` برمی‌دارد، `regimen_requested` را False و `regimen_evidence` را True می‌گذارد؛ `dose_required` و `requirements` دیگر `drug_regimen` نمی‌خواهند اما `treatment_selection` می‌ماند.
+  - `validate` کلید داخلی `regimen_evidence` را (که هرگز از پلنر نمی‌آید و فقط توسط `for_question` ساخته می‌شود) می‌پذیرد و اگر bool باشد در خروجی حفظ می‌کند؛ برای مقدار غیر bool یا کلید ناشناخته دیگر همچنان `INVALID_SEARCH_TOOL_ARGUMENTS` می‌دهد. این لازم است چون `HybridRetriever.search` پروفایل دریافتی را دوباره با `profiles.validate` اعتبارسنجی می‌کند و پیش از این اصلاح، کلید جدید باعث خطای سراسری جست‌وجو می‌شد.
+- **جدا کردن گیت شواهد از گیت الزام دوز:** در `regimens.py`، `source_context.py`، `evidence.py`، `hierarchy.py`، `retrieval.py`، `hybrid_agent.py` و `persian.py` تمام شرط‌های «آیا رژیم/دوز جمع شود؟» به `lexical.regimen_evidence(profile)` تغییر کرد؛ در حالی که `dose_required`/`requirements`/پیام ناقص‌بودن همچنان به `regimen_requested` وابسته‌اند. بنابراین سؤال انتخاب داروی خط اول، دوز مونوگراف‌های خط اول را جمع می‌کند اما اگر دوز پیدا نشد پاسخ را «ناقص» علامت نمی‌زند.
+- **`backend/apps/ai_lab/hybrid_agent.py`**
+  - سربار بودجهٔ نویسنده اکنون `AGENT_PROMPT` + `SEARCH_TOOL` + `initial_payload` واقعی + `question_profile`/`requirements` + حاشیهٔ ۱۶۰ توکن را کسر می‌کند و بودجهٔ مؤثر از سقف `AI_LAB_HYBRID_CONTEXT_TOKENS` بیرون نمی‌آید.
+  - فیلدهای عیب‌یابی جدید در audit: `writer_overhead_tokens`، `evidence_budget_tokens`، `evidence_considered`، `evidence_admitted`، `evidence_skipped`.
+
+### ۲۱.۳ تست‌های اضافه‌شده
+
+- `backend/apps/ai_lab/test_lexical.py` — عبارت‌های دقیق «دارودرمانی اولیهٔ افسردگی اساسی»، «دارودرمانی اولیه افسردگی اساسی»، «دارودرمانی خط اول افسردگی» و «درمان دارویی اولیه افسردگی» باید `first_line_regimen` را True کنند (تست‌های منفی موجود حفظ شده‌اند).
+- `backend/apps/ai_lab/test_question_profile.py` — `for_question` برای «دارودرمانی اولیهٔ افسردگی اساسی»: `regimen_requested=False`، `regimen_evidence=True`، `dose_required=False`، نبود `drug_regimen` در `requirements`، وجود `treatment_selection`؛ به‌علاوه رفت‌وبرگشت `validate` که پرچم داخلی را حفظ می‌کند و مقدار نامعتبر را رد می‌کند.
+- `backend/apps/ai_retrieval/test_p2_regressions.py` — تست سرتاسری با همان فیکسچر افسردگی و ۱۰ داروی جایگزین: پروفایلی که پلنر آن را `regimen_requested=False` داده و `for_question` آن را به `regimen_evidence=True` تبدیل کرده، باید `dose_sweep >= 2` را اجرا کند و دوز بزرگسال «Initial 50 mg once daily» (سرترالین) و «Initial 10 mg once daily» (اس‌سیتالوپرام) را در passages نهایی داشته باشد.
+- `backend/apps/ai_retrieval/test_phase4_infra.py` — بودجهٔ `_admit_evidence` باید علاوه بر `AGENT_PROMPT`، اسکیمای `SEARCH_TOOL` را هم کسر شده داشته باشد.
+
+همهٔ فایل‌های تغییر‌یافته با `python3 -m py_compile` و بررسی `git diff --check` بدون خطا بررسی شدند؛ الگوی خط‌اول هم با پایتون خالص روی ۱۳ عبارت مثبت و ۴ عبارت منفی آزمایش شد. اجرای تست‌های Django در این کانتینر ممکن نیست (Django و PostgreSQL+pgvector نصب نیستند) و باید روی ماشین دارای PostgreSQL اجرا شود:
+
+```bash
+cd backend
+python manage.py test apps.ai_lab.test_lexical apps.ai_lab.test_question_profile \
+  apps.ai_retrieval.test_p2_regressions apps.ai_retrieval.test_phase4_infra \
+  apps.ai_retrieval.test_phase6_regressions apps.ai_retrieval.test_phase5_guarantees \
+  apps.ai_retrieval.test_evidence apps.ai_retrieval.test_retrieval \
+  apps.ai_lab.test_persian
+```
+
+### ۲۱.۴ فایل‌ها و نکات عملیاتی
+
+- فایل‌های تغییریافته: `lexical.py`، `question_profile.py`، `persian.py`، `hybrid_agent.py`، `evidence.py`، `hierarchy.py`، `regimens.py`، `retrieval.py`، `source_context.py` و تست‌های مرتبط.
+- نیازی به تغییر env، بازسازی نمایه یا پاک‌کردن کش نیست؛ `AI_LAB_HYBRID_CONTEXT_TOKENS=8000` و `AI_LAB_WRITER_MAX_TOKENS=4096` فعلی حفظ می‌شوند و فقط بودجهٔ واقعی شواهد درست محاسبه می‌شود.
+- اگر پاسخ همچنان دوز خط اول را نیاورد، در خروجی `diagnose_smart_search` مقادیر `source_context.dose_sweep`، `regimen_drugs`، `writer_overhead_tokens`، `evidence_budget_tokens` و `evidence_skipped` را بررسی کنید: `dose_sweep=0` یعنی پروفایل/سوییپ اجرا نشده و `evidence_skipped` بالا یعنی بودجهٔ شواهد در حال برش است.
