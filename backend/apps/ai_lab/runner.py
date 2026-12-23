@@ -2,15 +2,18 @@
 import re
 import time
 from uuid import uuid4
+import logging
 from django.conf import settings
 from django.core.cache import caches
-from django.db import IntegrityError, transaction, close_old_connections
+from django.db import DatabaseError, IntegrityError, transaction, close_old_connections
 from django.utils import timezone
 from rest_framework.response import Response
 from apps.core.exceptions import PlatformAPIError
 from . import events, jobs, job_store, telemetry
 from .models import SearchConversation, SearchRun
 from .provider import ProviderError
+
+_logger = logging.getLogger(__name__)
 
 
 def conversation_history(conversation, limit=4):
@@ -211,12 +214,24 @@ def execute(job_id):
         details=getattr(exc,"details",None)
         error={"code":code, **({"details":details} if details else {})}
         values={"status":"failed","error":error}
-        run=SearchRun.objects.filter(pk=job_id).first()
+        # A soft time limit kills the in-flight query; reset the aborted
+        # connection so the failure is still settled and persisted instead of
+        # raising a second ProgrammingError and leaving the run "running".
+        from .views import flush_with_retry, reset_database_connection
+        reset_database_connection()
+        run=flush_with_retry(
+            lambda: SearchRun.objects.filter(pk=job_id).first(),
+            f"failure load {job_id}",
+        )
         if run and run.status in {"queued","running"}:
             from apps.ai_wallet.services import settle
-            settle(run.pk,outcome="failed")
+            flush_with_retry(lambda: settle(run.pk,outcome="failed"),
+                             f"failure settle {job_id}")
             run.status="failed";run.finished_at=timezone.now();run.encrypted_result=job_store.encode(values)
-            run.save(update_fields=["status","finished_at","encrypted_result"])
+            flush_with_retry(
+                lambda: run.save(update_fields=["status","finished_at","encrypted_result"]),
+                f"failure persist {job_id}",
+            )
             record=job_store.snapshot(run)
             caches["throttle"].set(f"ai-lab:job:{job_id}",record,jobs.TTL)
             try:events.append(job_id,{"type":"complete","job":jobs.public(record)})

@@ -1,6 +1,6 @@
 """Bounded, lexical retrieval for AI search only. No embeddings or clinical answers."""
 from dataclasses import dataclass
-from functools import reduce
+from functools import lru_cache, reduce
 import operator
 import re
 
@@ -67,6 +67,7 @@ INTENTS = {
                        r"initial (?:approach|assessment|management)|immediate|emergency|prehospital|resuscitation|basic life support|cardiac arrest|unresponsive|airway"),
     "general": (r"(?!)", r"summary|overview"),
 }
+_INTENT_PATTERNS = {name: re.compile(pattern[1]) for name, pattern in INTENTS.items()}
 HINTS = {
     "adverse_effects": "adverse reactions side effects warnings precautions",
     "renal_dose": "renal impairment kidney dialysis dosing",
@@ -245,6 +246,10 @@ def initial_match(path, text=""):
     # are ranked on their own merit instead of being demoted below unrelated text.
     if re.search(INITIAL_THERAPY, " > ".join(path), re.I):
         return 2
+    # Cheap reject before splitting long paragraphs; a phrase that cannot match
+    # the complete text cannot match any single sentence either.
+    if not text or not re.search(INITIAL_THERAPY, text, re.I):
+        return 0
     return int(any(re.search(INITIAL_THERAPY, sentence, re.I)
                    for sentence in re.split(r"(?<=[.!?])\s+", text)))
 
@@ -298,18 +303,31 @@ def search_context(question, queries=(), *, lookup_kind="topic", audience="gener
                          first_line, constraints, therapy_entities)
 
 
+@lru_cache(maxsize=64)
+def _context_term_sets(context):
+    """Precomputed context term sets shared by every paragraph/heading score."""
+    return (
+        frozenset(set(context.terms) | clinical_terms(" ".join(context.terms))),
+        frozenset(set(context.concepts) | clinical_terms(" ".join(context.concepts))),
+        frozenset(set(context.aspects) | clinical_terms(" ".join(context.aspects))),
+    )
+
+
 def heading_score(heading, path, context):
     own, ancestors = heading.lower(), " ".join(path[:-1]).lower()
-    own_terms = set(tokens(own)) | clinical_terms(own)
-    ancestor_terms = set(tokens(ancestors)) | clinical_terms(ancestors)
-    context_terms = set(context.terms) | clinical_terms(" ".join(context.terms))
-    aspect_terms = set(context.aspects) | clinical_terms(" ".join(context.aspects))
+    own_words = tokens(own)
+    own_terms = set(own_words) | clinical_terms(own, own_words)
+    ancestor_words = tokens(ancestors)
+    ancestor_terms = set(ancestor_words) | clinical_terms(ancestors, ancestor_words)
+    context_terms, _concept_terms_set, aspect_terms = _context_term_sets(context)
     score = 0.0
     for intent in context.intents:
-        pattern = INTENTS[intent][1]
-        if re.search(pattern, own):
+        pattern = _INTENT_PATTERNS.get(intent)
+        if pattern is None:
+            continue
+        if pattern.search(own):
             score += 12
-        elif re.search(pattern, ancestors):
+        elif pattern.search(ancestors):
             score += 6
     score += min(6, len(own_terms & context_terms))
     score += min(3, len(ancestor_terms & context_terms)) * .5
@@ -341,11 +359,10 @@ def heading_score(heading, path, context):
     return score
 
 
-def text_score(text, context):
-    words = set(tokens(text)) | clinical_terms(text)
-    context_terms = set(context.terms) | clinical_terms(" ".join(context.terms))
-    concept_terms_set = set(context.concepts) | clinical_terms(" ".join(context.concepts))
-    aspect_terms = set(context.aspects) | clinical_terms(" ".join(context.aspects))
+def text_score(text, context, *, initial=None):
+    words_list = tokens(text)
+    words = set(words_list) | clinical_terms(text, words_list)
+    context_terms, concept_terms_set, aspect_terms = _context_term_sets(context)
     # Saturating term coverage, not length or repeated keyword frequency.
     score = (len(words & context_terms) + min(3, len(words & concept_terms_set))
              + min(8, 2 * len(words & aspect_terms)))
@@ -353,7 +370,7 @@ def text_score(text, context):
         # An explicit recommendation outranks repeated background keywords.
         score += 12
     if context.first_line_regimen:
-        score += 12 * initial_match((), text)
+        score += 12 * (initial_match((), text) if initial is None else initial)
         if "dose" in context.intents or "renal_dose" in context.intents:
             score += regimen_score(text)
     return score
@@ -536,11 +553,12 @@ CLINICAL_GROUPS = (
 )
 
 
-def clinical_terms(text):
+def clinical_terms(text, words=None):
     """Stemmed comparison terms with common clinical synonyms/abbreviations."""
-    words = tokens(text or "")
+    words = tokens(text or "") if words is None else list(words)
+    unique_words = set(words)
     result = set()
-    for word in words:
+    for word in unique_words:
         if word in STOP_WORDS:
             continue
         stem = title_stem(word)
@@ -552,6 +570,6 @@ def clinical_terms(text):
     for group in CLINICAL_GROUPS:
         if stems & group:
             result.update(group)
-    if "blood" in words and "pressure" in words:
+    if "blood" in unique_words and "pressure" in unique_words:
         result.update({"hypertens", "blood", "pressur"})
     return result

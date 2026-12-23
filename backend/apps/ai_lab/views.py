@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+import logging
 from threading import Event, Lock, Thread
 import time
 from types import SimpleNamespace
@@ -7,7 +8,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from django.conf import settings
 from django.core.cache import caches
-from django.db import IntegrityError, close_old_connections, transaction
+from django.db import DatabaseError, IntegrityError, close_old_connections, connections, transaction
 from django.db.models import Count
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
@@ -35,6 +36,44 @@ _executor = ThreadPoolExecutor(
     thread_name_prefix="reference-lab")
 _instance = uuid4().hex
 TTL = jobs.TTL
+_logger = logging.getLogger(__name__)
+
+
+def reset_database_connection():
+    """Drop an aborted/unusable DB connection before persisting a terminal state.
+
+    A Celery soft time limit interrupts the Python signal handler while a
+    query is in flight, leaving the worker's shared connection in an aborted
+    state. Every later query (wallet settlement, SearchRun persistence) then
+    fails with ``ProgrammingError`` and the failure outcome never reaches the
+    user or the wallet. Closing the connection makes Django open a fresh one;
+    connections owned by an active ``atomic()`` block (tests, request
+    transactions) are left alone so their rollback semantics stay intact.
+    """
+    for conn in connections.all(initialized_only=True):
+        if conn.in_atomic_block:
+            continue
+        try:
+            conn.close()
+        except Exception:
+            _logger.warning("ai_lab connection close failed", exc_info=True)
+    try:
+        close_old_connections()
+    except Exception:
+        _logger.warning("ai_lab connection reset failed", exc_info=True)
+
+
+def flush_with_retry(action, description):
+    """Run a terminal DB write; after a dropped query retry once on a fresh connection."""
+    for attempt in (0, 1):
+        try:
+            return action()
+        except DatabaseError:
+            if attempt:
+                _logger.exception("ai_lab %s failed after retry", description)
+                reset_database_connection()
+                return None
+            reset_database_connection()
 
 
 class AskSerializer(serializers.Serializer):
@@ -224,16 +263,32 @@ def _run(job_id, user, payload, slot, *, durable=False):
             part.get("status") == "answered" and part.get("items") for part in parts))
         if durable:
             from apps.ai_wallet.services import settle
-            settle(job_id,outcome=values["status"])
+            # A soft time limit interrupts the original query; retry the
+            # settlement on a fresh connection instead of losing the outcome
+            # to a ProgrammingError (wallet reconciler also finishes it later).
+            flush_with_retry(lambda: settle(job_id, outcome=values["status"]),
+                             f"settle {job_id}")
         trace.mark("credit_settled_ms")
         with state_lock:
             stopped.set()
-            record = jobs.read(job_id, user.pk, verify_sql=False)
+            record = flush_with_retry(
+                lambda: jobs.read(job_id, user.pk, verify_sql=False),
+                f"record read {job_id}",
+            )
             if record and record.get("status") == "running":
                 record={**record, **values, "metrics": trace.snapshot(), "revision": record.get("revision", 0) + 1}
                 if durable or initial.get("history_saved"):
-                    SearchRun.objects.filter(pk=job_id, owner=user).update(status=values["status"],finished_at=timezone.now(),
-                        heartbeat_at=timezone.now(),encrypted_result=job_store.encode(jobs.public(record)))
+                    finished_at = timezone.now()
+                    persisted = {
+                        "status": values["status"],
+                        "finished_at": finished_at,
+                        "heartbeat_at": finished_at,
+                        "encrypted_result": job_store.encode(jobs.public(record)),
+                    }
+                    flush_with_retry(
+                        lambda: SearchRun.objects.filter(pk=job_id, owner=user).update(**persisted),
+                        f"result persist {job_id}",
+                    )
                 trace.mark("result_persisted_ms")
                 record["metrics"]=trace.snapshot()
                 try:
@@ -272,15 +327,20 @@ def _run(job_id, user, payload, slot, *, durable=False):
         finish({"status": "complete", "result": result})
     except ProviderError as exc:
         telemetry.log_failure(job_id, exc, stage=last_stage)
+        reset_database_connection()
         finish({"status": "failed", "error": {
             "code": exc.code, "provider_status": exc.status,
             "model": getattr(exc, "model", configured_models().get(payload["model"])),
         }})
     except PlatformAPIError as exc:
         telemetry.log_failure(job_id, exc, stage=last_stage)
+        reset_database_connection()
         finish({"status": "failed", "error": {"code": exc.code, "details": exc.details}})
     except Exception as exc:
         telemetry.log_failure(job_id, exc, stage=last_stage)
+        # SoftTimeLimitExceeded / a cancelled query can leave the connection
+        # aborted; finish() must still be able to settle and persist.
+        reset_database_connection()
         finish({"status": "failed", "error": {"code": "EXPERIMENT_FAILED"}})
     finally:
         trace.finish("failed")

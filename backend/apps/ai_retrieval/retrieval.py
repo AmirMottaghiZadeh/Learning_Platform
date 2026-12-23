@@ -1295,6 +1295,7 @@ class HybridRetriever:
                             context=context, chunks=candidates, chunk_scores=scores,
                             profile=question_profile, audience=audience,
                             lookup_kind=lookup_kind, intent=intent,
+                            max_articles=hierarchy_limit,
                         )
                     hierarchy_audit["catalog_articles"] = len(shortlist)
                     hierarchy_audit["candidate_articles"] = len(top_article_ids)

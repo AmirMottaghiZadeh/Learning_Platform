@@ -250,6 +250,33 @@ class DurableSearchTests(TestCase):
         with override_settings(AI_LAB_USER_IDS={str(learner.pk)}):
             self.assertFalse(self.client.get("/api/v1/ai-lab/status/").data["enabled"])
 
+    def test_soft_time_limit_failure_retries_settle_on_a_fresh_connection(self):
+        # A Celery soft time limit interrupts the running query and leaves the
+        # worker connection aborted; settlement used to raise ProgrammingError
+        # inside views.finish, so the user stayed on a paid "running" search.
+        from django.db import ProgrammingError
+        identifier = self.submit().data["job_id"]
+        outcomes = []
+
+        def settle(job_id, *, outcome="", **kwargs):
+            outcomes.append(outcome)
+            if len(outcomes) == 1:
+                raise ProgrammingError("current transaction is aborted")
+            return None
+
+        with patch.object(views, "answer", side_effect=RuntimeError("SoftTimeLimitExceeded")), \
+                patch.object(views, "close_old_connections"), \
+                patch.object(runner, "close_old_connections"), \
+                patch.object(views, "reset_database_connection") as reset, \
+                patch("apps.ai_wallet.services.settle", side_effect=settle):
+            runner.execute(identifier)
+        self.assertGreaterEqual(reset.call_count, 1)
+        self.assertEqual(outcomes[:2], ["failed", "failed"])
+        result = jobs.read(identifier, self.user.pk)
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["error"]["code"], "EXPERIMENT_FAILED")
+        self.assertEqual(SearchRun.objects.get(pk=identifier).status, "failed")
+
 
 @override_settings(AI_LAB_EVENT_REDIS_URL="", ENVIRONMENT="local")
 class EventJournalTests(SimpleTestCase):

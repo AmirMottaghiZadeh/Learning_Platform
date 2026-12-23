@@ -10,7 +10,9 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 import uuid
 
+from django.db import connection
 from django.test import SimpleTestCase, TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 
 from apps.ai_lab import hybrid_agent as agent, lexical, persian, question_profile as profiles
 from apps.ai_lab.models import (
@@ -740,3 +742,116 @@ class P1RootRankingTests(_SubtreeFixture):
             preferred=("4601",), limit=10,
         )
         self.assertEqual([row.source_id for row in ranked], ["4602", "4601"])
+
+
+class P1HierarchyPerformanceTests(_SubtreeFixture):
+    """The hierarchy must stay bounded when the catalog holds many articles.
+
+    The worker used to spend 107-115s and 3413 queries inside
+    ``hierarchy_scope`` because every catalog/scope/planner article entered
+    subtree scoring and each tree level issued its own paragraph query, which
+    ended in ``SoftTimeLimitExceeded``. These tests pin the article cap, the
+    one-query-per-article paragraph loading and the single title scoring pass.
+    """
+
+    def _context_and_profile(self, query="focal seizure treatment"):
+        profile = self._profile()
+        context = lexical.search_context(
+            query, [query], intent="drug_therapy", question_profile=profile,
+        )
+        return profile, context
+
+    def test_max_articles_defaults_to_unlimited_and_caps_scored_articles(self):
+        import inspect
+        params = inspect.signature(hierarchy.select_section_subtrees).parameters
+        self.assertEqual(params["max_articles"].default, 0)
+
+        query = "focal seizure treatment"
+        profile, context = self._context_and_profile(query)
+        articles = [
+            self._article(f"470{idx}", f"Focal seizures: Treatment option {idx}",
+                          ["Initial therapy", "Dosing"])
+            for idx in range(5)
+        ]
+        weak = self._article(
+            "4710", "Focal seizures in patients with brain tumors: Overview",
+            ["Initial therapy"],
+        )
+        rows, audit = hierarchy.select_section_subtrees(
+            self.generation.pk, [weak, *articles], query,
+            context=context, profile=profile, intent="drug_therapy", max_articles=3,
+        )
+        self.assertEqual(audit["articles"], 3)
+        selected_ids = {item["article_id"] for item in audit["selected"]}
+        self.assertNotIn("4710", selected_ids)
+        self.assertTrue(selected_ids)
+        self.assertTrue(all(article_id.startswith("470") for article_id in selected_ids))
+
+    def test_paragraph_loading_is_one_query_per_article_not_per_tree_level(self):
+        query = "focal seizure treatment"
+        profile, context = self._context_and_profile(query)
+        articles = []
+        for a_index in range(3):
+            article = self._article(
+                f"472{a_index}", f"Focal seizures: Treatment chapter {a_index}",
+                [],
+            )
+            parent = ReferenceSection.objects.create(
+                article=article, ordinal=1, source_id="R1", heading="Initial therapy",
+                heading_path=["Initial therapy"], hierarchy_known=True,
+            )
+            child = ReferenceSection.objects.create(
+                article=article, ordinal=2, source_id="R2", heading="Monotherapy",
+                heading_path=["Initial therapy", "Monotherapy"], hierarchy_known=True,
+                parent=parent,
+            )
+            grandchild = ReferenceSection.objects.create(
+                article=article, ordinal=3, source_id="R3", heading="Dosing",
+                heading_path=["Initial therapy", "Monotherapy", "Dosing"],
+                hierarchy_known=True, parent=child,
+            )
+            for ordinal, section in enumerate((parent, child, grandchild), 1):
+                for row_index in range(2):
+                    ReferenceParagraph.objects.create(
+                        article=article, section=section, ordinal=ordinal * 10 + row_index,
+                        retrieval_number=ordinal * 10 + row_index,
+                        source_anchor=f"B{ordinal}{row_index}", kind="text",
+                        text=f"Focal seizure initial therapy monotherapy dosing row {row_index}.",
+                    )
+            articles.append(article)
+
+        with CaptureQueriesContext(connection) as captured:
+            rows, audit = hierarchy.select_section_subtrees(
+                self.generation.pk, articles, query,
+                context=context, profile=profile, intent="drug_therapy", max_articles=3,
+            )
+        # 1 sections query + 1 paragraph query per article + 1 final row load.
+        # Per-level loading used to add one query per tree depth per article
+        # (and one per article for every extra article in the catalog).
+        self.assertLessEqual(len(captured.captured_queries), 8, captured.captured_queries)
+        self.assertTrue(rows)
+        self.assertGreaterEqual(audit["subtrees"], 3)
+        self.assertGreaterEqual(audit["paragraphs"], len(rows))
+
+    def test_title_scoring_runs_once_per_article(self):
+        query = "focal seizure treatment"
+        profile, context = self._context_and_profile(query)
+        articles = [
+            self._article(f"473{idx}", f"Focal seizures: Treatment option {idx}",
+                          ["Initial therapy"])
+            for idx in range(4)
+        ]
+        calls = []
+        original = hierarchy.article_title_score
+
+        def counting(title, *args, **kwargs):
+            calls.append(title)
+            return original(title, *args, **kwargs)
+
+        with patch.object(hierarchy, "article_title_score", side_effect=counting):
+            hierarchy.select_section_subtrees(
+                self.generation.pk, articles, query,
+                context=context, profile=profile, intent="drug_therapy",
+            )
+        # One pass over the catalog, never a second pass over the same titles.
+        self.assertEqual(sorted(calls), sorted(article.title for article in articles))

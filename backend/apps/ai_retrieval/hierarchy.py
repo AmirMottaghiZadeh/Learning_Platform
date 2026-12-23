@@ -15,6 +15,7 @@ The selection order is strictly top-down and never starts from chunks:
    navigation rows) without ordinal caps or chunk pre-selection.
 """
 from collections import defaultdict
+from functools import lru_cache
 import re
 
 from django.db.models import Q
@@ -24,13 +25,8 @@ from apps.ai_lab.models import ReferenceParagraph, ReferenceSection
 from . import regimens
 
 
-def _weighted_conditions(profile):
-    """Active conditions split into (primary, modifiers) preserving order.
-
-    The first named condition is the question's primary disease; additional
-    comorbid conditions are modifiers and must not outweigh it in title or
-    section ranking. String rows are tolerated for legacy/unvalidated profiles.
-    """
+def _active_conditions(profile):
+    """Tuple of active condition names in profile order (hashable for caching)."""
     active = []
     for row in (profile or {}).get("conditions", ()) or ():
         if isinstance(row, dict):
@@ -39,9 +35,51 @@ def _weighted_conditions(profile):
             active.append(str(row["name"]))
         elif isinstance(row, str) and row.strip():
             active.append(row.strip())
+    return tuple(active)
+
+
+@lru_cache(maxsize=64)
+def _split_conditions(active):
     if not active:
-        return [], []
+        return (), ()
     return active[:1], active[1:]
+
+
+def _weighted_conditions(profile):
+    """Active conditions split into (primary, modifiers) preserving order.
+
+    The first named condition is the question's primary disease; additional
+    comorbid conditions are modifiers and must not outweigh it in title or
+    section ranking. String rows are tolerated for legacy/unvalidated profiles.
+    """
+    return _split_conditions(_active_conditions(profile))
+
+
+@lru_cache(maxsize=64)
+def _prepared_conditions_for(active):
+    primary, modifiers = _split_conditions(active)
+    return (
+        tuple(regimens.prepare_condition(cond) for cond in primary),
+        tuple(regimens.prepare_condition(cond) for cond in modifiers),
+    )
+
+
+def _prepared_conditions(profile):
+    """Normalized primary/modifier conditions prepared once per profile."""
+    return _prepared_conditions_for(_active_conditions(profile))
+
+
+@lru_cache(maxsize=128)
+def _condition_stem_groups(names, *, exclude_digits=False):
+    groups = []
+    for cond in names:
+        stems = frozenset(
+            lexical.title_stem(word) for word in lexical.tokens(cond)
+            if word not in lexical.STOP_WORDS and not (exclude_digits and word.isdigit())
+        )
+        if stems:
+            groups.append(stems)
+    return tuple(groups)
 
 
 # Structural disease-qualifier detection replaces the old diabetes-centric
@@ -115,24 +153,42 @@ QUALIFIER_FILLER = frozenset({
     "impairment", "dysfunction", "patients", "people",
     "specific", "known", "underlying", "certain", "other", "medical",
 })
+QUALIFIER_FILLER_STEMS = frozenset(lexical.title_stem(word) for word in QUALIFIER_FILLER)
+
+
+def _profile_terms(profile):
+    if not isinstance(profile, dict):
+        return ()
+    parts = [str(profile.get("focus") or "")]
+    for row in profile.get("conditions", ()) or ():
+        parts.append(row.get("name", "") if isinstance(row, dict) else str(row))
+    for item in profile.get("medications", ()) or ():
+        parts.append(str(item))
+    for item in profile.get("constraints", ()) or ():
+        parts.append(str(item))
+    return tuple(parts)
+
+
+@lru_cache(maxsize=128)
+def _requested_terms_cached(query, parts):
+    return frozenset(lexical.tokens(" ".join((query or "", *parts))))
 
 
 def _requested_terms(query, profile=None):
-    parts = [query or ""]
-    if isinstance(profile, dict):
-        parts.append(str(profile.get("focus") or ""))
-        for row in profile.get("conditions", ()) or ():
-            parts.append(row.get("name", "") if isinstance(row, dict) else str(row))
-        for item in profile.get("medications", ()) or ():
-            parts.append(str(item))
-        for item in profile.get("constraints", ()) or ():
-            parts.append(str(item))
-    return set(lexical.tokens(" ".join(parts)))
+    return _requested_terms_cached(query or "", _profile_terms(profile))
+
+
+@lru_cache(maxsize=128)
+def _requested_stems_cached(query, parts):
+    return frozenset(
+        lexical.title_stem(token)
+        for token in _requested_terms_cached(query, parts)
+        if token not in lexical.STOP_WORDS
+    )
 
 
 def _requested_stems(query, profile=None):
-    return {lexical.title_stem(token) for token in _requested_terms(query, profile)
-            if token not in lexical.STOP_WORDS}
+    return _requested_stems_cached(query or "", _profile_terms(profile))
 
 
 def _unrequested_disease_stems(text, asked_stems):
@@ -144,7 +200,7 @@ def _unrequested_disease_stems(text, asked_stems):
         if not DISEASE_TERM.search(token):
             continue
         stem = lexical.title_stem(token)
-        if stem not in asked_stems and stem not in {lexical.title_stem(word) for word in QUALIFIER_FILLER}:
+        if stem not in asked_stems and stem not in QUALIFIER_FILLER_STEMS:
             stems.add(stem)
     return stems
 
@@ -212,20 +268,28 @@ def article_title_score(title, query, *, context=None, profile=None, audience="g
     # The primary condition outweighs comorbid modifiers so an article titled
     # after a secondary condition cannot displace the main disease chapter.
     primary_conditions, modifier_conditions = _weighted_conditions(profile)
-    for cond in primary_conditions:
-        if regimens.condition_matches(cond, lowered):
+    primary_hit = modifier_hit = False
+    if primary_conditions or modifier_conditions:
+        scope = regimens.prepare_scope(lowered)
+        primary_prepared, modifier_prepared = _prepared_conditions(profile)
+        primary_hit = any(
+            regimens.condition_matches_prepared(prepared, scope)
+            for prepared in primary_prepared
+        )
+        modifier_hit = any(
+            regimens.condition_matches_prepared(prepared, scope)
+            for prepared in modifier_prepared
+        )
+        if primary_hit:
             score += 24.0
         else:
-            cond_stems = {lexical.title_stem(w) for w in lexical.tokens(cond) if w not in lexical.STOP_WORDS}
-            if cond_stems:
-                score += 10.0 * len(cond_stems & title_stems) / len(cond_stems)
-    for cond in modifier_conditions:
-        if regimens.condition_matches(cond, lowered):
+            for group in _condition_stem_groups(primary_conditions):
+                score += 10.0 * len(group & title_stems) / len(group)
+        if modifier_hit:
             score += 14.0
         else:
-            cond_stems = {lexical.title_stem(w) for w in lexical.tokens(cond) if w not in lexical.STOP_WORDS}
-            if cond_stems:
-                score += 6.0 * len(cond_stems & title_stems) / len(cond_stems)
+            for group in _condition_stem_groups(modifier_conditions):
+                score += 6.0 * len(group & title_stems) / len(group)
 
     # Context/population alignment using context_words (pregestational/antenatal/
     # obstetric/maternal <-> pregnancy).
@@ -234,10 +298,9 @@ def article_title_score(title, query, *, context=None, profile=None, audience="g
         score += 18.0 * len(matched_constraints)
         score += lexical.heading_score(title, [title], context)
         score += 12.0 * lexical.therapy_title_fit(title, context)
-        if context.constraints and (primary_conditions or modifier_conditions) and matched_constraints:
-            if any(regimens.condition_matches(cond, lowered)
-                   for cond in (*primary_conditions, *modifier_conditions)):
-                score += 16.0
+        if (context.constraints and (primary_conditions or modifier_conditions)
+                and matched_constraints and (primary_hit or modifier_hit)):
+            score += 16.0
 
     concept_set = set(concepts) or _requested_stems(query, profile)
     if concept_set:
@@ -266,29 +329,41 @@ def article_title_score(title, query, *, context=None, profile=None, audience="g
     return score
 
 
-def rank_articles(articles, query, *, context=None, profile=None, audience="general",
-                  lookup_kind="topic", intent="general", preferred=(), limit=16):
-    """Rank article objects by clinical title relevance and return up to ``limit``."""
+def _ranked_articles_with_scores(articles, query, *, context=None, profile=None,
+                                 audience="general", lookup_kind="topic", intent="general",
+                                 preferred=(), limit=16):
     preferred = set(preferred)
     concepts = _requested_stems(query, profile)
-
-    def sort_key(article):
+    scored = []
+    for article in articles:
         score = article_title_score(
             article.title, query, context=context, profile=profile,
             audience=audience, lookup_kind=lookup_kind, intent=intent, concepts=concepts,
         )
-        return (
-            -round(score, 4),
-            # The planner's preferred list breaks ties between comparable
-            # titles; it must not lift a weakly matching article above one
-            # whose title actually matches the question's condition/context.
-            article.source_id not in preferred,
-            len(article.title),
-            article.source_id,
-        )
+        scored.append((article, score))
+    scored.sort(key=lambda item: (
+        -round(item[1], 4),
+        # The planner's preferred list breaks ties between comparable
+        # titles; it must not lift a weakly matching article above one
+        # whose title actually matches the question's condition/context.
+        item[0].source_id not in preferred,
+        len(item[0].title),
+        item[0].source_id,
+    ))
+    if limit:
+        scored = scored[:max(1, limit)]
+    return scored
 
-    ranked = sorted(articles, key=sort_key)
-    return ranked[:max(1, limit)] if limit else ranked
+
+def rank_articles(articles, query, *, context=None, profile=None, audience="general",
+                  lookup_kind="topic", intent="general", preferred=(), limit=16):
+    """Rank article objects by clinical title relevance and return up to ``limit``."""
+    return [
+        article for article, _score in _ranked_articles_with_scores(
+            articles, query, context=context, profile=profile, audience=audience,
+            lookup_kind=lookup_kind, intent=intent, preferred=preferred, limit=limit,
+        )
+    ]
 
 
 def build_section_tree(sections):
@@ -377,7 +452,8 @@ def _chunk_scores_by_section(sections, paragraphs_to_section, chunks, chunk_scor
     return per_section
 
 
-def paragraph_score(text, query, *, context, profile=None, intent="general", vector_score=0.0):
+def paragraph_score(text, query, *, context, profile=None, intent="general", vector_score=0.0,
+                    prepared_conditions=None):
     """Independent relevance score for one original paragraph.
 
     The paragraph is scored on its own text (question terms, requested aspects,
@@ -388,19 +464,27 @@ def paragraph_score(text, query, *, context, profile=None, intent="general", vec
     writer without any fixed count.
     """
     text = text or ""
-    score = float(lexical.text_score(text, context))
-    primary, modifiers = _weighted_conditions(profile)
-    lowered = text.lower()
-    for condition in primary:
-        if regimens.condition_matches(condition, lowered):
-            score += 4.0
-    for condition in modifiers:
-        if regimens.condition_matches(condition, lowered):
-            score += 2.0
+    initial = None
+    if context.first_line_regimen or context.first_line_preference:
+        initial = lexical.initial_match((), text)
+    score = float(lexical.text_score(text, context, initial=initial))
+    if prepared_conditions is None:
+        prepared_conditions = _prepared_conditions(profile)
+    primary, modifiers = prepared_conditions
+    if primary or modifiers:
+        scope = regimens.prepare_scope(text)
+        for condition in primary:
+            if regimens.condition_matches_prepared(condition, scope):
+                score += 4.0
+        for condition in modifiers:
+            if regimens.condition_matches_prepared(condition, scope):
+                score += 2.0
     if context.first_line_preference:
         # First-line content is a soft positive signal, never a filter on
         # later-line or maintenance paragraphs.
-        score += 6.0 * lexical.initial_match((), text)
+        if initial is None:
+            initial = lexical.initial_match((), text)
+        score += 6.0 * initial
     score += PARAGRAPH_VECTOR_WEIGHT * max(0.0, min(1.0, float(vector_score or 0.0)))
     return score
 
@@ -408,10 +492,12 @@ def paragraph_score(text, query, *, context, profile=None, intent="general", vec
 def score_paragraph_rows(rows, query, *, context, profile=None, intent="general", block_scores=None):
     """Score each paragraph independently on its own text plus its chunk cosine."""
     block_scores = block_scores or {}
+    prepared = _prepared_conditions(profile)
     return {
         row.pk: paragraph_score(
             row.text, query, context=context, profile=profile,
             intent=intent, vector_score=block_scores.get(row.pk, 0.0),
+            prepared_conditions=prepared,
         )
         for row in rows
     }
@@ -452,17 +538,11 @@ def score_article_sections(article, sections, query, *, context, chunks=(),
     therapy_intent = (intent in {"treatment", "drug_therapy", "dose", "renal_dose"}
                       or lexical.regimen_evidence(profile))
     primary_conditions, modifier_conditions = _weighted_conditions(profile)
-    def _stems(names):
-        groups = [
-            frozenset(lexical.title_stem(word) for word in lexical.tokens(cond)
-                      if word not in lexical.STOP_WORDS and not word.isdigit())
-            for cond in names
-        ]
-        return [group for group in groups if group]
-    primary_condition_stems = _stems(primary_conditions)
-    modifier_condition_stems = _stems(modifier_conditions)
+    primary_condition_stems = _condition_stem_groups(primary_conditions, exclude_digits=True)
+    modifier_condition_stems = _condition_stem_groups(modifier_conditions, exclude_digits=True)
     condition_stems = [*primary_condition_stems, *modifier_condition_stems]
     conditions = [*primary_conditions, *modifier_conditions]
+    primary_prepared, modifier_prepared = _prepared_conditions(profile)
     direct_scores = {}
     section_chunk_map = _chunk_scores_by_section(
         sections, paragraphs_to_section or {}, chunks, chunk_scores,
@@ -481,10 +561,11 @@ def score_article_sections(article, sections, query, *, context, chunks=(),
         # unrequested disease qualifier ("... in patients with brain tumors")
         # subtracts instead of pulling that subtree into the answer.
         if conditions:
-            primary_hit = any(regimens.condition_matches(cond, path_text)
-                              for cond in primary_conditions)
-            modifier_hit = any(regimens.condition_matches(cond, path_text)
-                               for cond in modifier_conditions)
+            path_scope = regimens.prepare_scope(path_text)
+            primary_hit = any(regimens.condition_matches_prepared(prepared, path_scope)
+                              for prepared in primary_prepared)
+            modifier_hit = any(regimens.condition_matches_prepared(prepared, path_scope)
+                               for prepared in modifier_prepared)
             if primary_hit:
                 score += 16.0
             if modifier_hit:
@@ -560,7 +641,7 @@ def select_section_subtrees(generation_id, articles, query, *, context,
                             chunks=(), chunk_scores=None, profile=None,
                             audience="general", lookup_kind="topic", intent="general",
                             max_subtrees_per_article=0, max_total_subtrees=0,
-                            exclude_paragraph_ids=()):
+                            max_articles=0, exclude_paragraph_ids=()):
     """Select every matching section heading across the top articles and load ALL paragraphs.
 
     Selection is strictly title -> section -> subsection -> ... : articles are
@@ -573,6 +654,11 @@ def select_section_subtrees(generation_id, articles, query, *, context,
     article priority and source order. Every paragraph of a selected section
     enters scope (all exclusion reasons except ``navigation``), including short
     dose labels, complex tables and long prose.
+
+    ``max_articles`` caps how many title-ranked articles are scored (``0`` =
+    unlimited for legacy callers). The caller passes its configured hierarchy
+    limit so a catalog of hundreds of articles cannot explode the per-section
+    and per-paragraph scoring into thousands of queries and minutes of CPU.
     """
     if not articles:
         return [], {"enabled": True, "articles": 0, "subtrees": 0, "paragraphs": 0, "selected": []}
@@ -595,7 +681,7 @@ def select_section_subtrees(generation_id, articles, query, *, context,
     if not filtered_articles:
         return [], {"enabled": True, "articles": 0, "subtrees": 0, "paragraphs": 0, "selected": []}
 
-    ranked_articles = rank_articles(
+    ranked_scored = _ranked_articles_with_scores(
         filtered_articles, query, context=context, profile=profile,
         audience=audience, lookup_kind=lookup_kind, intent=intent,
         limit=len(filtered_articles),
@@ -605,20 +691,19 @@ def select_section_subtrees(generation_id, articles, query, *, context,
     # monograph pulled in only by a chunk cosine hit) must not inject its own
     # headings into the scope. If no title scores positively, keep the single
     # best title-ranked article so the question still has a starting chapter.
-    concepts = _requested_stems(query, profile)
-    title_scores = {
-        article.source_id: article_title_score(
-            article.title, query, context=context, profile=profile,
-            audience=audience, lookup_kind=lookup_kind, intent=intent, concepts=concepts,
-        )
-        for article in ranked_articles
-    }
     relevant_articles = [
-        article for article in ranked_articles if title_scores.get(article.source_id, 0.0) > 0
+        article for article, score in ranked_scored if score > 0
     ]
-    if not relevant_articles and ranked_articles:
-        relevant_articles = ranked_articles[:1]
+    if not relevant_articles and ranked_scored:
+        relevant_articles = [ranked_scored[0][0]]
     ranked_articles = relevant_articles
+    article_cap = int(max_articles or 0)
+    if article_cap > 0:
+        # Only the top title-ranked articles are scored: every additional
+        # article multiplies the section and paragraph scoring work and the
+        # request used to hit the worker soft time limit before selection
+        # even finished.
+        ranked_articles = ranked_articles[:article_cap]
     # Index chunks per article once so we never re-scan unrelated articles.
     chunks_by_article = defaultdict(list)
     chunk_block_ids = set()
@@ -668,27 +753,27 @@ def select_section_subtrees(generation_id, articles, query, *, context,
                     block_scores[block_id] = sim
         article_block_scores[article.pk] = block_scores
         paragraph_scores_by_section = {}
-        loaded_sections = set()
-
-        def ensure_paragraph_scores(section_ids):
-            missing = [sid for sid in section_ids if sid not in loaded_sections]
-            if not missing:
-                return
-            grouped = defaultdict(list)
-            for row in ReferenceParagraph.objects.filter(
-                    section_id__in=missing,
-            ).exclude(exclusion_reason="navigation").exclude(text__isnull=True).exclude(
-                    text="").only("pk", "section_id", "text"):
-                grouped[row.section_id].append(row)
-            for sid in missing:
-                loaded_sections.add(sid)
-                rows_for_section = grouped.get(sid, ())
-                scored_rows = score_paragraph_rows(
-                    rows_for_section, query, context=context, profile=profile,
-                    intent=intent, block_scores=block_scores,
-                )
-                paragraph_row_scores.update(scored_rows)
-                paragraph_scores_by_section[sid] = list(scored_rows.values())
+        # Load every eligible paragraph of this article's sections in ONE query
+        # and score them together. The level loop below visits every node of
+        # the tree anyway, so loading per level multiplied the query count by
+        # the tree depth without ever skipping work.
+        section_ids = [section.pk for section in sections]
+        rows_by_section = defaultdict(list)
+        for row in ReferenceParagraph.objects.filter(
+                section_id__in=section_ids,
+        ).exclude(exclusion_reason="navigation").exclude(text__isnull=True).exclude(
+                text="").only("pk", "section_id", "text"):
+            rows_by_section[row.section_id].append(row)
+        article_rows = [row for rows_for_section in rows_by_section.values()
+                        for row in rows_for_section]
+        if article_rows:
+            scored_rows = score_paragraph_rows(
+                article_rows, query, context=context, profile=profile,
+                intent=intent, block_scores=block_scores,
+            )
+            paragraph_row_scores.update(scored_rows)
+            for sid, rows_for_section in rows_by_section.items():
+                paragraph_scores_by_section[sid] = [scored_rows[row.pk] for row in rows_for_section]
 
         # Strictly top-down level selection: article title selects root
         # sections, then each selected parent selects its children with the
@@ -701,7 +786,6 @@ def select_section_subtrees(generation_id, articles, query, *, context,
         levels = 0
         while frontier and levels < 128:
             levels += 1
-            ensure_paragraph_scores(frontier)
             evaluated = {
                 sid: combine_section_score(
                     heading_scores.get(sid, 0.0), paragraph_scores_by_section.get(sid, ()),

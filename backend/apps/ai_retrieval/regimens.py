@@ -1,4 +1,5 @@
 """Source-level regimen coverage used for retrieval and packing, never to generate a dose."""
+from functools import lru_cache
 import re
 
 from apps.ai_lab import lexical
@@ -98,50 +99,81 @@ def drug_name_matches(title_root, drug_names):
     return False
 
 
-def condition_matches(condition, scope_text):
-    """Flexible condition matcher (token-order-independent stems + qualifier guards).
+CONDITION_QUALIFIERS = frozenset({"type", "types", "stage", "stages", "grade", "grades", "class", "level", "step"})
 
-    Handles UpToDate indication formatting such as "Diabetes mellitus, type 2:"
-    or "Diabetes mellitus (type 2):" against queries like "type 2 diabetes",
-    while refusing conflicting subtypes (e.g. type 1 vs type 2, diabetes
-    insipidus vs diabetes mellitus).
-    """
+
+@lru_cache(maxsize=256)
+def prepare_condition(condition):
+    """Normalize a condition once so every paragraph can reuse the same matcher."""
     cond_norm = normalize(condition or "")
+    if not cond_norm:
+        return None
+    cond_tokens = tuple(t for t in lexical.tokens(cond_norm) if t not in lexical.STOP_WORDS)
+    cond_stems = frozenset(lexical.title_stem(t) for t in cond_tokens)
+    core_stems = frozenset(
+        lexical.title_stem(t) for t in cond_tokens
+        if t not in CONDITION_QUALIFIERS and not t.isdigit()
+    )
+    return (
+        cond_norm,
+        cond_tokens,
+        cond_stems,
+        core_stems,
+        frozenset(re.findall(r"\btype\s+([1-4])\b", cond_norm)),
+        frozenset(re.findall(r"\bstage\s+([1-5])\b", cond_norm)),
+    )
+
+
+@lru_cache(maxsize=512)
+def prepare_scope(scope_text):
+    """Normalize/tokenize a paragraph/heading once for all condition checks."""
     scope_norm = normalize(scope_text or "")
-    if not cond_norm or not scope_norm:
+    if not scope_norm:
+        return None
+    scope_tokens = lexical.tokens(scope_norm)
+    return (
+        scope_norm,
+        frozenset(lexical.title_stem(t) for t in scope_tokens),
+        frozenset(re.findall(r"\btype\s+([1-4])\b", scope_norm)),
+        frozenset(re.findall(r"\bstage\s+([1-5])\b", scope_norm)),
+    )
+
+
+def condition_matches_prepared(prepared, scope):
+    if prepared is None or scope is None:
         return False
+    cond_norm, cond_tokens, cond_stems, core_stems, cond_types, cond_stages = prepared
+    scope_norm, scope_stems, scope_types, scope_stages = scope
     if f" {cond_norm} " in f" {scope_norm} ":
         return True
-    cond_tokens = [t for t in lexical.tokens(cond_norm) if t not in lexical.STOP_WORDS]
     if not cond_tokens:
         return False
-    scope_tokens = lexical.tokens(scope_norm)
-    scope_stems = {lexical.title_stem(t) for t in scope_tokens}
-    cond_stems = {lexical.title_stem(t) for t in cond_tokens}
-
     # Guard against conflicting explicit subtypes/modifiers.
-    for mod in ("insipidus",):
-        if mod in scope_norm and mod not in cond_norm:
-            return False
-    cond_types = set(re.findall(r"\btype\s+([1-4])\b", cond_norm))
-    scope_types = set(re.findall(r"\btype\s+([1-4])\b", scope_norm))
+    if "insipidus" in scope_norm and "insipidus" not in cond_norm:
+        return False
     if cond_types and scope_types and not (cond_types & scope_types):
         return False
-    cond_stages = set(re.findall(r"\bstage\s+([1-5])\b", cond_norm))
-    scope_stages = set(re.findall(r"\bstage\s+([1-5])\b", scope_norm))
     if cond_stages and scope_stages and not (cond_stages & scope_stages):
         return False
-
     # 1) Token-order-independent stem match ("type 2 diabetes" <-> "diabetes mellitus, type 2").
     if cond_stems <= scope_stems:
         return True
     # 2) Core stem match when the source omits a subtype qualifier (e.g.
     #    "Diabetes mellitus, pregestational:" or "Diabetes in pregnancy:" for "type 2 diabetes").
-    qualifiers = {"type", "types", "stage", "stages", "grade", "grades", "class", "level", "step"}
-    core_stems = {lexical.title_stem(t) for t in cond_tokens if t not in qualifiers and not t.isdigit()}
     if core_stems and core_stems < cond_stems and core_stems <= scope_stems:
         return True
     return False
+
+
+def condition_matches(condition, scope_text):
+    """Flexible condition matcher (token-order-independent stems + qualifier guards).
+
+    Handles UpToDate indication formatting such as "Diabetes mellitus, type 2:"
+    or "Diabetes mellitus (type 2):" against queries like "type 2 diabetes",
+    while refusing conflicting subtypes (e.g., type 1 vs type 2, diabetes
+    insipidus vs diabetes mellitus).
+    """
+    return condition_matches_prepared(prepare_condition(condition), prepare_scope(scope_text))
 
 
 def uses_adult_regimen(parent, drug, indications):
