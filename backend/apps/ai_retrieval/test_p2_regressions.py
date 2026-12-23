@@ -1,0 +1,339 @@
+"""P2: environment verification and real regression traces for the two reference examples.
+
+Covers:
+1. P2 environment alignment (TOP_K=0, CANDIDATES=0, MAX_CHUNKS=0, SHORTLIST=16,
+   HIERARCHY=48) and the no-cost ``diagnose_smart_search --check-config`` check.
+2. Real indexed fixtures for focal-seizure drug therapy and initial
+   antidepressant selection in major depressive disorder, asserting the full
+   scope -> hierarchy -> evidence trace even when drug monographs rank higher
+   by raw cosine similarity.
+"""
+from io import StringIO
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+import uuid
+
+from django.conf import settings
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.test import TestCase, override_settings
+
+from apps.ai_lab import question_profile as profiles
+from apps.ai_lab import test_reference_index as fixtures
+from .models import RetrievalGeneration, SearchChunk
+from .retrieval import HybridRetriever
+
+
+def _body(*sections):
+    """Build UpToDate-like heading html with real h1/h2/h3 nesting."""
+    parts = ['<div id="topicText">']
+    for anchor, level, heading, paragraphs in sections:
+        parts.append(
+            f'<p class="headingAnchor" id="{anchor}"><span class="h{level}">{heading}</span></p>'
+        )
+        for paragraph in paragraphs:
+            parts.append(f"<p>{paragraph}</p>")
+    parts.append("</div>")
+    return "".join(parts)
+
+
+class P2EnvironmentConfigTests(TestCase):
+    databases = "__all__"
+
+    def test_p2_runtime_defaults_and_env_example_are_aligned(self):
+        self.assertEqual(settings.AI_LAB_HYBRID_TOP_K, 0)
+        self.assertEqual(settings.AI_LAB_HYBRID_CANDIDATES, 0)
+        self.assertEqual(settings.AI_LAB_HYBRID_MAX_CHUNKS_PER_ARTICLE, 0)
+        self.assertEqual(settings.AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES, 16)
+        self.assertEqual(settings.AI_LAB_HIERARCHY_ARTICLES, 48)
+        self.assertEqual(settings.AI_LAB_HYBRID_MAX_SEARCH_ROUNDS, 1)
+        self.assertAlmostEqual(settings.AI_LAB_HYBRID_MIN_SIMILARITY, 0.25)
+        self.assertEqual(settings.AI_LAB_WRITER_MAX_TOKENS, 4096)
+        text = (Path(settings.BASE_DIR) / ".env.example").read_text()
+        for expected in [
+            "AI_LAB_HYBRID_TOP_K=0",
+            "AI_LAB_HYBRID_CANDIDATES=0",
+            "AI_LAB_HYBRID_MAX_CHUNKS_PER_ARTICLE=0",
+            "AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES=16",
+            "AI_LAB_HIERARCHY_ARTICLES=48",
+            "AI_LAB_HYBRID_MAX_SEARCH_ROUNDS=1",
+            "AI_LAB_HYBRID_MIN_SIMILARITY=0.25",
+            "AI_LAB_WRITER_MAX_TOKENS=4096",
+        ]:
+            self.assertIn(expected, text)
+
+    def test_check_config_passes_without_paid_requests_and_reports_p2_fields(self):
+        output = StringIO()
+        call_command("diagnose_smart_search", check_config=True, stdout=output)
+        text = output.getvalue()
+        self.assertIn("P2 CONFIG CHECK", text)
+        self.assertIn("OK: all P2 environment settings match", text)
+        for name in (
+            "top_k = 0", "candidates = 0", "max_chunks_per_article = 0",
+            "shortlist_articles = 16", "hierarchy_articles = 48",
+            "min_similarity = 0.25", "writer_max_tokens = 4096",
+        ):
+            self.assertIn(name, text)
+
+    @override_settings(
+        AI_LAB_HYBRID_TOP_K=8,
+        AI_LAB_HYBRID_CANDIDATES=50,
+        AI_LAB_HYBRID_MAX_CHUNKS_PER_ARTICLE=4,
+        AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES=8,
+        AI_LAB_HIERARCHY_ARTICLES=16,
+    )
+    def test_check_config_reports_legacy_caps_and_exits_nonzero(self):
+        output = StringIO()
+        with self.assertRaises(CommandError) as caught:
+            call_command("diagnose_smart_search", check_config=True, stdout=output)
+        self.assertEqual(str(caught.exception), "CONFIG_MISMATCH")
+        text = output.getvalue()
+        for name in (
+            "AI_LAB_HYBRID_TOP_K=8",
+            "AI_LAB_HYBRID_CANDIDATES=50",
+            "AI_LAB_HYBRID_MAX_CHUNKS_PER_ARTICLE=4",
+            "AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES=8",
+            "AI_LAB_HIERARCHY_ARTICLES=16",
+        ):
+            self.assertIn(name, text)
+
+
+class P2RealExampleRegressionTests(TestCase):
+    databases = "__all__"
+    setUp_source = fixtures.ReferenceIndexTests.setUp
+    write_article = fixtures.ReferenceIndexTests.write_article
+    add_title = fixtures.ReferenceIndexTests.add_title
+    build_reference = fixtures.ReferenceIndexTests.build
+
+    def setUp(self):
+        self.setUp_source()
+        # Reference example 1: focal seizure drug therapy.
+        self._article(
+            "5101", "Seizures and epilepsy in adults: Treatment",
+            _body(
+                ("E1", 1, "Pharmacotherapy", [
+                    "Pharmacotherapy is the mainstay of treatment for focal seizures in adults. "
+                    "Initial therapy is selected by seizure type, age, sex, and comorbidities.",
+                ]),
+                ("E2", 2, "Initial therapy", [
+                    "We recommend lamotrigine or levetiracetam as initial monotherapy for most adults "
+                    "with focal seizures. Start lamotrigine 25 mg once daily for two weeks, then "
+                    "increase slowly; levetiracetam can be started at 500 mg twice daily.",
+                ]),
+                ("E3", 3, "Titration", [
+                    "Titrate lamotrigine by 25 to 50 mg per week to a target maintenance dose of "
+                    "100 to 200 mg daily. Reassess seizure control and adverse effects after each titration step.",
+                ]),
+                ("E4", 2, "Alternatives", [
+                    "Oxcarbazepine and carbamazepine are alternative initial agents for focal seizures, "
+                    "but they interact with many drugs and may worsen some generalized seizure types.",
+                ]),
+            ),
+        )
+        self._article(
+            "5102", "Oxcarbazepine: Drug information",
+            _body(
+                ("O1", 1, "Dosing: Adult", [
+                    "Focal seizures: Initial dose 300 mg twice daily; increase by 600 mg/day at weekly "
+                    "intervals. Usual maintenance dose: 1200 to 2400 mg/day in two divided doses.",
+                ]),
+                ("O2", 2, "Dose adjustments", [
+                    "Renal impairment: reduce dose by 50% if creatinine clearance is less than 30 mL/minute.",
+                ]),
+            ),
+        )
+        self._article(
+            "5103", "Seizures in patients with primary and metastatic brain tumors: Treatment",
+            _body(
+                ("B1", 1, "Initial therapy", [
+                    "For focal seizures in patients with primary or metastatic brain tumors, "
+                    "levetiracetam 500 mg twice daily is frequently preferred because of fewer drug interactions.",
+                ]),
+                ("B2", 2, "Titration", [
+                    "Adjust levetiracetam by 500 mg twice daily according to seizure control and renal function.",
+                ]),
+            ),
+        )
+        # Reference example 2: initial antidepressant selection in major depression.
+        self._article(
+            "5201", "Major depressive disorder in adults: Initial treatment with antidepressants",
+            _body(
+                ("D1", 1, "Choosing an antidepressant", [
+                    "Select an initial antidepressant for major depressive disorder based on symptom "
+                    "profile, comorbid conditions, prior response, and adverse effect profile.",
+                ]),
+                ("D2", 2, "Initial therapy", [
+                    "For most adults with moderate to severe major depressive disorder, we recommend an "
+                    "SSRI (such as sertraline or escitalopram) or a serotonin-norepinephrine reuptake "
+                    "inhibitor as initial therapy.",
+                ]),
+                ("D3", 3, "Dosing", [
+                    "Sertraline is started at 50 mg once daily and increased as tolerated to a target "
+                    "dose of 100 to 200 mg daily. Escitalopram is started at 10 mg once daily and "
+                    "titrated to 20 mg daily.",
+                ]),
+                ("D4", 2, "Special populations", [
+                    "In older adults, start sertraline at 25 mg daily and titrate slowly. Avoid "
+                    "paroxetine because of anticholinergic effects.",
+                ]),
+            ),
+        )
+        self._article(
+            "5202", "Selecting a specific antidepressant",
+            _body(
+                ("S1", 1, "Selection factors", [
+                    "Specific antidepressant selection considers prior treatment response, tolerability, "
+                    "drug interactions, and patient preference.",
+                ]),
+                ("S2", 2, "First-line options", [
+                    "Sertraline, escitalopram, fluoxetine, and venlafaxine are first-line options for "
+                    "initial antidepressant therapy.",
+                ]),
+            ),
+        )
+        self._article(
+            "5203", "Sertraline: Drug information",
+            _body(
+                ("T1", 1, "Dosing: Adult", [
+                    "Major depressive disorder: Initial 50 mg once daily; increase by 25 to 50 mg at "
+                    "weekly intervals. Usual dose: 100 to 200 mg once daily.",
+                ]),
+                ("T2", 2, "Important warnings", [
+                    "Monitor for serotonin syndrome and increased suicidal ideation during initial therapy.",
+                ]),
+            ),
+        )
+        self.build_reference()
+        call_command("build_hybrid_index", stdout=StringIO())
+        self.generation = RetrievalGeneration.objects.latest("created_at")
+        self.generation.embedding_ready = True
+        self.generation.save(update_fields=["embedding_ready"])
+        self.request = SimpleNamespace(
+            user=SimpleNamespace(pk=f"p2-{uuid.uuid4().hex}", is_authenticated=True, is_staff=True),
+        )
+
+    def _article(self, identifier, title, body):
+        self.add_title(identifier)
+        self.write_article(identifier, body, title=title)
+
+    def _search(self, query, profile, source_scores, *, intent="drug_therapy"):
+        retriever = HybridRetriever(self.request, generation=self.generation)
+        scores = {}
+        for chunk in SearchChunk.objects.filter(generation=self.generation):
+            if chunk.source_id in source_scores:
+                scores[chunk.pk] = source_scores[chunk.source_id]
+        captured = {}
+
+        def fake_scores(queries, audience, *, source_ids=None, min_similarity=None):
+            captured["queries"] = list(queries)
+            captured["source_ids"] = source_ids
+            return dict(scores), {"queries": len(queries), "requests": 0}
+
+        with patch.object(retriever, "semantic_scores", side_effect=fake_scores):
+            passages, audit = retriever.search(
+                query, intent=intent, question_profile=profile, question=query,
+            )
+        return retriever, passages, audit, captured
+
+    def _assert_trace(self, passages, audit, *, expected_article, expected_texts,
+                      preferred_path_terms):
+        scope = audit["scope"]
+        self.assertIn(expected_article, scope["roots"])
+        self.assertLessEqual(len(scope["roots"]), 16)
+
+        hierarchy = audit["hierarchy"]
+        self.assertTrue(hierarchy["enabled"])
+        self.assertLessEqual(hierarchy["articles"], 48)
+        selected = [item for item in hierarchy["selected"] if item["article_id"] == expected_article]
+        self.assertTrue(selected, hierarchy["selected"])
+        selected_path = " > ".join(selected[0]["path"])
+        self.assertTrue(
+            any(term.lower() in selected_path.lower() for term in preferred_path_terms),
+            selected_path,
+        )
+
+        focus = audit["evidence_focus"]
+        self.assertTrue(focus["enabled"])
+        self.assertEqual(focus["mode"], "vector")
+        self.assertTrue(focus["per_article_threshold"])
+        # The correct article must survive a high-scoring distractor that
+        # would have raised the old global threshold above its similarit(ies).
+        joined = "\n".join(p.text for p in passages if p.article_id == expected_article)
+        for text in expected_texts:
+            self.assertIn(text, joined)
+        global_distractor_best = settings.AI_LAB_HYBRID_MIN_SIMILARITY
+        self.assertLessEqual(focus["similarity_threshold"], max(global_distractor_best, 0.56 * 0.7 + 1e-4))
+
+        return {
+            "scope_roots": scope["roots"],
+            "hierarchy_selected": hierarchy["selected"],
+            "focus": focus,
+            "writer_articles": sorted({p.article_id for p in passages}),
+            "correct_article_passages": sum(1 for p in passages if p.article_id == expected_article),
+        }
+
+    def test_real_example_focal_seizure_scope_hierarchy_evidence_trace(self):
+        profile = profiles.validate({
+            "kind": "disease_question",
+            "objectives": ["drug_therapy", "dose"],
+            "focus": "focal seizure drug therapy",
+            "regimen_requested": True,
+            "conditions": [{"name": "focal seizures", "status": "reported"}],
+        })
+        _, passages, audit, captured = self._search(
+            "focal seizure drug therapy treatment", profile,
+            # Distractor monographs have much higher cosine similarity.
+            {"5101": 0.56, "5102": 0.91, "5103": 0.88},
+        )
+        self.assertIsNone(captured["source_ids"])  # first topic search is global
+        trace = self._assert_trace(
+            passages, audit,
+            expected_article="5101",
+            expected_texts=[
+                "We recommend lamotrigine or levetiracetam as initial monotherapy",
+                "Titrate lamotrigine by 25 to 50 mg per week",
+                "target maintenance dose of 100 to 200 mg daily",
+            ],
+            preferred_path_terms=["Initial therapy", "Titration", "Pharmacotherapy"],
+        )
+        self.assertEqual(trace["writer_articles"][0], "5101")
+        self.assertLess(trace["focus"]["similarity_threshold"], 0.91 * 0.7)
+
+    def test_real_example_major_depression_scope_hierarchy_evidence_trace(self):
+        profile = profiles.validate({
+            "kind": "disease_question",
+            "objectives": ["drug_therapy", "dose"],
+            "focus": "initial antidepressant selection in major depressive disorder",
+            "regimen_requested": True,
+            "conditions": [{"name": "major depressive disorder", "status": "reported"}],
+        })
+        _, passages, audit, captured = self._search(
+            "initial antidepressant selection major depressive disorder", profile,
+            # The drug monograph outranks the management article by cosine.
+            {"5201": 0.55, "5202": 0.54, "5203": 0.91},
+        )
+        self.assertIsNone(captured["source_ids"])
+        trace = self._assert_trace(
+            passages, audit,
+            expected_article="5201",
+            expected_texts=[
+                "we recommend an SSRI (such as sertraline or escitalopram)",
+                "Sertraline is started at 50 mg once daily",
+                "Escitalopram is started at 10 mg once daily",
+            ],
+            preferred_path_terms=["Initial therapy", "Choosing an antidepressant", "Dosing"],
+        )
+        self.assertEqual(trace["writer_articles"][0], "5201")
+        self.assertLess(trace["focus"]["similarity_threshold"], 0.91 * 0.7)
+
+    def test_check_config_report_is_json_serializable_without_paid_calls(self):
+        output = StringIO()
+        call_command("diagnose_smart_search", check_config=True, json=True, stdout=output)
+        body = output.getvalue()
+        payload = json.loads(body[body.index('{\n  "question"'):])
+        self.assertTrue(payload["config"]["ok"])
+        self.assertEqual(payload["config"]["issues"], [])
+        self.assertEqual(payload["runtime"]["shortlist_articles"], 16)
+        self.assertEqual(payload["runtime"]["hierarchy_articles"], 48)
