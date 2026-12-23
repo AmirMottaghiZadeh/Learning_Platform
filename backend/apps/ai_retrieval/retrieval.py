@@ -225,6 +225,10 @@ class HybridRetriever:
         self._article_cache = {}
         self._section_cache = {}
         self._label_cache = {}
+        # When an exhausted article allowance rejects every candidate, the
+        # search must surface the plan limit (402) instead of reporting a
+        # fabricated "no evidence" answer.
+        self._quota_error = None
         self.check_cancelled = check_cancelled
         require_feature(request, "uptodate")
         self.stamp = reference_index.source_stamp()
@@ -244,12 +248,18 @@ class HybridRetriever:
                 or reference_index.active_generation(self.stamp, fresh=fresh) != self.generation.source_generation):
             raise ProviderError("REFERENCE_INDEX_STALE")
 
+    def _note_denial(self, exc):
+        """Remember a quota rejection so an all-denied search raises it."""
+        if getattr(exc, "code", None) == "QUOTA_EXCEEDED" and self._quota_error is None:
+            self._quota_error = exc
+        return False
+
     def permitted(self, identifier):
         try:
             require_feature(self.request, "uptodate", item=identifier, consume=False)
             return True
-        except PlatformAPIError:
-            return False
+        except PlatformAPIError as exc:
+            return self._note_denial(exc)
 
     def register_related(self, parent, target, *, kind="source_link"):
         if not settings.AI_LAB_TAG_SCOPED_SEARCH or not self.scope.established:
@@ -1082,6 +1092,8 @@ class HybridRetriever:
     def search(self, query, *, lookup_kind="topic", audience="general", intent="general", keywords=(), question=None, question_profile=None, supplement=False, on_candidates=None, article_ids=(), semantic_query=None, semantic_queries=None, _rebinding=False):
         from . import media
 
+        if not _rebinding:
+            self._quota_error = None
         self.validate()
         if question_profile is not None:
             question_profile = profiles.validate(question_profile)
@@ -1102,6 +1114,8 @@ class HybridRetriever:
                                                       reason="empty_scope", semantic_query=semantic_query):
                 return self.search(query, lookup_kind=lookup_kind, audience=audience, intent=intent,
                     keywords=keywords, question=question, question_profile=question_profile, _rebinding=True)
+            if self._quota_error is not None:
+                raise self._quota_error
             return [], {"engine":"scoped", "scope":self.scope.audit(), "selected_passages":0,
                 "selected_chunks":0,"context_tokens":0,"embedding":{"requests":0},"degraded":None}
         cache = caches["ai_lab"]
@@ -1424,7 +1438,8 @@ class HybridRetriever:
                     with telemetry.operation("entitlement"):
                         require_feature(self.request, "uptodate", item=row.source_id, consume=False)
                     perm_cache[row.source_id] = True
-                except PlatformAPIError:
+                except PlatformAPIError as exc:
+                    self._note_denial(exc)
                     perm_cache[row.source_id] = False
             return perm_cache[row.source_id]
 
@@ -1664,7 +1679,9 @@ class HybridRetriever:
             allowed=[]
             for passage in selected:
                 try:require_feature(self.request,"uptodate",item=passage.article_id,consume=False)
-                except PlatformAPIError:continue
+                except PlatformAPIError as exc:
+                    self._note_denial(exc)
+                    continue
                 allowed.append(passage)
             if explicit_media:
                 allowed, _ = media.select_media(question or query, allowed)
@@ -1679,6 +1696,8 @@ class HybridRetriever:
                                              semantic_query=semantic_query):
                 return self.search(query, lookup_kind=lookup_kind, audience=audience, intent=intent,
                     keywords=keywords, question=question, question_profile=question_profile, _rebinding=True)
+        if not passages and not supplement and self._quota_error is not None:
+            raise self._quota_error
         media_count=sum(bool(p.media) for p in passages)
         self.consume_passages(passages)
         self.validate()
@@ -1746,7 +1765,8 @@ class HybridRetriever:
             for row in rows:
                 try:
                     require_feature(self.request,"uptodate",item=row.source_id,consume=False)
-                except PlatformAPIError:
+                except PlatformAPIError as exc:
+                    self._note_denial(exc)
                     continue
                 # Failed candidate lookups must not reserve every related
                 # article slot before literal source links are expanded.
