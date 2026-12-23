@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from "react-native";
 import { TextInput } from "@/components/primitives/TextInput";
 import Svg, { Path } from "react-native-svg";
-import { aiLabApi, LAB_MODEL, LabCitation, LabConversation, LabConversationTurn, ResourceKind } from "@/api/aiLab";
+import { aiLabApi, LAB_MODEL, LabCitation, LabConversation, LabConversationTurn, LabJob, ResourceKind } from "@/api/aiLab";
 import { ApiError } from "@/api/client";
 import { searchWalletApi } from "@/api/searchWallet";
 import { ChromeButton, LangToggleButton } from "@/components/ScreenChrome";
@@ -26,6 +26,7 @@ import { ReferenceAnswerText } from "@/components/ReferenceAnswerText";
 import { SmartSearchThreads } from "@/components/SmartSearchThreads";
 import { SubscriptionRequired } from "@/components/SubscriptionRequired";
 import { isSubscriptionRequired } from "@/utils/subscription";
+import { reportPlanLimitError } from "@/utils/planLimit";
 import { useBackInterceptor } from "@/navigation/back";
 import { answerFollowOffset } from "@/utils/referenceAnswer";
 import { referenceFailure as failure } from "@/utils/referenceFailure";
@@ -164,6 +165,10 @@ export function AiLabScreen() {
     let sequence: number | undefined;
     let streaming = true;
     const current = () => !controller.signal.aborted && useAuth.getState().user?.id === userId && useAiLab.getState().owner === userId;
+    const applyJob = (job: LabJob) => {
+      useAiLab.getState().patch(active.id, job);
+      if (job.status === "failed") reportPlanLimitError(job.error);
+    };
     const follow = async () => {
       while (current()) {
         try {
@@ -173,7 +178,7 @@ export function AiLabScreen() {
             sequence = event.sequence;
             const turn = useAiLab.getState().turns.find((t) => t.id === active.id);
             if (!turn) return;
-            if (event.type === "snapshot" || event.type === "complete") useAiLab.getState().patch(active.id, event.job);
+            if (event.type === "snapshot" || event.type === "complete") applyJob(event.job);
             else if (event.type === "progress") useAiLab.getState().patch(active.id, { stage: event.stage });
             else if (event.type === "sources") {
               const findings = new Map((turn.findings ?? []).map((item) => [item.id, item]));
@@ -190,7 +195,7 @@ export function AiLabScreen() {
           // event. It never resubmits the original, paid question.
           const response = await aiLabApi.result(active.jobId!);
           if (!current()) return;
-          useAiLab.getState().patch(active.id, response);
+          applyJob(response);
           if (response.status !== "running") return;
         } catch (error) {
           if (!current()) return;
@@ -202,7 +207,7 @@ export function AiLabScreen() {
           try {
             const response = await aiLabApi.result(active.jobId!);
             if (!current()) return;
-            useAiLab.getState().patch(active.id, response);
+            applyJob(response);
             if (response.status !== "running") return;
           } catch { /* Retry the same job after a temporary transport outage. */ }
         }

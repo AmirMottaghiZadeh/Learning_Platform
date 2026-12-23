@@ -22,7 +22,7 @@ export const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       retry: (failureCount, error) => {
-        if (error instanceof ApiError && [401, 403, 404, 422].includes(error.status)) {
+        if (error instanceof ApiError && [401, 402, 403, 404, 422].includes(error.status)) {
           return false;
         }
         return failureCount < 2;

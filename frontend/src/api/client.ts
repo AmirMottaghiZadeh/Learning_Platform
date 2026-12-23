@@ -1,6 +1,7 @@
 import axios, { AxiosRequestConfig } from "axios";
 import { deviceHeaders } from "./device";
 import { fetch as expoFetch } from "expo/fetch";
+import { reportPlanLimit } from "@/utils/planLimit";
 
 export const API_BASE_URL =
   process.env.EXPO_PUBLIC_API_BASE_URL ?? "http://127.0.0.1:8000/api/v1";
@@ -80,7 +81,11 @@ export async function authenticatedStream(path: string, signal: AbortSignal) {
     response = await request();
     if (response.status === 401) await controller.onAuthFailed();
   }
-  if (!response.ok) throw new ApiError(response.status, await response.json().catch(() => ({})));
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    reportPlanLimit(response.status, body);
+    throw new ApiError(response.status, body);
+  }
   return response;
 }
 
@@ -141,7 +146,9 @@ apiClient.interceptors.response.use(
     }
 
     if (error.response) {
-      throw new ApiError(error.response.status, error.response.data ?? {});
+      const body = error.response.data ?? {};
+      reportPlanLimit(error.response.status, body);
+      throw new ApiError(error.response.status, body);
     }
     throw error;
   },

@@ -32,7 +32,7 @@ export type LabJob = {
   workflow?: LabWorkflowPart[]; stages_seen?: string[];
   answer_drafts?: Record<string, string>;
   cancellable?: boolean;
-  error?: { code: string; provider_status?: number; model?: string };
+  error?: { code: string; provider_status?: number; model?: string; details?: unknown };
 };
 export type LabWorkflowArticle = { id: string; title: string; phase: string;
   sections?: { id: string; heading: string }[]; paragraph_count?: number;
