@@ -66,7 +66,8 @@ class HybridRetrievalTests(TestCase):
                                              intent="drug_therapy", question_profile=profile)
         self.assertEqual(audit["selected_chunks"], 1)
         self.assertTrue(any("newly diagnosed" in p.text for p in rows))
-        self.assertFalse(any("Differentmed" in p.text for p in rows))
+        # Later-line/refractory content is complementary, not excluded.
+        self.assertTrue(any("Differentmed" in p.text for p in rows))
 
     def test_ranked_articles_are_reported_before_source_context_expansion(self):
         seen = []

@@ -508,10 +508,34 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
         # a background paragraph must not push them past the evidence budget.
         subtree_passages = []
         if subtree_ids:
-            subtree_passages = [
-                passage for _idx, passage in foreground
-                if passage.id in subtree_ids and passage.id not in used_ids
-            ]
+            # Every top article can receive a guaranteed subtree, including a
+            # drug monograph whose chunk cosine is higher than the disease
+            # chapter. Inside the subtree pool, articles matching the asked
+            # condition come first (same priority as the round-robin below);
+            # within an article the cosine order from ``foreground`` stays.
+            from . import question_profile as question_profile_mod
+            primary, modifiers = question_profile_mod.primary_and_modifier_conditions(question_profile)
+            subtree_article_text = {}
+            for _idx, passage in foreground:
+                if passage.id not in subtree_ids:
+                    continue
+                aid = passage.article_id or passage.id
+                parts = subtree_article_text.setdefault(aid, [passage.title or ""])
+                parts.extend(part for part in (passage.heading_path or (passage.section,)) if part)
+            condition_priority = []
+            for cond in [*primary, *modifiers]:
+                for aid, parts in subtree_article_text.items():
+                    if aid in condition_priority:
+                        continue
+                    if regimens.condition_matches(cond, " ".join(parts)):
+                        condition_priority.append(aid)
+                        break
+            subtree_passages = sorted(
+                (passage for _idx, passage in foreground
+                 if passage.id in subtree_ids and passage.id not in used_ids),
+                key=lambda passage: condition_priority.index(passage.article_id or passage.id)
+                if (passage.article_id or passage.id) in condition_priority else len(condition_priority),
+            )
             for passage in subtree_passages:
                 used_ids.add(passage.id)
 
