@@ -61,6 +61,11 @@ DOSING_HIGH_PRIORITY = re.compile(
     r"initial|first[-\s]line|choosing|selection|monotherapy|"
     r"antiseizure|antiepileptic|antidepressants?|ssris?|snris?)\b", re.I)
 SUBTREE_DOSING_PATH = re.compile(r"\bdos(?:e|es|ing|age)\b(?!\s+forms?)", re.I)
+# Article-title relevance contributes enough to keep the primary chapter ahead
+# without burying a direct section match (raised from 0.35 in P1).
+ARTICLE_SCORE_WEIGHT = 0.60
+SUBTREE_FLOOR_RATIO = 0.30
+SUBTREE_FLOOR_MIN = 3.0
 # Words that may follow a qualifier without naming another disease.
 QUALIFIER_FILLER = frozenset({
     "mild", "moderate", "severe", "chronic", "acute", "adult", "adults",
@@ -408,7 +413,7 @@ def score_article_sections(article, sections, query, *, context, chunks=(),
         combined = own + 0.35 * max(0.0, best_child) + (4.0 if strong_children >= 2 else 0.0)
         # Add attenuated article title relevance so primary articles outrank
         # tangential ones without burying a direct section match.
-        subtree_scores[section.pk] = combined + 0.35 * article_score
+        subtree_scores[section.pk] = combined + ARTICLE_SCORE_WEIGHT * article_score
 
     ranked = sorted(
         ((subtree_scores[s.pk], s.ordinal, s.pk) for s in sections if subtree_scores[s.pk] > 0),
@@ -445,7 +450,7 @@ def is_excluded_article_title(title, query="", profile=None, *, audience="genera
 def select_section_subtrees(generation_id, articles, query, *, context,
                             chunks=(), chunk_scores=None, profile=None,
                             audience="general", lookup_kind="topic", intent="general",
-                            max_subtrees_per_article=4, max_total_subtrees=12,
+                            max_subtrees_per_article=6, max_total_subtrees=24,
                             exclude_paragraph_ids=()):
     """Select winning section subtrees across the top articles and load ALL their paragraphs.
 
@@ -501,6 +506,7 @@ def select_section_subtrees(generation_id, articles, query, *, context,
     therapy_intent = intent in {"treatment", "drug_therapy", "dose", "renal_dose"} or bool(
         (profile or {}).get("regimen_requested"))
     chosen_entries = []
+    article_choices = []
     article_trees = {}
     for article in ranked_articles:
         sections = all_sections.get(article.pk, [])
@@ -518,17 +524,40 @@ def select_section_subtrees(generation_id, articles, query, *, context,
             continue
         # Only take genuinely relevant subtrees (above threshold vs article's best).
         top_score = scored[0][0]
-        floor = max(4.0, top_score * 0.45)
+        floor = max(SUBTREE_FLOOR_MIN, top_score * SUBTREE_FLOOR_RATIO)
         eligible = [(score, sid) for score, sid in scored if score >= floor]
         non_overlapping = _prune_covered_roots(eligible, children)[:max(1, max_subtrees_per_article)]
         if not non_overlapping:
-            continue
+            # Keep the article's best positive subtree as its fallback; the
+            # per-top-article guarantee below decides whether it enters the
+            # final set instead of letting one article fill every slot.
+            best_score, best_sid = scored[0]
+            if best_score <= 0:
+                continue
+            non_overlapping = [(best_score, best_sid)]
         article_trees[article.pk] = (article, sections, by_id, children)
-        for score, sid in non_overlapping:
-            chosen_entries.append((score, article.pk, sid))
+        article_choices.append((article.pk, non_overlapping))
 
+    # Guarantee at least one subtree for each top-ranked article (up to half of
+    # the global cap), then fill the rest by subtree score. Ranked order is the
+    # title-relevance order returned by rank_articles.
+    chosen_entries = []
+    used = set()
+    guarantee_slots = max(1, max(1, max_total_subtrees) // 2)
+    for article_pk, choices in article_choices[:guarantee_slots]:
+        score, sid = choices[0]
+        chosen_entries.append((score, article_pk, sid))
+        used.add((article_pk, sid))
+    remaining = []
+    for article_pk, choices in article_choices:
+        for score, sid in choices:
+            if (article_pk, sid) not in used:
+                remaining.append((score, article_pk, sid))
+    remaining.sort(key=lambda item: -item[0])
+    capacity = max(1, max_total_subtrees) - len(chosen_entries)
+    if capacity > 0:
+        chosen_entries.extend(remaining[:capacity])
     chosen_entries.sort(key=lambda item: -item[0])
-    chosen_entries = chosen_entries[:max(1, max_total_subtrees)]
     if not chosen_entries:
         return [], {"enabled": True, "articles": len(ranked_articles), "subtrees": 0, "paragraphs": 0, "selected": []}
 
