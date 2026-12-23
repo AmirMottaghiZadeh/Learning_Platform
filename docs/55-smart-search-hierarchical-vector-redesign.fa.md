@@ -1182,3 +1182,51 @@ python manage.py test apps.ai_lab.test_lexical apps.ai_lab.test_question_profile
 
 - فایل‌های تغییریافته با `python3 -m py_compile` و `git diff --check` بدون خطا بررسی شدند.
 - اجرای تست‌های Django در این کانتینر ممکن نیست؛ دستور اجرا روی ماشین دارای PostgreSQL همان دستور بخش ۲۴.۳ است.
+
+## ۲۷. رفع باگ طولانی‌شدن شدید جست‌وجو و خطای `SoftTimeLimitExceeded` در `hierarchy_scope` — ۲۰۲۶-۱۲-۲۳
+
+### ۲۷.۱ علت ریشه‌ای از روی لاگ
+
+لاگ کاربر نشان می‌داد در دو جست‌وجوی پیاپی:
+
+- `reference_search_metrics`: `hierarchy_scope` با `elapsed_ms` برابر ۱۰۷۶۰۵ و ۱۱۴۶۷۵ میلی‌ثانیه و **`queries: 3413`**، در حالی که مرحلهٔ `retrieval` مجموعاً ۱۱۳ تا ۱۱۷ ثانیه طول کشیده بود.
+- سپس `SoftTimeLimitExceeded` (سقف نرم ۱۲۰ ثانیهٔ Celery) در `stage: retrieving` و `exception_type: SoftTimeLimitExceeded`.
+- بلافاصله بعدش `reference_search_failed` با `exception_type: ProgrammingError` در `apps.ai_lab.views.finish` (خط ۲۲۷، دستور `settle`). یعنی اتصال دیتابیسِ ورکر پس از قطع‌شدن کوئری در حالت «ترنزاکشن خطادار» مانده بود و مسیر ثبت خطا/تسویهٔ اعتبار هم با `ProgrammingError` شکست می‌خورد؛ نتیجه نه به کاربر می‌رسید و نه رزرو اعتبار تسویه می‌شد.
+
+دو علت اصلی:
+
+1. **بدون سقف مقاله در انتخاب سلسله‌مراتبی:** در `retrieval.py` سقف `AI_LAB_HIERARCHY_ARTICLES` (پیش‌فرض ۴۸) فقط برای fallback بدون‌کاندیدا اعمال می‌شد، اما `top_articles` از اجتماع `shortlist`، `scope.ids` (همهٔ شناسه‌های برچسب‌خورده) و `article_ids` برنامه‌ریز ساخته می‌شد و بدون اعمال `hierarchy_limit` به `hierarchy.select_section_subtrees` می‌رفت. بنابراین ده‌ها/صدها مقالهٔ کاتالوگ وارد امتیازدهی تیتر، سرفصل و پاراگراف می‌شدند.
+2. **کوئری به‌ازای هر سطحِ درخت برای هر مقاله:** `ensure_paragraph_scores` در هر تکرار حلقهٔ سطح‌به‌سطح یک کوئری `ReferenceParagraph` جداگانه برای همان سطح می‌زد؛ با N مقاله و D سطح، N×D کوئری اضافه تولید می‌شد که به‌همراه پاراگراف‌های بسیار، همان ۳۴۱۳ کوئری و ۱۱۰ ثانیه CPU/IO را می‌ساخت.
+
+### ۲۷.۲ تغییرات کد
+
+- **`backend/apps/ai_retrieval/hierarchy.py`:**
+  - پارامتر `max_articles=0` (پیش‌فرض سازگار و نامحدود) به `select_section_subtrees` اضافه شد؛ پس از فیلتر مقاله‌های عنوان‌مرتبط، فقط `max_articles` مقالهٔ برتر عنوان امتیازدهی و به سطح سرفصل/پاراگراف وارد می‌شوند (قرارداد «تیتر → سرفصل → پاراگراف» و انتخاب تضمینی دست‌نخورده است).
+  - امتیاز عنوان مقاله یک‌بار محاسبه می‌شود: تابع کمکی `_ranked_articles_with_scores` هم رتبه و هم امتیاز را برمی‌گرداند و `select_section_subtrees` دیگر `article_title_score` را برای همان مقاله‌ها دوباره اجرا نمی‌کند.
+  - بارگذاری پاراگراف‌ها برای هر مقاله **یک‌جا** انجام می‌شود: پس از خواندن همهٔ بخش‌های مقاله (یک کوئری برای همهٔ مقاله‌ها) پاراگراف‌های همهٔ بخش‌های همان مقاله با یک کوئری `filter(section_id__in=...)` خوانده و یک‌جا با `score_paragraph_rows` امتیازدهی می‌شوند؛ حلقهٔ سطح‌ها دیگر `ensure_paragraph_scores` و کوئری جداگانه ندارد (تعداد کوئری از ~N×D به ~N کاهش یافت و از پیچیدگی سطح‌ها مستقل است).
+  - `_weighted_conditions` و آماده‌سازی شرط‌ها (`regimens.prepare_condition`/`prepare_scope`) با `lru_cache` ذخیره می‌شوند؛ `_requested_terms`/`_requested_stems` بر اساس (متن پرسش، اجزای پروفایل) کش می‌شوند تا در `unrequested_qualifier_penalty`/`unwanted_title_penalty` برای هر سرفصل بازسازی نشوند.
+  - `QUALIFIER_FILLER_STEMS` یک‌بار در سطح ماژول محاسبه شد (قبلاً در هر فراخوانی `_unrequested_disease_stems` ساخته می‌شد).
+  - `paragraph_score` و `score_article_sections` شرط‌های اصلی/افزوده‌ای را ازپیش‌آماده‌شده می‌گیرند و `prepare_scope` را برای هر متن فقط یک‌بار اجرا می‌کنند؛ `initial_match` در `paragraph_score` یک‌بار محاسبه و به `lexical.text_score(..., initial=...)` پاس داده می‌شود.
+- **`backend/apps/ai_retrieval/regimens.py`:**
+  - `prepare_condition`/`prepare_scope` (هر دو `lru_cache`) و `condition_matches_prepared` اضافه شدند؛ `condition_matches` همان API قدیم را حفظ می‌کند و فقط پوسته‌ای روی مسیر آماده‌شده است تا رفتار تطبیق شرط‌ها (نوع ۱ در برابر ۲، `insipidus`، `stage`) دقیقاً همان قبلی بماند.
+- **`backend/apps/ai_lab/lexical.py`:**
+  - `_context_term_sets(context)` با `lru_cache` کش شد (به‌جای بازساخت مجموعه‌های واژه‌های زمینه در هر پاراگراف/سرفصل)، الگوهای `INTENTS` یک‌بار کامپایل شدند، `initial_match` پیش از `split` جملات یک رد سریع روی کل متن دارد، `clinical_terms` واژه‌های یکتای متن را پردازش می‌کند (نه تکرارها) و `text_score` پارامتر `initial` می‌گیرد.
+- **`backend/apps/ai_retrieval/retrieval.py`:**
+  - فراخوانی `hierarchy.select_section_subtrees` حالا `max_articles=hierarchy_limit` را پاس می‌دهد.
+- **`backend/apps/ai_lab/views.py` و `backend/apps/ai_lab/runner.py`:**
+  - تابع `reset_database_connection()` اضافه شد: قبل از ثبت نتیجهٔ پایانی، اتصال‌های دیتابیسِ ورکر (به‌جز اتصال‌های داخل `atomic()` که به تست‌ها/ترنزاکشن‌های فعال مربوط‌اند) بسته می‌شوند تا Django اتصال تازه باز کند؛ `close_old_connections()` هم صدا زده می‌شود تا patchهای تست همچنان مؤثر باشند.
+  - `flush_with_retry(action, description)`: عملیات پایگاه‌داده‌ایِ تسویه/ذخیرهٔ نتیجه در صورت `DatabaseError` یک بار روی اتصال تازه تکرار می‌شود و در صورت خطای دوباره فقط لاگ می‌شود تا ثبت وضعیت پایانی متوقف نشود.
+  - `finish` در `views.py`: تسویه (`settle`)، خواندن رکورد (`jobs.read`) و به‌روزرسانی `SearchRun` با `flush_with_retry`/بازنشانی اتصال انجام می‌شوند؛ شاخه‌های `except` پیش از `finish` اتصال را بازنشانی می‌کنند.
+  - `runner.execute`: در شاخهٔ خطا (مثلاً `SoftTimeLimitExceeded` بیرون از `_run`) اتصال بازنشانی و خواندن/تسویه/ذخیرهٔ `SearchRun` با تلاش مجدد انجام می‌شود تا رکورد در وضعیت `running` گیر نکند.
+- **تست‌های رگرسیون:**
+  - `backend/apps/ai_retrieval/test_p1_fixes.py`: کلاس `P1HierarchyPerformanceTests` با سه تست: (۱) پیش‌فرض `max_articles=0` و اعمال سقف با حذف مقالهٔ ضعیف‌تر، (۲) کران‌دار بودن تعداد کوئری‌ها با `CaptureQueriesContext` (یک کوئری بخش‌ها + یک کوئری پاراگراف به‌ازای هر مقاله + یک کوئری نهایی، مستقل از عمق درخت)، (۳) اجرای یک‌بارهٔ `article_title_score` برای هر مقاله.
+  - `backend/apps/ai_lab/test_durable.py`: تست `test_soft_time_limit_failure_retries_settle_on_a_fresh_connection`: وقتی `settle` بار اول `ProgrammingError` می‌دهد، اتصال بازنشانی و تسویه دوباره اجرا می‌شود و نتیجهٔ `failed`/`EXPERIMENT_FAILED` هم در cache و هم در `SearchRun` ثبت می‌شود.
+
+### ۲۷.۳ بررسی و اجرای تست
+
+- همهٔ فایل‌های تغییریافته با `python3 -m py_compile` و `git diff --check` بدون خطا بررسی شدند.
+- اجرای تست‌های Django در این کانتینر ممکن نیست؛ روی ماشین دارای PostgreSQL/pgvector:
+
+```bash
+cd backend && python manage.py test apps.ai_retrieval.test_p2_regressions apps.ai_retrieval.test_p1_fixes apps.ai_lab.test_durable apps.ai_lab.test_lexical apps.ai_retrieval.test_retrieval
+```
