@@ -589,3 +589,101 @@ flowchart TD
 1. **بدون تغییر API/اسکیما:** خروجی سرویس و تنظیمات محیطی تغییر نکرد؛ فقط کیفیت رتبه‌بندی ریشه/بخش/پاراگراف و کاندیدهای planner بهبود یافته است.
 2. **پیشنهاد راستی‌آزمایی روی سرور:** پس از دیپلوی، اجرای `diagnose_smart_search` روی دو سؤال مرجع (دارودرمانی تشنج فوکال و انتخاب ضدافسردگی اولیه در افسردگی ماژور) و بررسی audit سلسله‌مراتب (ورود مقالهٔ درمانی اصلی و بخش‌های `Initial therapy`/`Monotherapy`/`First-line therapy`) و audit کاندیدها (پروفایل تحلیل فارسی و `intent`/`audience` درست) توصیه می‌شود.
 3. **باقی‌ماندهٔ خارج از محدوده:** بهینه‌سازی‌های P2 و تنظیمات env پروداکشن در این مرحله دست نخورده‌اند.
+
+---
+
+## ۱۶. گزارش P2 — تأیید تنظیمات محیطی و تست‌های رگرسیون واقعی دو مثال
+
+### ۱۶.۱ وضعیت env و فایل‌های پیکربندی
+
+| متغیر | مقدار مورد انتظار P2 | `backend/.env.example` | پیش‌فرض `backend/config/settings/base.py` |
+|---|---|---|---|
+| `AI_LAB_HYBRID_TOP_K` | `0` | منطبق | منطبق |
+| `AI_LAB_HYBRID_CANDIDATES` | `0` | منطبق | منطبق |
+| `AI_LAB_HYBRID_MAX_CHUNKS_PER_ARTICLE` | `0` | منطبق | منطبق |
+| `AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES` | `16` | منطبق | منطبق |
+| `AI_LAB_HIERARCHY_ARTICLES` | `48` | منطبق | منطبق |
+| `AI_LAB_HYBRID_MIN_SIMILARITY` | `0.25` | منطبق | منطبق |
+| `AI_LAB_HYBRID_MAX_SEARCH_ROUNDS` | `1` | منطبق | منطبق |
+| `AI_LAB_WRITER_MAX_TOKENS` | `4096` | منطبق | منطبق |
+
+- کلید `response_cache.py` از قبل این مقادیر را در کلید کش لحاظ می‌کند؛ تغییری لازم نبود.
+- نام‌های env مربوط به rerank در `.env.example` وجود ندارد.
+- **تنظیمات env پروداکشن در این اجرا قابل اعمال و مشاهده نبود:** هیچ سرور SSH متصل نیست (`/project/.noqte/context/ssh.md` وضعیت `connected` ندارد) و پایگاه تنظیمات سرور (env سرویس بک‌اند در Render، برابر `docs/06-configuration.md`) از این محیط در دسترس نیست. بنابراین تأیید/env پروداکشن به‌عنوان گام عملیاتی باقی‌مانده در بخش ۱۶.۶ ثبت شده است؛ ادعای اعمال روی سرور نمی‌شود.
+
+### ۱۶.۲ تغییرات ابزار تشخیص (`diagnose_smart_search`)
+
+| موضوع | جزئیات |
+|---|---|
+| فیلدهای `RUNTIME` | `min_similarity`، `max_chunks_per_article`، `writer_max_tokens`، `shortlist_articles` و `hierarchy_articles` اضافه شدند و `cache_error` (در صورت وجود) در دیکشنری runtime حفظ می‌شود. |
+| حالت `--check-config` | بدون هیچ درخواست پولی و بدون نیاز به `--question` اجرا می‌شود، مقادیر P2 را با مقادیر مورد انتظار مقایسه می‌کند، بخش `P2 CONFIG CHECK` را چاپ می‌کند و در صورت مغایرت با خطای `CONFIG_MISMATCH` (خروج غیرصفر) پایان می‌یابد. با `--json` نیز گزارش JSON کامل و سریالایزپذیر چاپ می‌شود. |
+| اصلاح باگ `CANDIDATES=0` | در بخش `_vector`، وقتی `AI_LAB_HYBRID_CANDIDATES=0` است، سقف به جای صفر شدن به سقف پیش‌فرض ۲۰ برمی‌گردد (`min(20, raw_limit)` فقط برای مقدار مثبت). پیش‌تر `limit=0` می‌شد و بررسی برداری عملاً خالی اجرا می‌شد. |
+| trace خروجی scope/hierarchy/evidence | در گزارش چاپی و در JSON پاسخ (`answer.searches`)، اکنون `scope` (ریشه‌ها، fallback، rebound و دلیل)، `hierarchy` (فعال‌بودن، تعداد مقاله/زیردرخت/بخش/پاراگراف و فهرست `selected` با عنوان، مسیر بخش، تعداد بخش و امتیاز)، `evidence_focus` (حالت، آستانهٔ per-article، آستانهٔ شباهت و تعداد پاراگراف‌های انتخابی/ورودی)، به‌همراه `source_context`، `section_expansion`، `regimen_supplement_chunks` و `selected_media` ثبت می‌شوند. |
+
+فایل تغییریافته: `backend/apps/ai_lab/management/commands/diagnose_smart_search.py` (کامیت `af4a23d`).
+
+### ۱۶.۳ تست‌های رگرسیون واقعی دو مثال
+
+فایل جدید: `backend/apps/ai_retrieval/test_p2_regressions.py` (کامیت `468d1f2`) شامل ۶ تست:
+
+1. **`P2EnvironmentConfigTests.test_p2_runtime_defaults_and_env_example_are_aligned`** — تطابق مقادیر پیش‌فرض settings و متن `.env.example` برای هشت متغیر P2.
+2. **`test_check_config_passes_without_paid_requests_and_reports_p2_fields`** — اجرای `diagnose_smart_search --check-config` بدون خطا و بدون تماس پولی و وجود فیلدهای runtime در خروجی.
+3. **`test_check_config_reports_legacy_caps_and_exits_nonzero`** — با `override_settings` روی سقف‌های قدیمی (`TOP_K=8`، `CANDIDATES=50`، `MAX_CHUNKS_PER_ARTICLE=4`، `SHORTLIST=8`، `HIERARCHY=16`) خروجی شامل همهٔ مغایرت‌ها و خطای `CONFIG_MISMATCH` است.
+4. **`test_real_example_focal_seizure_scope_hierarchy_evidence_trace`** — پرسش «دارودرمانی تشنج فوکال» با مقالهٔ مدیریتی `Seizures and epilepsy in adults: Treatment` (بخش‌های تودرتوی `Pharmacotherapy > Initial therapy > Titration` و `Alternatives`)، مونوگراف دارویی `Oxcarbazepine: Drug information` و مقالهٔ qualifier بیماری (`Seizures in patients with primary and metastatic brain tumors: Treatment`). با اینکه امتیاز cosine مونوگراف (`0.91`) و مقالهٔ qualifier (`0.88`) بسیار بالاتر از مقالهٔ اصلی (`0.56`) است:
+   - `scope.roots` شامل مقالهٔ اصلی است و تعداد ریشه‌ها ≤ ۱۶؛
+   - `hierarchy.enabled=true`، تعداد مقاله‌ها ≤ ۴۸ و زیردرخت انتخاب‌شدهٔ مقالهٔ اصلی مسیر شامل `Initial therapy`/`Titration`/`Pharmacotherapy` دارد؛
+   - `evidence_focus` با حالت `vector` و `per_article_threshold=true` فعال است و آستانهٔ شباهت آن زیر `0.91 × 0.7` می‌ماند (اثر per-article threshold)؛
+   - شواهد نوشته‌شده برای مقالهٔ اصلی شامل جملهٔ توصیهٔ اولیه (`We recommend lamotrigine or levetiracetam...`)، دوز شروع، جملهٔ `Titrate lamotrigine by 25 to 50 mg per week` و هدف `100 to 200 mg daily` است و مقالهٔ اصلی اولین مقالهٔ شواهد نویسنده است.
+5. **`test_real_example_major_depression_scope_hierarchy_evidence_trace`** — پرسش «دارودرمانی اولیهٔ افسردگی اساسی» با مقالهٔ `Major depressive disorder in adults: Initial treatment with antidepressants` (`Choosing an antidepressant > Initial therapy > Dosing` و `Special populations`)، مقالهٔ `Selecting a specific antidepressant` و مونوگراف `Sertraline: Drug information`؛ با cosine بالاتر مونوگراف (`0.91` در برابر `0.55`/`0.54`):
+   - scope، زیردرخت (`Initial therapy`/`Choosing an antidepressant`/`Dosing`) و `evidence_focus` مشابه تست قبل رعایت می‌شوند؛
+   - شواهد شامل جملهٔ توصیه (`we recommend an SSRI (such as sertraline or escitalopram)`)، دوز شروع سرترالین (`Sertraline is started at 50 mg once daily`) و دوز اس‌سیتالوپرام (`Escitalopram is started at 10 mg once daily`) است.
+6. **`test_check_config_report_is_json_serializable_without_paid_calls`** — خروجی JSON حالت `--check-config` معتبر است، `config.ok=true`، `config.issues=[]` و فیلدهای runtime (`shortlist_articles=16`، `hierarchy_articles=48`) درست‌اند.
+
+**نکتهٔ روش تست:** fixtureها با الگوی واقعی `ReferenceIndexTests` (ساخت مقالات متنی HTML با سرفصل‌های `h1/h2/h3`، `build_reference` و `build_hybrid_index` روی PostgreSQL محلی با pgvector) ساخته شدند و امتیازهای cosine با mock قطعی تزریق شدند تا تست بدون تماس شبکه/پولی و با نتیجهٔ تکرارپذیر اجرا شود؛ مسیر واقعی scope، hierarchy، evidence focus و ترتیب شواهد اجرا می‌شود.
+
+### ۱۶.۴ نتایج تست و راستی‌آزمایی
+
+| مجموعه | نتیجه |
+|---|---|
+| `apps.ai_retrieval.test_p2_regressions` | **۶/۶ موفق** |
+| `test_p2_regressions` + `test_p0_fixes` + `test_p1_fixes` + `test_phase4_infra` + `test_phase5_guarantees` + `ai_lab.test_phase6_regressions` | **۶۳/۶۳ موفق** |
+| کل `apps.ai_retrieval` + `apps.ai_lab` | ۶۰۱ از ۶۰۳ موفق؛ ۲ شکست قدیمی و نامرتبط (زیر) که روی HEAD پیش از تغییرات P2 هم با `git stash` عیناً تکرار شدند |
+
+دو شکست پیش‌موجود (خارج از محدودهٔ P2 و ناشی از محیط تست):
+- `ai_lab.test_durable.DurableSearchTests.test_broker_messages_only_contain_job_ids` → پاسخ `503` به‌جای `202` (broker/queue در محیط تست فعال نیست).
+- `ai_lab.test_hybrid_agent.HybridAgentTests.test_answer_sanitizer_removes_bidi_marks_and_repairs_mixed_drug_names` → خروجی `بنazeپریل` به‌جای `benazepril`.
+
+- تست‌ها با PostgreSQL 16.2 محلی (`pgserver` در `/tmp/opencode`) و دستور `manage.py test ... --noinput` اجرا شدند؛ هیچ build سنگین یا مرورگری استفاده نشد.
+
+### ۱۶.۵ فایل‌ها و کامیت‌های P2
+
+| فایل | کامیت |
+|---|---|
+| `backend/apps/ai_lab/management/commands/diagnose_smart_search.py` | `af4a23d` — افزودن `--check-config`، فیلدهای env، رفع باگ `CANDIDATES=0` و trace کامل scope/hierarchy/evidence |
+| `backend/apps/ai_retrieval/test_p2_regressions.py` (جدید) | `468d1f2` — تست‌های env و دو تست رگرسیون واقعی با trace |
+| `docs/55-smart-search-hierarchical-vector-redesign.fa.md` | کامیت مستندات همین بخش (§۱۶) |
+
+### ۱۶.۶ گام عملیاتی باقی‌مانده روی سرور پروداکشن
+
+چون سرور SSH متصل نیست، اعمال و تأیید env پروداکشن انجام نشده است. پس از دسترسی به سرویس بک‌اند:
+
+1. در env سرویس بک‌اند (Render، مطابق `docs/06-configuration.md`) یا `.env` سرور، مقادیر زیر را تنظیم و سرویس را ری‌استارت/دیپلوی کنید:
+   - `AI_LAB_HYBRID_TOP_K=0`
+   - `AI_LAB_HYBRID_CANDIDATES=0`
+   - `AI_LAB_HYBRID_MAX_CHUNKS_PER_ARTICLE=0`
+   - `AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES=16`
+   - `AI_LAB_HIERARCHY_ARTICLES=48`
+   - `AI_LAB_HYBRID_MIN_SIMILARITY=0.25`
+   - `AI_LAB_HYBRID_MAX_SEARCH_ROUNDS=1`
+   - `AI_LAB_WRITER_MAX_TOKENS=4096`
+2. تأیید بدون هزینه:
+   ```bash
+   python manage.py diagnose_smart_search --check-config --json
+   ```
+   خروجی مورد انتظار: بخش `P2 CONFIG CHECK` با پیام `OK: all P2 environment settings match` و در JSON مقدار `"config": {"ok": true, "issues": []}`.
+3. ثبت trace واقعی دو مثال مرجع (هر اجرا شامل هزینهٔ planner/embedding و با `--full` هزینهٔ پاسخ):
+   ```bash
+   python manage.py diagnose_smart_search --question "روند دارودرمانی تشنج فوکال رو به طور کامل توضیح بده" --full --json
+   python manage.py diagnose_smart_search --question "دارودرمانی اولیهٔ افسردگی اساسی چگونه انتخاب می‌شود؟" --full --json
+   ```
+   در JSON خروجی، بخش `searches` هر جست‌وجو شامل `scope`، `hierarchy` (از جمله `selected`) و `evidence_focus` است؛ انتظار می‌رود مقالهٔ مدیریتی اصلی در `scope.roots` و `hierarchy.selected` با بخش‌های درمانی/دوز و شواهد آن در پاسخ حاضر باشد و سقف‌های قدیمی (کاهش به ۸/۱۲ یا ۴ چانک در مقاله) دیده نشود.
