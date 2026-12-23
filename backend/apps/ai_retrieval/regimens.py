@@ -23,6 +23,49 @@ LABEL = re.compile(r"^(?:oral|intravenous|intramuscular|subcutaneous|topical|ini
 EXCLUDED = re.compile(r"\b(?:avoid|not recommend(?:ed)?|against|contraindicat\w*|interact\w*|rather than|instead of|compared (?:with|to)|prefer\w* .+?\bover)\b", re.I)
 POSITIVE = re.compile(r"\b(?:recommend(?:ed)?|suggest(?:ed)?|prefer(?:red)?|first.line|treat(?:ed)? with|options? (?:are|include)|we use|alternatives? (?:are|include))\b", re.I)
 
+# Doses and instructions that belong to one subgroup ("In older adults, start
+# sertraline at 25 mg daily", "Renal impairment: reduce dose by 50%") are not
+# the routine regimen for a general adult question.  Headings such as "Special
+# populations" or "Dose adjustments" carry the same restriction without naming
+# the subgroup in every row, so heading and text are checked together.
+POPULATION_TERMS = {
+    "geriatric": re.compile(r"\b(?:older\s+adults?|older\s+patients?|elderly|geriatric)\b", re.I),
+    "pediatric": re.compile(r"\b(?:pediatric|paediatric|children|child|infants?|neonat\w*|adolescents?)\b", re.I),
+    "pregnancy": re.compile(r"\b(?<!non)pregnan(?:t|cy|cies)\b|\b(?:pregestational|gestational|antenatal|maternal)\b", re.I),
+    "lactation": re.compile(r"\b(?:lactat\w*|breastfeed\w*|nursing)\b", re.I),
+    "renal": re.compile(r"\b(?:renal|kidney|dialysis|creatinine clearance)\b", re.I),
+    "hepatic": re.compile(r"\b(?:hepatic|liver\s+(?:impairment|disease|failure)|cirrhosis)\b", re.I),
+}
+POPULATION_HEADING = re.compile(r"\bspecial populations?\b", re.I)
+
+
+def requested_population(text, audience="general"):
+    """Population subgroups the question itself asks about.
+
+    A heading of "Special populations" alone does not request any subgroup;
+    only the question/constraint words (and a pediatric audience) select one.
+    """
+    value = text or ""
+    requested = {group for group, pattern in POPULATION_TERMS.items() if pattern.search(value)}
+    if audience == "pediatric":
+        requested.add("pediatric")
+    return frozenset(requested)
+
+
+def unrequested_population(path, text, requested):
+    """True when the path/text is limited to a subgroup the question did not ask.
+
+    ``requested`` is the set from :func:`requested_population`.  A clause that
+    names a subgroup is kept only when the question asks that same subgroup;
+    a "Special populations" heading is treated as restricted whenever the
+    clause does not name a requested subgroup.
+    """
+    scope = f"{path or ''} {text or ''}"
+    named = {group for group, pattern in POPULATION_TERMS.items() if pattern.search(scope)}
+    if named:
+        return not named <= set(requested or ())
+    return bool(POPULATION_HEADING.search(path or "") and not requested)
+
 STANDARD_ADULT_DOSE = re.compile(
     r"\b(?:usual|standard|same)\s+(?:adult\s+(?:dos(?:e|ing|age)|regimen)|"
     r"(?:dos(?:e|ing|age)|regimen)\s+as (?:that (?:used )?in |for |in )?(?:non[- ]?pregnant (?:women|adults)|adults))\b",
@@ -135,7 +178,7 @@ def mentioned_drugs(text, catalog, class_follow):
             pos += 1
 
 
-def treatment_drugs(passage, catalog, class_follow):
+def _affirmative_sentences(passage):
     path = " > ".join(passage.heading_path) or passage.section
     if re.search(r"to avoid|contraindicat|interaction|adverse effect", path, re.I):
         return
@@ -152,7 +195,25 @@ def treatment_drugs(passage, catalog, class_follow):
         if re.search(r"\b(?:not (?:indicated|preferred|suggested)|should not be used|is ineffective)\b", affirmative, re.I):
             continue
         if POSITIVE.search(affirmative) or therapy_section:
-            yield from mentioned_drugs(affirmative, catalog, class_follow)
+            yield affirmative
+
+
+def treatment_drug_sentences(passage, catalog, class_follow):
+    """Yield (drug key, sentence) so a recommendation stays attached to its drug.
+
+    "SSRIs (such as escitalopram or sertraline) are first-line options" makes
+    those two drugs first-line, while a separate "other options include ..."
+    sentence in the same paragraph does not; a paragraph-level flag would merge
+    both into one priority.
+    """
+    for sentence in _affirmative_sentences(passage):
+        for key in mentioned_drugs(sentence, catalog, class_follow):
+            yield key, sentence
+
+
+def treatment_drugs(passage, catalog, class_follow):
+    for key, _ in treatment_drug_sentences(passage, catalog, class_follow):
+        yield key
 
 
 def regimen_roles(passages, drugs, profile, query="", audience="general", *, source_parents=None):
@@ -162,6 +223,7 @@ def regimen_roles(passages, drugs, profile, query="", audience="general", *, sou
     names = {normalize(name) for name in drugs} or {""}
     conditions = [normalize(c["name"]) for c in profile.get("conditions", ()) if c["status"] != "excluded"]
     population = lexical.context_words(" ".join((query, *profile.get("constraints", ())))) & {"pregnancy", "nonpregnant"}
+    requested = requested_population(" ".join((query, *profile.get("constraints", ()))), audience)
     groups = [lexical.context_words(term) for term in profile.get("constraints", ())]
     eligibility = [group for group in groups if group & {
         "renal", "hepatic", "dialysis", "immunocompromised", "immunocompetent", "severe", "mild", "lactation",
@@ -187,6 +249,10 @@ def regimen_roles(passages, drugs, profile, query="", audience="general", *, sou
         for clause in re.split(r"(?<=[.;!?])\s+|\n", p.text):
             scope = " ".join((heading, clause))
             normalized = " " + normalize(scope) + " "
+            if unrequested_population(" > ".join((path, *labels)), clause, requested):
+                # "In older adults, start sertraline at 25 mg daily" or a row
+                # under "Dose adjustments" is not the routine adult regimen.
+                continue
             if conditions and not any(condition_matches(c, normalized) for c in conditions):
                 continue
             if population or eligibility:

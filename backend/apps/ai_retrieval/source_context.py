@@ -558,20 +558,30 @@ class SourceContext:
         parents, priorities = {}, {}
         indications = [normalize(c["name"]) for c in self.profile["conditions"] if c["status"] != "excluded"]
         population = lexical.context_words(" ".join((self.query, *self.profile["constraints"]))) & {"pregnancy", "nonpregnant"}
+        requested = regimens.requested_population(
+            " ".join((self.query, *self.profile["constraints"], *indications)), self.audience)
         for passage in self.result.values():
             if passage.media or "drug information" in passage.title.lower():
                 continue
-            names = dict.fromkeys(regimens.treatment_drugs(passage, catalog, CLASS_FOLLOW))
-            if not names:
-                continue
+            path = " > ".join(passage.heading_path) or passage.section
             scoped = lexical.context_words(" ".join((passage.title, *passage.heading_path, passage.text)))
-            for name in names:
+            for name, sentence in regimens.treatment_drug_sentences(passage, catalog, CLASS_FOLLOW):
+                # A dose written for older adults or renal impairment is not the
+                # routine adult regimen of a general question and must not become
+                # the citation parent for that drug's dose sweep.
+                if regimens.unrequested_population(path, sentence, requested):
+                    continue
+                # Recommendation stays attached to the sentence that names the
+                # drug: "SSRIs (such as escitalopram or sertraline) are
+                # first-line options" outranks a neighbouring "other options
+                # include ..." list that shares the same paragraph.
                 priority = (population == {"pregnancy"} and regimens.uses_adult_regimen(passage, " ".join(name), indications),
-                            bool(population and population <= scoped), bool(evidence.RECOMMENDATION.search(passage.text)))
+                            bool(population and population <= scoped),
+                            bool(evidence.RECOMMENDATION.search(sentence)))
                 if name not in parents or priority > priorities[name]:
                     parents[name], priorities[name] = passage, priority
 
-        names = [" ".join(name) for name in parents]
+        names = [" ".join(name) for name in sorted(parents, key=priorities.get, reverse=True)]
         explicit = self.profile.get("medications", ()) if self.profile["kind"] == "drug_question" else ()
         if explicit:
             wanted = {normalize(name) for name in explicit}
@@ -580,7 +590,11 @@ class SourceContext:
         self.stats["regimen_drugs"] = names
         covered = regimens.regimen_roles(self.result.values(), names, self.profile, self.query, self.audience)
         parts = set().union(*covered.values())
-        remaining = limit - len(self.regimen_attempts)
+        # Each sweep has its own allowance.  Previously attempted monographs are
+        # still never reopened, but the first sweep's list ("other options
+        # include ...") cannot starve the drugs that follow links later in the
+        # same expansion.
+        remaining = limit
         if remaining <= 0:
             return
         candidates = {}

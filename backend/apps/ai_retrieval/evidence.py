@@ -11,7 +11,14 @@ from .chunking import token_count
 FOCUS_VERSION = 4
 BACKGROUND = re.compile(r"\b(?:epidemiology|etiology|aetiology|pathogenesis|pathophysiology|historical background|definition|diagnosis|diagnostic evaluation)\b", re.I)
 NON_DRUG = re.compile(r"\b(?:nonpharmacologic\w*|non[ -]drug|behavioral (?:therapy|treatment|interventions)|psychotherapy|surgical treatment)\b", re.I)
-RECOMMENDATION = re.compile(r"\bwe (?:recommend|suggest|prefer|use|initiate|start|prioritize|choose|select|treat|administer)\b|\b(?:first[ -]line|initial|preferred) (?:treatment|therapy|medication)|\btreatment of choice\b|\b(?:is|are) (?:preferred|recommended|indicated|used)\b|\b(?:typically|usually) (?:use|initiate|start|treat)\b", re.I)
+RECOMMENDATION = re.compile(
+    r"\bwe (?:recommend|suggest|prefer|use|initiate|start|prioritize|choose|select|treat|administer)\b"
+    r"|\b(?:first[ -]line|initial|preferred)\s+(?:treatment|therapy|medications?|options?|agents?|drugs?|"
+    r"antidepressants?|antipsychotics?|antibiotics?|antiseizure\w*|antiepileptic\w*|monotherapy|regimens?)\b"
+    r"|\btreatment of choice\b"
+    r"|\b(?:is|are)\s+(?:first[ -]line|preferred|recommended|indicated|used|considered)\b"
+    r"|\b(?:typically|usually)\s+(?:use|initiate|start|treat|first[ -]line)\b",
+    re.I)
 THERAPY_TEXT = re.compile(r"\b(?:we (?:recommend|suggest|use|prefer)|treatment|therapy|therapies|antibiotic|antimicrobial|myringotomy|surgical|surgery|dose|dosing|dosage|regimen)\b|\d\s*(?:mg|mcg|g|mL)\b", re.I)
 DIAGNOSIS_TEXT = re.compile(r"\b(?:differential|distinguish\w*|differentiat\w*|diagnos\w*|clinical (?:features|manifestations|criteria|presentation)|otoscop\w*|tympanometr\w*|symptoms?|signs?|physical examination|findings?|criteria)\b", re.I)
 NON_DIAGNOSTIC_HEADING = re.compile(
@@ -251,6 +258,11 @@ def seed_passages(passages, question, query, *, lookup_kind="topic", audience="g
                  + (18 if passage.article_id in context_ids else 0))
         rows.append((score, position, passage))
     rows.sort(key=lambda row: (-row[0], row[1]))
+    # A crowd of higher-scoring monographs ("X: Drug information") must not
+    # fill every seed slot: the topic paragraph that names the recommended
+    # drugs is what the dose sweep reads to decide which monographs to open.
+    # Keep the full seed budget for monographs only after topic passages.
+    rows.sort(key=lambda row: "drug information" in (row[2].title or "").lower())
     per_section, chosen = {}, []
     for _, _, passage in rows:
         key = section_key(passage)
@@ -312,6 +324,7 @@ def focus_passages(passages, question, query, *, lookup_kind="topic", audience="
             reference = article_best.get(aid, 0.0)
             threshold_i = max(min_sim, reference * 0.7) if reference > 0.0 else min_sim
             roles = set()
+            regimen = set(regimen_roles.get(passage.id, ())) if regimen_roles else set()
             if therapy:
                 if RECOMMENDATION.search(passage.text or ""):
                     roles.add("recommendation")
@@ -331,6 +344,13 @@ def focus_passages(passages, question, query, *, lookup_kind="topic", audience="
             elif sim >= threshold_i or (therapy and roles and sim >= max(min_sim, reference * 0.5)):
                 # Required treatment roles stay even when a nearby paragraph
                 # (or another article) has a higher cosine similarity.
+                selected.add(passage.id)
+            elif regimen:
+                # A dose block opened by the source-context dose sweep has no
+                # chunk of its own and therefore no cosine score.  It was
+                # selected because it carries the asked drug's regimen; dropping
+                # it here (and re-opening it later under a smaller budget) is
+                # what lost the first-line monographs.
                 selected.add(passage.id)
         # Keep the two best paragraphs of every article (above the explicit
         # minimum similarity) so a correct article is represented fairly.

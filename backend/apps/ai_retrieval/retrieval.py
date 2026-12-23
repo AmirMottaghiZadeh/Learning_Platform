@@ -2008,6 +2008,16 @@ class HybridRetriever:
         aspect = "|".join(f"(?:{pattern})" for pattern in patterns)
         avoid_mention = re.compile(
             r"\b(?:avoid(?:ed)?|contraindicat\w*|not recommended|do not use|should not be used)\b", re.I)
+        profile = question_profile or {}
+        requested_population = regimens.requested_population(
+            " ".join([
+                query or "", question or "",
+                *[value for value in (profile.get("constraints") or ()) if isinstance(value, str)],
+                *[(row.get("name") if isinstance(row, dict) else row) or ""
+                  for row in (profile.get("conditions") or ())],
+            ]),
+            audience,
+        )
 
         def sentence_with(text, start, end):
             left = max(text.rfind(mark, 0, start) for mark in ".!?\n")
@@ -2086,6 +2096,10 @@ class HybridRetriever:
                 path = " > ".join((*passage.heading_path, passage.section))
                 title = passage.title or ""
                 if "drug information" in title.lower():
+                    if regimens.unrequested_population(path, "", requested_population):
+                        # "Dosage: Renal impairment" or a pediatric dose does not
+                        # cover the routine adult dose of a general question.
+                        continue
                     root = normalize(title.split(":", 1)[0].split("(", 1)[0])
                     text = (passage.text or "").strip()
                     dose_row = (dosing_requested and not text.lower().startswith("note")
@@ -2096,6 +2110,11 @@ class HybridRetriever:
                             or (not dosing_requested and re.search(aspect, path, re.I))):
                         return True
                 for sentence in drug_sentences(passage, key):
+                    if regimens.unrequested_population(path, sentence, requested_population):
+                        # "In older adults, start sertraline at 25 mg daily" is
+                        # not the standard adult dose; the monograph's indication
+                        # block must still be read for this drug.
+                        continue
                     if dosing_requested and sentence_has_dose(sentence):
                         return True
                     if not dosing_requested and re.search(aspect, path, re.I):

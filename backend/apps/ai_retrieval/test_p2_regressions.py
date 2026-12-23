@@ -337,3 +337,156 @@ class P2RealExampleRegressionTests(TestCase):
         self.assertEqual(payload["config"]["issues"], [])
         self.assertEqual(payload["runtime"]["shortlist_articles"], 16)
         self.assertEqual(payload["runtime"]["hierarchy_articles"], 48)
+
+
+class P2FirstLineDoseSweepRegressionTests(TestCase):
+    """First-line antidepressant monographs must survive the dose-sweep budget.
+
+    The article's recommendation sentence names escitalopram and sertraline as
+    first-line options; a separate paragraph lists ten alternatives that rank
+    higher by cosine similarity, and a "Special populations" paragraph contains
+    a lower older-adult sertraline dose.  The older-adult dose must not count as
+    coverage of the routine adult regimen, and the alternatives must not starve
+    the first-line monographs out of the dose sweep or the focus stage.
+    """
+    databases = "__all__"
+    setUp_source = fixtures.ReferenceIndexTests.setUp
+    write_article = fixtures.ReferenceIndexTests.write_article
+    add_title = fixtures.ReferenceIndexTests.add_title
+    build_reference = fixtures.ReferenceIndexTests.build
+
+    ALTERNATIVES = (
+        "Bupropion", "Mirtazapine", "Vortioxetine", "Vilazodone", "Venlafaxine",
+        "Duloxetine", "Fluvoxamine", "Desvenlafaxine", "Levomilnacipran", "Amitriptyline",
+    )
+
+    def setUp(self):
+        self.setUp_source()
+        self._article(
+            "5401", "Major depressive disorder in adults: Initial treatment with antidepressants",
+            _body(
+                ("D1", 1, "Choosing an antidepressant", [
+                    "Select an initial antidepressant for major depressive disorder based on symptom "
+                    "profile, comorbid conditions, prior response, and adverse effect profile.",
+                ]),
+                ("D2", 2, "Initial therapy", [
+                    "For most adults with moderate to severe major depressive disorder, SSRIs "
+                    "(such as escitalopram or sertraline) are first-line options alongside a "
+                    "serotonin-norepinephrine reuptake inhibitor.",
+                ]),
+                ("D3", 2, "Special populations", [
+                    "In older adults, start sertraline at 25 mg daily and titrate slowly. Avoid "
+                    "paroxetine because of anticholinergic effects.",
+                ]),
+            ),
+        )
+        self._article(
+            "5402", "Selecting a specific antidepressant",
+            _body(
+                ("S1", 2, "First-line options", [
+                    "Depending on symptoms and patient preference, other options include bupropion, "
+                    "mirtazapine, vortioxetine, vilazodone, venlafaxine, duloxetine, fluvoxamine, "
+                    "desvenlafaxine, levomilnacipran, and amitriptyline. Tricyclic antidepressants "
+                    "and monoamine oxidase inhibitors are usually more limited for initial treatment.",
+                ]),
+            ),
+        )
+        self._article(
+            "5403", "Sertraline: Drug information",
+            _body(
+                ("T1", 1, "Dosing: Adult", [
+                    "Major depressive disorder:",
+                    "Oral: Initial 50 mg once daily; increase by 25 to 50 mg at weekly intervals. "
+                    "Usual dose: 100 to 200 mg once daily.",
+                ]),
+                ("T2", 2, "Important warnings", [
+                    "Monitor for serotonin syndrome and increased suicidal ideation during initial therapy.",
+                ]),
+            ),
+        )
+        self._article(
+            "5404", "Escitalopram: Drug information",
+            _body(
+                ("E1", 1, "Dosing: Adult", [
+                    "Major depressive disorder:",
+                    "Oral: Initial 10 mg once daily; after one week may increase to 20 mg once daily. "
+                    "Usual dose: 10 to 20 mg once daily.",
+                ]),
+                ("E2", 2, "Important warnings", [
+                    "Monitor QT prolongation risk.",
+                ]),
+            ),
+        )
+        for index, drug in enumerate(self.ALTERNATIVES):
+            self._article(
+                str(5410 + index), drug + ": Drug information",
+                _body(
+                    ("X1", 1, "Dosing: Adult", [
+                        "Major depressive disorder:",
+                        f"Oral: Initial {25 + index * 10} mg once daily; titrate to the usual dose.",
+                    ]),
+                ),
+            )
+        self.build_reference()
+        call_command("build_hybrid_index", stdout=StringIO())
+        self.generation = RetrievalGeneration.objects.latest("created_at")
+        self.generation.embedding_ready = True
+        self.generation.save(update_fields=["embedding_ready"])
+        self.request = SimpleNamespace(
+            user=SimpleNamespace(pk=f"p2-dose-{uuid.uuid4().hex}", is_authenticated=True, is_staff=True),
+        )
+
+    def _article(self, identifier, title, body):
+        self.add_title(identifier)
+        self.write_article(identifier, body, title=title)
+
+    @override_settings(AI_LAB_SOURCE_CONTEXT_DOSE_DRUGS=8)
+    def test_first_line_monographs_are_not_starved_by_listed_alternatives(self):
+        profile = profiles.validate({
+            "kind": "disease_question",
+            "objectives": ["drug_therapy", "dose"],
+            "focus": "initial antidepressant selection in major depressive disorder",
+            "regimen_requested": True,
+            "conditions": [{"name": "major depressive disorder", "status": "reported"}],
+        })
+        query = "initial antidepressant selection major depressive disorder"
+        retriever = HybridRetriever(self.request, generation=self.generation)
+        scores = {}
+        source_scores = {"5401": 0.55, "5402": 0.54}
+        for index in range(len(self.ALTERNATIVES)):
+            source_scores[str(5410 + index)] = 0.70 + index * 0.02
+        for chunk in SearchChunk.objects.filter(generation=self.generation):
+            if chunk.source_id in source_scores:
+                scores[chunk.pk] = source_scores[chunk.source_id]
+
+        def fake_scores(queries, audience, *, source_ids=None, min_similarity=None):
+            return dict(scores), {"queries": len(queries), "requests": 0}
+
+        with patch.object(retriever, "semantic_scores", side_effect=fake_scores):
+            passages, audit = retriever.search(
+                query, intent="drug_therapy", question_profile=profile, question=query,
+            )
+
+        # Sentence-level priority: the first-line sentence outranks the
+        # "other options include ..." list in the same evidence.
+        regimen = audit["source_context"]["regimen_drugs"]
+        self.assertEqual(set(regimen[:2]), {"escitalopram", "sertraline"})
+        self.assertGreaterEqual(audit["source_context"]["dose_sweep"], 2)
+
+        # Both first-line monographs and their adult indication doses survive
+        # focus and reach the final passages (their alternatives filled more
+        # than the dose-sweep cap and ranked higher by cosine).
+        by_article = {}
+        for passage in passages:
+            by_article.setdefault(passage.article_id, []).append(passage.text or "")
+        self.assertIn("5403", by_article)
+        self.assertIn("5404", by_article)
+        self.assertIn("Initial 50 mg once daily", "\n".join(by_article["5403"]))
+        self.assertIn("Initial 10 mg once daily", "\n".join(by_article["5404"]))
+
+        # The older-adult "Special populations" dose did not count as coverage,
+        # and no late monograph completion was needed for the first-line drugs.
+        completion = audit["drug_fact_completion"]
+        self.assertIn("sertraline", completion["covered"])
+        self.assertIn("escitalopram", completion["covered"])
+        self.assertEqual(completion["drugs"], [])
