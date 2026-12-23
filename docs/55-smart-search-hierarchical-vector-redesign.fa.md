@@ -955,3 +955,44 @@ python manage.py test apps.ai_lab.test_lexical apps.ai_lab.test_question_profile
 - فایل‌های تغییریافته: `lexical.py`، `question_profile.py`، `persian.py`، `hybrid_agent.py`، `evidence.py`، `hierarchy.py`، `regimens.py`، `retrieval.py`، `source_context.py` و تست‌های مرتبط.
 - نیازی به تغییر env، بازسازی نمایه یا پاک‌کردن کش نیست؛ `AI_LAB_HYBRID_CONTEXT_TOKENS=8000` و `AI_LAB_WRITER_MAX_TOKENS=4096` فعلی حفظ می‌شوند و فقط بودجهٔ واقعی شواهد درست محاسبه می‌شود.
 - اگر پاسخ همچنان دوز خط اول را نیاورد، در خروجی `diagnose_smart_search` مقادیر `source_context.dose_sweep`، `regimen_drugs`، `writer_overhead_tokens`، `evidence_budget_tokens` و `evidence_skipped` را بررسی کنید: `dose_sweep=0` یعنی پروفایل/سوییپ اجرا نشده و `evidence_skipped` بالا یعنی بودجهٔ شواهد در حال برش است.
+
+## ۲۲. حذف قواعد سخت‌گیرانهٔ «خط دوم درمان» و «درمان نگهدارنده» به‌عنوان محتوای تکمیلی — ۲۰۲۶-۱۲-۲۳
+
+### ۲۲.۱ مشکل
+
+در بخش ۲۱ عبارت‌هایی مثل «خط دوم درمان»، «درمان نگهدارنده»، «مقاوم» و «عدم پاسخ» به‌عنوان الگوهای منفی (`False`) در تشخیص خط‌اول در نظر گرفته می‌شدند و حتی بخش‌ها و پاراگراف‌های مربوط به درمان خط‌دوم/نگهدارنده در چند لایه حذف یا جریمه می‌شدند:
+
+1. `initial_treatment_only` با نگاه منفی به هر عبارت خط‌دوم/نگهدارنده/مقاوم، خط‌اول‌بودن سؤال را باطل می‌کرد.
+2. فیلترهای سخت در `services.py` (انتخاب سرفصل‌ها و پاراگراف‌ها)، `retrieval.py` (`usable`) و `evidence.py` (`focus_passages`) سرفصل‌ها و پاراگراف‌های پس از درمان اولیه را از شواهد حذف می‌کردند.
+3. `initial_match` برای مسیرهای خط‌دوم مقدار `-1` برمی‌گرداند و `heading_score` امتیاز `-24` می‌داد؛ در نتیجه این محتوا حتی از بخش‌های بی‌ربط هم پایین‌تر می‌رفت.
+4. پرامپت‌های انتخاب و پاسخ صریحاً استفاده از درمان خط‌دوم/پس از شکست را منع می‌کردند (`Do not substitute treatment after failure`، `Never substitute ... a later-line regimen`).
+
+این‌ها عبارت‌های تکمیلی‌اند: اگر در سؤال یا منبع باشند، افزودن‌شان پاسخ را کامل‌تر می‌کند (گزینه‌های خط‌دوم، نگهدارنده و پس از عدم پاسخ) و نباید باعث حذف یا تحقیر آن‌ها شود.
+
+### ۲۲.۲ تغییرات
+
+- `backend/apps/ai_lab/lexical.py`:
+  - الگوی انگلیسی/فارسی `COMPLEMENTARY_THERAPY` و توابع `later_line_treatment(question)` و `therapy_question(question)` اضافه شد تا «خط دوم/سوم/چهارم/بعدی درمان»، «درمان/داروی نگهدارنده»، «مقاوم به درمان»، «عدم پاسخ»، «بی‌پاسخ»، «شکست درمان»، `second-line therapy` و `maintenance treatment` به‌عنوان محتوای درمانی مکمل شناخته شوند.
+  - `initial_treatment_only` حذف شد و فیلد `SearchContext.initial_only` به `first_line_preference` تغییر نام یافت؛ این پرچم فقط اولویت نرم برای بخش‌های خط‌اول است، نه مجوز حذف چیزی.
+  - `after_initial_therapy` حذف شد و `initial_match` برای خط‌دوم/رفرکتوری خنثی (`0`) برمی‌گرداند و جمله‌های حاوی عبارت خط‌دوم را دیگر در امتیازدهی متن نادیده نمی‌گیرد.
+  - جریمهٔ `-24` در `heading_score` حذف شد.
+  - `treatment_selection_without_regimen` جایگزین عمومی‌تر `first_line_without_regimen` شد و عبارت‌های خط‌دوم/نگهدارنده را هم مثل خط‌اول در انتخاب درمان (بدون درخواست صریح دوز) پوشش می‌دهد؛ نام قدیمی به‌عنوان سازگاری باقی مانده است.
+- `backend/apps/ai_lab/services.py`: فیلتر حذف سرفصل‌ها و پاراگراف‌های پس از درمان اولیه برداشته شد؛ این بخش‌ها فقط مرتب/اولویت‌بندی می‌شوند. قواعد پرامپت نیز اصلاح شدند تا درمان خط‌دوم/رفرکتوری/نگهدارنده به‌عنوان محتوای مکمل و برچسب‌دار بعد از گزینهٔ خط‌اول مجاز و تشویق‌شده باشد.
+- `backend/apps/ai_lab/hybrid_agent.py`: پرامپت عامل دیگر جانشینی محتوای خط‌دوم را منع نمی‌کند؛ فقط جانشینی گزینهٔ خط‌اول یا جمعیت دیگر ممنوع است. الزامات و مراحل سؤال خط‌دوم هم با `therapy_question`/`treatment_selection_without_regimen` یکسان‌سازی شد.
+- `backend/apps/ai_lab/question_profile.py`: تشخیص انتخاب درمان بدون دوز و انتخاب `regimen_evidence` برای خط‌دوم/نگهدارنده هم اعمال می‌شود؛ توضیح اسکیما نیز به‌روزرسانی شد.
+- `backend/apps/ai_retrieval/retrieval.py` و `evidence.py`: فیلترهای `initial_only` که بخش‌ها/پاراگراف‌های خط‌دوم را حذف می‌کردند برداشته شدند؛ رتبه‌بندی خط‌اول صرفاً تقویت امتیاز است. نسخهٔ کلید کش رتبه‌بندی به `hybrid-ranking:v13` ارتقا یافت تا رتبه‌بندی‌های قبلی که با فیلتر منفی ساخته شده‌اند بازاستفاده نشوند.
+- `backend/apps/ai_lab/test_lexical.py`: تست‌ها به‌جای انتظار منفی، تشخیص مکمل بودن خط‌دوم/نگهدارنده و باقی‌ماندن امتیاز غیرمنفی بخش‌های خط‌دوم/نگهدارنده را بررسی می‌کنند.
+- `backend/apps/ai_lab/test_question_profile.py`: تست جدید برای «دارودرمانی خط دوم افسردگی اساسی» که `regimen_evidence=True` و `dose_required=False` را حفظ می‌کند.
+
+### ۲۲.۳ بررسی
+
+فایل‌های تغییر‌یافته با `python3 -m py_compile` و `git diff --check` بدون خطا بررسی شدند و الگوهای فارسی/انگلیسی با پایتون خالص روی ۹ عبارت آزمایش شدند (`خط دوم درمان`، `درمان نگهدارنده`، `دارودرمانی خط دوم افسردگی`، `درمان مقاوم به دارو`، `second-line therapy`، `maintenance treatment` → True؛ `دارودرمانی اولیهٔ افسردگی اساسی`، `عوارض دارو چیست؟`، `درمان بیماری چیست؟` → اولویت خط‌اول/خط‌دوم مطابق انتظار). اجرای تست‌های Django در این کانتینر ممکن نیست و باید روی ماشین دارای PostgreSQL+pgvector اجرا شود:
+
+```bash
+cd backend
+python manage.py test apps.ai_lab.test_lexical apps.ai_lab.test_question_profile \
+  apps.ai_retrieval.test_p2_regressions apps.ai_retrieval.test_phase4_infra \
+  apps.ai_retrieval.test_phase6_regressions apps.ai_retrieval.test_phase5_guarantees \
+  apps.ai_retrieval.test_evidence apps.ai_retrieval.test_retrieval \
+  apps.ai_lab.test_persian
+```
