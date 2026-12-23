@@ -845,7 +845,7 @@ class HybridRetriever:
             heading_rows = tagged.annotate(path_text=Cast("heading_path", TextField())).values(
                 "pk", "source_id", "heading", "heading_path", "ordinal")
             headings = list(heading_rows.filter(Q(heading__iregex=pattern) | Q(path_text__iregex=pattern))[:2000])
-            if context.initial_only:
+            if context.first_line_preference:
                 initial = lexical.INITIAL_THERAPY.replace(r"\b", r"\y")
                 matches = heading_rows.filter(Q(heading__iregex=initial) | Q(path_text__iregex=initial)
                                               | Q(text__iregex=initial)).order_by("source_id", "ordinal")[:2000]
@@ -1135,14 +1135,14 @@ class HybridRetriever:
             q.strip() for q in (semantic_queries or ([semantic_query] if semantic_query else [query]))
             if isinstance(q, str) and q.strip()
         ))
-        cache_key = "hybrid-ranking:v12:" + salted_hmac("hybrid-ranking", json.dumps([
+        cache_key = "hybrid-ranking:v13:" + salted_hmac("hybrid-ranking", json.dumps([
             str(getattr(getattr(self.request, "user", None), "pk", "diagnostic")), str(self.generation.pk),
             self.generation.embedding_profile, self.generation.embedding_ready, query, used_semantic_queries,
             lookup_kind, audience, intent,
             list(keywords), question_profile, settings.AI_LAB_HYBRID_CANDIDATES,
             getattr(settings, "AI_LAB_HYBRID_MIN_SIMILARITY", 0.0),
             self.scope.audit() if settings.AI_LAB_TAG_SCOPED_SEARCH else None, followup,
-            context.first_line_regimen, context.initial_only, question or ""], sort_keys=True)).hexdigest()
+            context.first_line_regimen, context.first_line_preference, question or ""], sort_keys=True)).hexdigest()
         try:
             cached = cache.get(cache_key)
         except Exception:
@@ -1231,9 +1231,10 @@ class HybridRetriever:
                     scores[neighbor.pk] = scores[seed_id] * .99
                     candidates.append(neighbor)
         def rank(row):
-            # Phase 2: remove manual priority bonuses so real vector cosine
-            # similarity drives ranking. Only hard drug/population/line gates remain.
-            line = lexical.initial_match(row.heading_path or (row.heading,), row.text) if context.initial_only else 0
+            # Phase 2: real vector cosine similarity drives ranking. First-line
+            # sections get a soft boost when the question asks for them; later-line
+            # and maintenance content stays eligible (never a negative line gate).
+            line = lexical.initial_match(row.heading_path or (row.heading,), row.text) if context.first_line_preference else 0
             drug_gate = 0 if (lookup_kind != "drug" or row.source_kind == "drug") else 1
             audience_gate = 0
             if audience == "pediatric" and row.audience == "adult":
@@ -1428,8 +1429,6 @@ class HybridRetriever:
                 return False
             if total_tokens + row.token_count > settings.AI_LAB_HYBRID_CONTEXT_TOKENS:
                 return False
-            if context.initial_only and lexical.after_initial_therapy(row.heading_path or (row.heading,)):
-                return False
             if hierarchy.is_excluded_article_title(
                     row.title, query, question_profile,
                     audience=audience,
@@ -1491,7 +1490,7 @@ class HybridRetriever:
                 and not (settings.AI_LAB_SOURCE_CONTEXT_ENABLED and question_profile
                          and lexical.regimen_evidence(question_profile) and question_profile["conditions"]
                          and settings.AI_LAB_SOURCE_CONTEXT_DOSE_DRUGS > 0)
-                and not lexical.first_line_without_regimen(question or query)
+                and not lexical.treatment_selection_without_regimen(question or query)
                 and intent in {"treatment", "drug_therapy"}):
             capacity = min(2, max(0, enrichment_cap - 1))
             core = chosen[:max(1, enrichment_cap - capacity)]

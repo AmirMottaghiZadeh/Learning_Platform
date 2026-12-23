@@ -80,7 +80,7 @@ A medication discovered in a returned source may be used in a complementary quer
 Tool evidence may include nearby source paragraphs, explicit section references, linked monographs and original tables.
 Read the available connected evidence before requesting another global search. linked_from describes a literal source relationship,
 not a treatment recommendation: respect the parent paragraph's preference, comparison, negation and population.
-Do not ask for a patient's exact age for a general reference lookup. Do not substitute another population or a later-line regimen.
+Do not ask for a patient's exact age for a general reference lookup. Do not replace the recommendation for the asked population with another population's; later-line, refractory or maintenance options are welcome as clearly labelled complementary content when the source states them.
 Stop requesting searches when evidence is sufficient. Never repeat the same query or continue cataloguing irrelevant articles.
 Then write ONE concise but clinically sufficient Persian answer. Write every drug name consistently in Latin letters exactly as in the evidence (for example benazepril, amlodipine); never split a drug name between Persian and Latin characters and never insert bidi or control characters inside a word. If a Persian name is useful, put the full Latin name first and the Persian transliteration in parentheses.
 For a clinical scenario, answer the requested decision and show how the source applies to the stated case.
@@ -192,7 +192,7 @@ def _cached_plan(key):
 def _requirements(question, intent, profile=None):
     if profile is not None:
         result = question_profile.requirements(profile)
-        if lexical.first_line_without_regimen(question) and not set(profile["objectives"]) & {"contraindications", "monitoring"}:
+        if lexical.treatment_selection_without_regimen(question) and not set(profile["objectives"]) & {"contraindications", "monitoring"}:
             result = [requirement for requirement in result if requirement not in {"drug_regimen", "important_restrictions"}]
         from apps.ai_retrieval.media import requested
         if requested(question) and not set(profile["objectives"]) & {"drug_therapy","dose","renal_dose"}:
@@ -202,10 +202,10 @@ def _requirements(question, intent, profile=None):
     from apps.ai_retrieval.media import requested
     if requested(question) and not re.search(r"(?:دوز|مقدار مصرف|دارودرمانی|\bdos(?:e|ing)\b|\bregimen\b)",question,re.I):
         return result+["requested_media"]
-    if (intent in {"treatment","drug_therapy"} or lexical.first_line_treatment(question)
+    if (intent in {"treatment","drug_therapy"} or lexical.therapy_question(question)
             or any(re.search(lexical.INTENTS[name][0],question,re.I) for name in ["treatment","drug_therapy"])):
         result.append("treatment_selection")
-        if not lexical.first_line_without_regimen(question):
+        if not lexical.treatment_selection_without_regimen(question):
             result += ["drug_regimen", "important_restrictions"]
     elif intent in {"dose","renal_dose"} or re.search(lexical.INTENTS["dose"][0],question,re.I):
         result += ["drug_regimen","important_restrictions"]
@@ -436,7 +436,7 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
         def item_key(pair):
             index, passage = pair
             path = passage.heading_path or (passage.section,)
-            initial = lexical.initial_match(path, passage.text) if context.initial_only else 0
+            initial = lexical.initial_match(path, passage.text) if context.first_line_preference else 0
             sim = float(vector_scores.get(passage.id, 0.0) or 0.0)
             is_linked_media = bool(passage.media and passage.relations)
             return (-initial, -sim, not is_linked_media, index)
@@ -526,7 +526,7 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
             by_article.setdefault(aid, []).append((idx, passage))
             article_titles.setdefault(aid, passage.title or "")
             sim = float(vector_scores.get(passage.id, 0.0) or 0.0)
-            init = lexical.initial_match(passage.heading_path or (passage.section,), passage.text) if context.initial_only else 0
+            init = lexical.initial_match(passage.heading_path or (passage.section,), passage.text) if context.first_line_preference else 0
             best_tuple = (init, sim)
             if aid not in article_best or best_tuple > article_best[aid]:
                 article_best[aid] = best_tuple
@@ -594,7 +594,7 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
         score = (lexical.heading_score(passage.section, path, context)
                  + lexical.text_score(passage.text, context)
                  + 8 * len(scoped) + 6 * len(roles))
-        initial = lexical.initial_match(path, passage.text) if context.initial_only else 0
+        initial = lexical.initial_match(path, passage.text) if context.first_line_preference else 0
         return (not (subtree_ids and passage.id in subtree_ids), -initial,
                 int(_is_background_or_xref(passage)), -score, index)
 

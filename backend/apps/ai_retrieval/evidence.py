@@ -292,7 +292,7 @@ def focus_passages(passages, question, query, *, lookup_kind="topic", audience="
     context = lexical.search_context(question, [query], lookup_kind=lookup_kind,
         audience=audience, intent=intent, keywords=keywords, question_profile=question_profile)
     # Vector-driven path (Phase 2): rank purely by real cosine similarity while
-    # respecting duplicates, initial_only, full winning subtrees, and context links.
+    # respecting duplicates, first-line preference, full winning subtrees, and context links.
     if vector_scores and any(float(vector_scores.get(p.id, 0.0) or 0.0) > 0 for p in passages):
         seen, duplicates, off_scope, kept = set(), 0, 0, []
         for position, passage in enumerate(passages):
@@ -301,9 +301,6 @@ def focus_passages(passages, question, query, *, lookup_kind="topic", audience="
                 duplicates += 1
                 continue
             seen.add(identity)
-            if context.initial_only and lexical.after_initial_therapy(passage.heading_path or (passage.section,)):
-                off_scope += 1
-                continue
             sim = float(vector_scores.get(passage.id, 0.0) or 0.0)
             kept.append((sim, position, passage))
         kept.sort(key=lambda row: (-row[0], row[1]))
@@ -448,10 +445,6 @@ def focus_passages(passages, question, query, *, lookup_kind="topic", audience="
                 penalty += 6
             if CROSS_REFERENCE.match(passage.text or ""):
                 penalty += 10
-        unwanted_later_line = context.initial_only and lexical.after_initial_therapy(passage.heading_path or (passage.section,))
-        if unwanted_later_line:
-            off_scope += 1
-            continue
         score = (lexical.heading_score(passage.section, passage.heading_path, context)
                  + 2 * lexical.text_score(passage.text, context) + 4 * len(roles)
                  + 4 * lexical.text_score(" ".join(label["quote"] for label in passage.context[-2:]), context)

@@ -21,9 +21,29 @@ class LexicalRankingTests(SimpleTestCase):
                 self.assertIn("treatment", context.intents)
                 self.assertIn("dosing", context.terms)
                 self.assertTrue(lexical.first_line_without_regimen(question))
-        self.assertFalse(lexical.first_line_without_regimen("دارو و دوز خط اول درمان چیست؟"))
-        for question in ["عوارض دارو چیست؟", "خط دوم درمان چیست؟", "درمان بیماری چیست؟"]:
-            self.assertFalse(lexical.first_line_treatment(question))
+        self.assertFalse(lexical.treatment_selection_without_regimen("دارو و دوز خط اول درمان چیست؟"))
+        for question in ["خط دوم درمان چیست؟", "درمان نگهدارنده چیست؟", "دارودرمانی خط دوم افسردگی",
+                         "درمان مقاوم به دارو", "second-line therapy", "maintenance treatment"]:
+            with self.subTest(question=question):
+                self.assertTrue(lexical.later_line_treatment(question))
+                self.assertTrue(lexical.therapy_question(question))
+                self.assertIn("treatment", lexical.search_context(question, ["example condition"]).intents)
+        # Later-line/maintenance wording without a dosing word is a selection
+        # question too; explicit dosing still keeps the regimen requirement.
+        self.assertTrue(lexical.treatment_selection_without_regimen("دارودرمانی خط دوم افسردگی"))
+        self.assertFalse(lexical.treatment_selection_without_regimen("دارو و دوز خط دوم درمان چیست؟"))
+        # Adverse-effect questions remain unrelated to first-line selection.
+        self.assertFalse(lexical.first_line_treatment("عوارض دارو چیست؟"))
+        self.assertFalse(lexical.therapy_question("عوارض دارو چیست؟"))
+
+    def test_later_line_and_maintenance_sections_are_complementary_not_excluded(self):
+        context = lexical.search_context("دارودرمانی اولیهٔ افسردگی اساسی", ["major depressive disorder"])
+        self.assertTrue(context.first_line_preference)
+        path = ["Treatment", "Second-line therapy"]
+        self.assertGreaterEqual(lexical.initial_match(path, "Example agent after initial failure."), 0)
+        neutral = lexical.heading_score("Overview of care", ["Treatment", "Overview of care"], context)
+        self.assertGreaterEqual(lexical.heading_score("Second-line therapy", path, context), neutral)
+        self.assertGreaterEqual(lexical.heading_score("Maintenance therapy", ["Treatment", "Maintenance therapy"], context), 0)
 
     def test_first_line_ranks_administration_and_dose_evidence_without_changing_the_question(self):
         context = lexical.search_context("خط اول درمان بیماری و دوز آن چیست؟", ["example condition"])

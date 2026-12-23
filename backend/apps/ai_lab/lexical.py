@@ -33,6 +33,17 @@ REGIMEN_SCHEDULE = (
 )
 INITIAL_THERAPY = r"\b(?:first[- ‐‑–]line|initial (?:treatment|therapy|management|choice|pharmacotherap\w*|(?:drug|medication) selection)|(?:DMARD|treatment|therapy)[- ‐‑–]na[iï]ve|treatment of choice)\b"
 LATER_THERAPY = r"\b(?:(?:second|third|fourth|later)[- ‐‑–]line|subsequent (?:therapy|treatment)|refractory|(?:treatment|drug)[- ‐‑–]resistant|inadequate response|(?:failure|failed) (?:of |to |with )?(?:first[- ‐‑–]line|initial|prior|previous|treatment|therapy))\b"
+# Persian later-line, refractory and maintenance wording. These phrases are
+# complementary to initial therapy, never a negation of it: when present they
+# add useful branches (second-line options, maintenance, after failure) to the
+# answer and must never filter later-line sections or paragraphs out.
+COMPLEMENTARY_THERAPY = (
+    LATER_THERAPY
+    + r"|خط\s*(?:اول\s*(?:و|,|،)\s*)?(?:دوم|سوم|چهارم|بعدی|[۲۳۴234])(?:ش|اش)?\s*(?:درمان|دارو|خط)?"
+    r"|(?:درمان|دارو(?:\s*درمانی)?|رژیم)\s*(?:خط\s*)?(?:دوم|سوم|چهارم|بعدی|[۲۳۴234])"
+    r"|(?:درمان|دارو(?:ی)?)\s*نگهدارنده|(?:maintenance)\s+(?:therapy|treatment|regimen)"
+    r"|مقاوم(?:\s*به\s*(?:درمان|دارو))?|عدم\s*پاسخ|بی\s*پاسخ|شکست\s*(?:درمان|دارویی)?"
+)
 STOP_WORDS = frozenset("a an and are as at be by for from in is it of on or the to with what which how information drug patient adult children treatment management".split())
 
 # Retrieval hints only: they never constitute an answer or a medical assertion.
@@ -119,7 +130,7 @@ class SearchContext:
     audience: str = "general"
     broad_treatment: bool = False
     first_line_regimen: bool = False
-    initial_only: bool = False
+    first_line_preference: bool = False
     constraints: tuple = ()
     therapy_entities: tuple = ()
 
@@ -174,13 +185,30 @@ def matching_constraints(text, context):
     return frozenset(group for group in context.constraints if group <= words)
 
 
+def _normalized_question(question):
+    return re.sub(r"[\u200c\u200d\u0640]", " ", question or "").replace("ي", "ی").replace("ك", "ک")
+
+
 def first_line_treatment(question):
-    text = re.sub(r"[\u200c\u200d\u0640]", " ", question).replace("ي", "ی").replace("ك", "ک")
+    text = _normalized_question(question)
     return bool(re.search(
         r"خط\s*(?:اول|۱|1)(?:ش|اش)?\s*(?:درمان|دارو)"
         r"|(?:درمان(?:\s*دارویی)?|دارو\s*درمانی(?:\s*ها[یی])?|دارو(?:ی|های)?)"
         r"\s*(?:انتخابی\s*)?(?:خط\s*)?(?:اولیه|اول|۱|1)(?:\s*(?:ش|اش))?(?=\b|$)"
         r"|\bfirst[- ‐‑–]+line\b", text, re.I))
+
+
+def later_line_treatment(question):
+    """Later-line, refractory or maintenance wording in a question.
+
+    Complementary, not negative: these phrases describe treatment branches
+    that enrich the answer when the source documents them.
+    """
+    return bool(re.search(COMPLEMENTARY_THERAPY, _normalized_question(question), re.I))
+
+
+def therapy_question(question):
+    return first_line_treatment(question) or later_line_treatment(question)
 
 
 def regimen_evidence(profile):
@@ -195,28 +223,29 @@ def regimen_evidence(profile):
     return bool(profile and (profile.get("regimen_requested") or profile.get("regimen_evidence")))
 
 
-def initial_treatment_only(question):
-    return first_line_treatment(question) and not re.search(
-        LATER_THERAPY + r"|خط\s*(?:دوم|سوم|چهارم|بعدی|[۲۳۴234])|مقاوم|عدم پاسخ|شکست|پاسخ\s*ند",
-        question, re.I)
+def treatment_selection_without_regimen(question):
+    """A first-line/later-line selection question that does not ask for dosing.
 
-
-def first_line_without_regimen(question):
-    return first_line_treatment(question) and not re.search(
+    The absence of a dosing word must not drop the recommended drug from a
+    selection answer, and later-line/maintenance wording is treated exactly like
+    first-line wording here instead of being excluded.
+    """
+    return therapy_question(question) and not re.search(
         INTENTS["dose"][0] + r"|رژیم|مقدار|راه مصرف|مسیر تجویز|نحوه[ٔ‌ی\s]*مصرف|مدت درمان|دفعات مصرف|regimen|titration|frequency|duration|route",
         question, re.I)
 
 
-def after_initial_therapy(path):
-    return bool(re.search(LATER_THERAPY, " > ".join(path), re.I))
+# Backwards-compatible name; now covers later-line/complementary wording too.
+def first_line_without_regimen(question):
+    return treatment_selection_without_regimen(question)
 
 
 def initial_match(path, text=""):
-    if after_initial_therapy(path):
-        return -1
+    # Neutral (0) for later-line/refractory headings: they remain eligible and
+    # are ranked on their own merit instead of being demoted below unrelated text.
     if re.search(INITIAL_THERAPY, " > ".join(path), re.I):
         return 2
-    return int(any(re.search(INITIAL_THERAPY, sentence, re.I) and not re.search(LATER_THERAPY, sentence, re.I)
+    return int(any(re.search(INITIAL_THERAPY, sentence, re.I)
                    for sentence in re.split(r"(?<=[.!?])\s+", text)))
 
 
@@ -266,7 +295,7 @@ def search_context(question, queries=(), *, lookup_kind="topic", audience="gener
         therapy_entities = tuple(group for condition in question_profile.get("conditions", [])
                                  if condition["status"] == "reported" and (group := context_words(condition["name"])))
     return SearchContext(tuple(detected), terms, tuple(concepts), aspects, lookup_kind, audience, broad, first_line,
-                         first_line and initial_treatment_only(question), constraints, therapy_entities)
+                         first_line, constraints, therapy_entities)
 
 
 def heading_score(heading, path, context):
@@ -303,8 +332,6 @@ def heading_score(heading, path, context):
         line = initial_match(path or (heading,))
         if line > 0:
             score += 24 if re.search(INITIAL_THERAPY, own, re.I) else 14
-        elif line < 0 and context.initial_only:
-            score -= 24
         elif re.search(r"summary|recommendations|suggested approach", own):
             score += 6
         if re.search(REGIMEN_HEADING, own):

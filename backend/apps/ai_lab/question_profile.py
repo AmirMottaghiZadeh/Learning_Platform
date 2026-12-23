@@ -36,7 +36,7 @@ SCHEMA = {"type": "object", "description": (
         "focus": {"type": "string", "minLength": 2,
                   "description": "The actual clinical question, preserving critical conditions and negation."},
         "regimen_requested": {"type": "boolean", "description": (
-            "True for dosing, general pharmacotherapy/first-line treatment or a requested full therapeutic regimen. "
+            "True for dosing, general pharmacotherapy/first-line or later-line treatment, or a requested full therapeutic regimen. "
             "False for a suitability/contraindication/stop-or-continue decision alone, even if changing treatment is mentioned. "
             "A proposed medication is not by itself a request for its dose.")},
         "conditions": {"type": "array", "maxItems": 4, "items": {
@@ -178,8 +178,8 @@ def broad_general_therapy(question, profile):
         return False
     if profile.get("medications"):
         return False
-    from .lexical import first_line_without_regimen
-    return not (first_line_without_regimen(question) or _DOSE_WORD.search(question))
+    from .lexical import treatment_selection_without_regimen
+    return not (treatment_selection_without_regimen(question) or _DOSE_WORD.search(question))
 
 
 def primary_and_modifier_conditions(profile):
@@ -208,16 +208,16 @@ def dose_required(profile, question="", query=""):
     """
     if not profile or not profile.get("regimen_requested"):
         return False
-    from .lexical import first_line_without_regimen
-    if question and first_line_without_regimen(question):
+    from .lexical import treatment_selection_without_regimen
+    if question and treatment_selection_without_regimen(question):
         return False
     return True
 
 
 def for_question(profile, question):
-    from .lexical import first_line_without_regimen
+    from .lexical import treatment_selection_without_regimen
 
-    if first_line_without_regimen(question) and (
+    if treatment_selection_without_regimen(question) and (
             {"treatment", "drug_therapy"} & set(profile["objectives"])
             or profile.get("regimen_requested") or profile.get("regimen_evidence")):
         goals = [goal for goal in profile["objectives"] if goal not in {"dose", "renal_dose"}] or ["treatment"]
