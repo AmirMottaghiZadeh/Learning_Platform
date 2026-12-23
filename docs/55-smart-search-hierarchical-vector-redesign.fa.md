@@ -857,7 +857,7 @@ flowchart TD
 ```bash
 cd backend
 python manage.py test apps.ai_retrieval.test_p2_regressions \
-  apps.ai_retrieval.test_phase6_regressions apps.ai_retrieval.test_phase5_guarantees \
+  apps.ai_lab.test_phase6_regressions apps.ai_retrieval.test_phase5_guarantees \
   apps.ai_retrieval.test_p0_fixes apps.ai_retrieval.test_p1_fixes \
   apps.ai_retrieval.test_evidence apps.ai_retrieval.test_retrieval \
   apps.core.test_worker_warmup apps.ai_lab.test_persian
@@ -945,7 +945,7 @@ python manage.py test apps.ai_retrieval.test_p2_regressions \
 cd backend
 python manage.py test apps.ai_lab.test_lexical apps.ai_lab.test_question_profile \
   apps.ai_retrieval.test_p2_regressions apps.ai_retrieval.test_phase4_infra \
-  apps.ai_retrieval.test_phase6_regressions apps.ai_retrieval.test_phase5_guarantees \
+  apps.ai_lab.test_phase6_regressions apps.ai_retrieval.test_phase5_guarantees \
   apps.ai_retrieval.test_evidence apps.ai_retrieval.test_retrieval \
   apps.ai_lab.test_persian
 ```
@@ -992,7 +992,38 @@ python manage.py test apps.ai_lab.test_lexical apps.ai_lab.test_question_profile
 cd backend
 python manage.py test apps.ai_lab.test_lexical apps.ai_lab.test_question_profile \
   apps.ai_retrieval.test_p2_regressions apps.ai_retrieval.test_phase4_infra \
+  apps.ai_lab.test_phase6_regressions apps.ai_retrieval.test_phase5_guarantees \
+  apps.ai_retrieval.test_evidence apps.ai_retrieval.test_retrieval \
+  apps.ai_lab.test_persian
+```
+
+## ۲۳. رفع سه خطای اجرای تست‌های ۱۴۶گانه (مسیر ماژول، ترتیب زیردرخت، محتوای مکمل) — ۲۰۲۶-۱۲-۲۳
+
+### ۲۳.۱ خطاها
+
+اجرای تست‌ها با دستور زیر ۱۴۶ تست را پیدا کرد و سه مورد شکست خورد:
+
+```bash
+cd backend
+python manage.py test apps.ai_lab.test_lexical apps.ai_lab.test_question_profile \
+  apps.ai_retrieval.test_p2_regressions apps.ai_retrieval.test_phase4_infra \
   apps.ai_retrieval.test_phase6_regressions apps.ai_retrieval.test_phase5_guarantees \
   apps.ai_retrieval.test_evidence apps.ai_retrieval.test_retrieval \
   apps.ai_lab.test_persian
 ```
+
+1. **`ModuleNotFoundError: No module named 'apps.ai_retrieval.test_phase6_regressions'`** — تست‌های فاز ۶ در `apps/ai_lab/test_phase6_regressions.py` هستند، نه `apps/ai_retrieval`. مسیر غلط در مستند (بخش‌های ۲۰ و ۲۱) و دستور اجرای تست‌ها آمده بود.
+2. **`P2Section19SubtreeTableRegressionTests.test_complex_dosing_table_and_long_prose_reach_scope_and_writer`** — `AssertionError: 4 not less than 0` در `self.assertLess(position["P" + str(row.pk)], distractor)`. در `ordered_evidence`، پس از حذف خطای `TypeError` (بخش ۲۰)، همهٔ مقاله‌های برتر («تا نصف سقف زیردرخت‌ها») زیردرخت تضمینی می‌گیرند؛ در این فیکسچر هم مقالهٔ ۵۵۰۱ (فصل درمان افسردگی) و هم مونوگراف ۵۵۰۲ («Sertraline: Drug information») هر دو زیردرخت انتخاب‌شده داشتند. چون `subtree_passages` بر اساس امتیاز کساینوس `foreground` مرتب می‌شد و کساینوس چانک‌های ۵۵۰۲ (۰٫۹۲) از ۵۵۰۱ (۰٫۵۵) بیشتر بود، پاراگراف مونوگراف در ابتدای مجموعهٔ زیردرخت‌ها می‌آمد و ردیف‌های جدول ۵۵۰۱ بعد از آن قرار می‌گرفتند؛ در حالی که انتظار تست این است که شواهد زیردرختِ مقالهٔ هم‌شرط (بیماریِ پرسیده‌شده) پیش از مونوگراف با کساینوس بالاتر بیاید.
+3. **`HybridRetrievalTests.test_first_line_question_reaches_initial_subheading_when_query_omits_line`** — `AssertionError: True is not false` در `self.assertFalse(any("Differentmed" in p.text for p in rows))`. این انتظار از قواعد قدیمیِ حذف بخش‌های خط‌دوم/رفرکتوری می‌آمد که در بخش ۲۲ عمداً به محتوای مکمل تبدیل شد؛ بنابراین وجود محتوای «Treatment of refractory disease» در شواهد رفتار درست و موردانتظار است.
+
+### ۲۳.۲ اصلاحات
+
+- **`backend/apps/ai_lab/hybrid_agent.py` → `ordered_evidence`:** در شاخهٔ برداری، ترتیب `subtree_passages` دیگر صرفاً کساینوس خام نیست: ابتدا مقاله‌هایی که عنوان/مسیر سرفصل‌هایشان با شرط اصلی یا تعدیل‌کنندهٔ پروفایل تطبیق می‌کند (`regimens.condition_matches`) در صدر قرار می‌گیرند و سپس مقاله‌های دیگر؛ درون هر مقاله ترتیب کساینوس `foreground` حفظ می‌شود. این همان اولویت مقاله‌های هم‌شرط است که در بخش round-robin پایین‌تر هم اعمال می‌شد و باعث می‌شود شواهد زیردرخت فصل بیماری پیش از مونوگراف دارو با کساینوس بالاتر بیاید.
+- **`backend/apps/ai_retrieval/test_retrieval.py`:** انتظار `assertFalse` برای «Differentmed» به `assertTrue` تغییر کرد تا با سیاست محتوای مکمل (بخش ۲۲) هم‌خوان شود؛ در همان حال بررسی رسیدن به پاراگراف «newly diagnosed» بخش خط‌اول حفظ شد.
+- **`docs/55-smart-search-hierarchical-vector-redesign.fa.md`:** سه مسیر اشتباه `apps.ai_retrieval.test_phase6_regressions` در دستورهای تست بخش‌های ۲۰ و ۲۱ به `apps.ai_lab.test_phase6_regressions` اصلاح شد.
+
+### ۲۳.۳ بررسی
+
+- فایل‌های تغییریافته با `python3 -m py_compile` و `git diff --check` بدون خطا بررسی شدند.
+- اجرای تست‌های Django در این کانتینر ممکن نیست (Django و PostgreSQL+pgvector نصب نیستند)؛ دستور بالا باید روی ماشین دارای PostgreSQL اجرا شود.
+- فایل‌های تغییریافته: `backend/apps/ai_lab/hybrid_agent.py`، `backend/apps/ai_retrieval/test_retrieval.py` و همین مستند.
