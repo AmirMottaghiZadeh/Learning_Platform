@@ -17,27 +17,32 @@ from apps.ai_lab.models import ReferenceParagraph, ReferenceSection
 from . import regimens
 
 
-# Specific complications or non-primary document types. When the user did NOT
-# ask for one of these terms, an article whose title centres on it must rank
-# below primary management/treatment/pharmacotherapy chapters even if its title
-# is shorter (e.g. "Diabetic ketoacidosis in pregnancy" vs "Preexisting
-# (pregestational) diabetes mellitus: Obstetric issues and pregnancy management").
-SPECIFIC_SYNDROME_TERMS = (
-    "ketoacidosis", "dka", "hyperosmolar", "hypoglycemia", "hypoglycaemia",
-    "retinopathy", "neuropathy", "nephropathy", "gastroparesis", "ulcer", "foot",
-    "amputation", "cataract", "glaucoma", "screening", "contraception",
-    "preconception", "prepregnancy", "counseling", "counselling", "prevention",
-    "epidemiology", "pathogenesis", "pathophysiology", "genetics", "etiology",
-    "aetiology", "prognosis", "complication", "complications", "editorial",
-    "guideline", "guidelines", "beyond the basics",
-)
+# Structural disease-qualifier detection replaces the old diabetes-centric
+# syndrome list. A title/section that adds an unrequested disease qualifier
+# ("Treatment of seizures in patients with brain tumors", "Diabetic
+# ketoacidosis in pregnancy" for a diabetes question) ranks below the article
+# that matches the requested condition and therapy.
+DISEASE_TERM = re.compile(
+    r"\b(?:[a-z]+(?:osis|oses|itis|itides|oma|omas|opathy|opathies|emia|emias)|"
+    r"tumors?|tumours?|cancers?|carcinoma\w*|lymphomas?|sarcomas?|leukemias?|"
+    r"syndromes?|diseases?|disorders?|failure|infarction|hemorrhage|haemorrhage|"
+    r"seizures?|epilepsy|depressions?|anxiety|asthma|copd|stroke|infections?|"
+    r"abscess\w*|anemias?|anaemias?|thrombosis|embolism|ulcers?|fractures?|"
+    r"dementia|sclerosis|hypertension|diabetes|hypothyroidism|hyperthyroidism|"
+    r"hyperlipidemia|preeclampsia|eclampsia)\b", re.I)
+PATIENT_QUALIFIER = re.compile(
+    r"\b(?:in|among|for)\s+(?:[a-z-]+\s+){0,2}?"
+    r"(?:patients|people|persons|individuals|women|men|children|adults|adolescents|elderly)\s+"
+    r"(?:with|who\s+have)\s+(?P<qualifier>[^:;,(.]+)", re.I)
+WITH_QUALIFIER = re.compile(r"\bwith\s+(?P<qualifier>[^:;,(.]+)", re.I)
 NON_CLINICAL_TITLE = re.compile(
     r"\b(?:patient education|information for patients|beyond the basics|"
     r"society guideline|practice guideline|editorial|erratum|correction)\b", re.I)
 PRIMARY_THERAPY_TITLE = re.compile(
     r"\b(?:management|treatment|pharmacotherap\w*|pharmacologic\w*|drug therapy|"
     r"medications?|glycemic|glucose|insulin|dosing|dosage|regimens?|therap\w*|"
-    r"pregnancy management|obstetric issues)\b", re.I)
+    r"pregnancy management|obstetric issues|first[-\s]line|initial therapy|"
+    r"choosing initial|initial treatment|selection)\b", re.I)
 BACKGROUND_SECTION = re.compile(
     r"\b(?:introduction|epidemiology|pathogenesis|pathophysiology|etiology|"
     r"aetiology|definition|society guideline links?|references?|"
@@ -47,11 +52,23 @@ DOSING_SECTION = re.compile(
     r"\b(?:insulin|pharmacotherap\w*|pharmacologic\w*|drug therapy|medication|"
     r"dosing|dosage|administration|regimens?|treatment|management|therapy|"
     r"glycemic|glucose|oral (?:agents?|hypoglycemic|antihyperglycemic)|"
-    r"noninsulin|summary(?: and recommendations)?|recommendations?)\b", re.I)
+    r"noninsulin|summary(?: and recommendations)?|recommendations?|"
+    r"initial|first[-\s]line|choosing|selection|monotherapy|"
+    r"antiseizure|antiepileptic|antidepressants?|ssris?|snris?)\b", re.I)
 DOSING_HIGH_PRIORITY = re.compile(
     r"\b(?:insulin|pharmacotherap\w*|drug therapy|dosing|dosage|"
-    r"administration|regimens?|noninsulin|oral (?:agents?|hypoglycemic|antihyperglycemic))\b", re.I)
+    r"administration|regimens?|noninsulin|oral (?:agents?|hypoglycemic|antihyperglycemic)|"
+    r"initial|first[-\s]line|choosing|selection|monotherapy|"
+    r"antiseizure|antiepileptic|antidepressants?|ssris?|snris?)\b", re.I)
 SUBTREE_DOSING_PATH = re.compile(r"\bdos(?:e|es|ing|age)\b(?!\s+forms?)", re.I)
+# Words that may follow a qualifier without naming another disease.
+QUALIFIER_FILLER = frozenset({
+    "mild", "moderate", "severe", "chronic", "acute", "adult", "adults",
+    "pediatric", "children", "older", "elderly", "pregnant", "women", "men",
+    "renal", "hepatic", "kidney", "liver",
+    "impairment", "dysfunction", "patients", "people",
+    "specific", "known", "underlying", "certain", "other", "medical",
+})
 
 
 def _requested_terms(query, profile=None):
@@ -72,36 +89,61 @@ def _requested_stems(query, profile=None):
             if token not in lexical.STOP_WORDS}
 
 
+def _unrequested_disease_stems(text, asked_stems):
+    """Disease terms in ``text`` whose stems were not asked about."""
+    stems = set()
+    for token in lexical.tokens(text or ""):
+        if token.isdigit() or token in lexical.STOP_WORDS or token in QUALIFIER_FILLER:
+            continue
+        if not DISEASE_TERM.search(token):
+            continue
+        stem = lexical.title_stem(token)
+        if stem not in asked_stems and stem not in {lexical.title_stem(word) for word in QUALIFIER_FILLER}:
+            stems.add(stem)
+    return stems
+
+
+def unrequested_qualifier_penalty(text, query="", profile=None, *, intent="general"):
+    """Penalty for an article/section title that adds an unrequested disease.
+
+    Structural, not diabetes-specific: explicit patient-qualifier phrases
+    ("in patients with ..."), "with <disease>" clauses, and disease terms in a
+    title whose stems are absent from the question/profile all count.
+    """
+    lowered = (text or "").lower()
+    asked_stems = _requested_stems(query, profile)
+    penalty = 0
+
+    def phrase_has_unrequested(phrase):
+        return bool(_unrequested_disease_stems(phrase, asked_stems))
+
+    for match in PATIENT_QUALIFIER.finditer(lowered):
+        if phrase_has_unrequested(match.group("qualifier")):
+            penalty = max(penalty, 12)
+    for match in WITH_QUALIFIER.finditer(lowered):
+        phrase = match.group("qualifier")
+        if DISEASE_TERM.search(phrase) and phrase_has_unrequested(phrase):
+            penalty = max(penalty, 10)
+    title_unrequested = _unrequested_disease_stems(lowered, asked_stems)
+    if title_unrequested:
+        penalty = max(penalty, min(16, 8 * len(title_unrequested)))
+    return penalty
+
+
 def unwanted_title_penalty(title, query="", profile=None, *, intent="general"):
-    """Penalty for complication/handout titles the user did not ask about.
+    """Penalty for complication/handout/qualifier titles the user did not ask about.
 
     Returns 0 when the title matches the requested scope cleanly, and a
-    positive integer when it focuses on an unrequested acute complication,
-    screening/contraception topic or patient handout.
+    positive integer when it focuses on an unrequested disease qualifier or is
+    a patient handout.
     """
     lowered = (title or "").lower()
     asked_words = _requested_terms(query, profile)
-    asked_stems = {lexical.title_stem(word) for word in asked_words if word not in lexical.STOP_WORDS}
     penalty = 0
     if NON_CLINICAL_TITLE.search(lowered) and "patient" not in asked_words:
         penalty += 12
-    title_words = set(lexical.tokens(lowered))
-    title_stems = {lexical.title_stem(word) for word in title_words}
+    penalty += unrequested_qualifier_penalty(lowered, query, profile, intent=intent)
     therapy_intent = intent in {"treatment", "drug_therapy", "dose", "renal_dose"}
-    for term in SPECIFIC_SYNDROME_TERMS:
-        if " " in term:
-            if term in lowered and term not in (query or "").lower():
-                penalty += 8
-            continue
-        stem = lexical.title_stem(term)
-        if stem in title_stems and stem not in asked_stems:
-            # Prevention/screening asked explicitly keep no penalty; otherwise
-            # push side-topics behind the primary management chapter.
-            if term in {"prevention", "screening"} and term in (profile or {}).get("objectives", ()):
-                continue
-            penalty += 10 if term in {"ketoacidosis", "dka", "hyperosmolar", "hypoglycemia",
-                                      "hypoglycaemia", "retinopathy", "neuropathy", "nephropathy",
-                                      "gastroparesis", "ulcer", "foot", "amputation"} else 6
     if therapy_intent and re.search(r"\b(?:diagnosis|diagnostic|epidemiology|pathogenesis)\b", lowered):
         if not PRIMARY_THERAPY_TITLE.search(lowered):
             penalty += 4
@@ -294,6 +336,18 @@ def score_article_sections(article, sections, query, *, context, chunks=(),
     )
     therapy_intent = intent in {"treatment", "drug_therapy", "dose", "renal_dose"} or bool(
         (profile or {}).get("regimen_requested"))
+    conditions = [
+        row.get("name", "") if isinstance(row, dict) else str(row)
+        for row in (profile or {}).get("conditions", ()) or ()
+        if not (isinstance(row, dict) and row.get("status") == "excluded")
+        and (row.get("name") if isinstance(row, dict) else str(row))
+    ]
+    condition_stems = [
+        frozenset(lexical.title_stem(word) for word in lexical.tokens(cond)
+                  if word not in lexical.STOP_WORDS and not word.isdigit())
+        for cond in conditions
+    ]
+    condition_stems = [group for group in condition_stems if group]
     direct_scores = {}
     section_chunk_map = _chunk_scores_by_section(
         sections, paragraphs_to_section or {}, chunks, chunk_scores,
@@ -307,6 +361,19 @@ def score_article_sections(article, sections, query, *, context, chunks=(),
             continue
         score = lexical.heading_score(heading, path_tuple, context)
         score += 12.0 * len(lexical.matching_constraints(path_text, context))
+        # Condition match on this section path: explicit regimen match gives the
+        # full bonus; token/stem overlap gives a proportional bonus. An
+        # unrequested disease qualifier ("... in patients with brain tumors")
+        # subtracts instead of pulling that subtree into the answer.
+        if conditions:
+            if any(regimens.condition_matches(cond, path_text) for cond in conditions):
+                score += 16.0
+            elif condition_stems:
+                path_stems = {lexical.title_stem(word) for word in lexical.tokens(path_text)
+                              if word not in lexical.STOP_WORDS}
+                overlap = max((len(group & path_stems) / len(group) for group in condition_stems), default=0.0)
+                score += 12.0 * overlap
+        score -= unrequested_qualifier_penalty(path_text, query, profile, intent=intent)
         if therapy_intent:
             if DOSING_HIGH_PRIORITY.search(heading):
                 score += 18.0
