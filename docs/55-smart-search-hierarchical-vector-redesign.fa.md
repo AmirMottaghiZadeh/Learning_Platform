@@ -749,3 +749,53 @@ flowchart TD
 
 - اگر پس از دیپلوی همچنان این وضعیت دیده شد، باید سهمیهٔ `uptodate` پلن کاربر و `UsageRecord`های همان دوره در دیتابیس بررسی شود؛ اکنون در این حالت کاربر به‌جای پاسخ توهمی «منبعی پیدا نشد»، مودال محدودیت پلن را می‌بیند و می‌تواند اشتراک را ارتقا/تمدید کند.
 - پیشنهاد جدا (خارج از این اصلاح): سیاست مصرف `uptodate` برای هر جست‌وجوی هوشمند ممکن است با تعداد مقاله‌های هر پاسخ (`consume_passages`) سریع‌تر از انتظار سهمیه را پر کند؛ در صورت تأیید محصول، می‌توان سهمیهٔ مجزا برای سرچ هوشمند یا سقف مقالهٔ مصرفی هر جست‌وجو تعریف کرد.
+
+## ۱۸. ورود دوزِ بیماری‌محور داروهای خط اول به شواهد (افسردگی اساسی) — ۲۰۲۶-۱۲-۲۳
+
+### ۱۸.۱ نشانه و ریشهٔ مشکل
+
+در مثال «دارودرمانی اولیهٔ افسردگی اساسی»، پاسخ صریحاً می‌گفت «دوز آغازین برای SSRIها یا SNRIها مشخص نمی‌کند» و فقط دوز bupropion آمده بود؛ در حالی که دوز آغازین sertraline و escitalopram در مونوگراف‌های همین دو دارو در همان کورپس موجود است. چهار علت زنجیره‌ای پیدا شد:
+
+1. **الگوی توصیهٔ خط اول ناقص بود.** `evidence.RECOMMENDATION` فقط `first-line treatment/therapy/medication` را می‌شناخت؛ جمله‌هایی مثل «SSRIs (such as escitalopram or sertraline) are first-line options» را توصیه حساب نمی‌کرد. در نتیجه جملهٔ خط اول و فهرست «other options include …» هم‌اولویت می‌شدند و داروهای جایگزین جلوتر از داروهای خط اول در صف سوییپ دوز می‌نشستند.
+2. **دوز زیرگروه‌های خاص به‌جای دوز روتین حساب می‌شد.** `has_evidence` در `complete_mentioned_drugs` جمله‌ای مثل «In older adults, start sertraline at 25 mg daily» (زیر تیتر Special populations) را پوشش دوز بیماری اصلی می‌شمرد و مونوگراف سرترالین را بی‌نیاز از خواندن می‌کرد؛ دوز واقعی ۵۰ میلی‌گرمی هرگز خوانده نمی‌شد.
+3. **شاخهٔ برداری `focus_passages` نقش رژیم را نادیده می‌گرفت.** بلوک‌های دوزی که `source_context.complete_regimens` از مونوگراف‌ها می‌آورد چانک/امتیاز کساینوس ندارند و در `focus_passages` (مسیر برداری) حذف می‌شدند و بعداً فقط در `complete_mentioned_drugs` با بودجه‌ای کوچک و ناقص برمی‌گشتند.
+4. **بودجهٔ سوییپ بین دو مرحله مشترک بود و seedها با مونوگراف پر می‌شدند.** `remaining = limit - len(self.regimen_attempts)` باعث می‌شد اگر سوییپ اول با گزینه‌های «other options» پر شود، داروهایی که از لینک‌ها/بخش‌ها بعداً می‌آیند شانسی نداشته باشند؛ و `seed_passages` بدون تفکیک، ۱۶ اسلات را می‌توانست کاملاً با پاراگراف‌های مونوگراف پر کند تا پاراگراف بیماری که نام داروهای خط اول را دارد به `source_context` نرسد.
+
+### ۱۸.۲ اصلاحات انجام‌شده
+
+`backend/apps/ai_retrieval/evidence.py`:
+- `RECOMMENDATION` گسترش یافت: `first-line/initial/preferred` + `options/agents/drugs/Antidepressants/…`، `(is|are) first-line/considered`، و `typically/usually first-line`.
+- در `focus_passages` (شاخهٔ برداری)، پاراگراف‌هایی که `regimen_roles` دارند و نقش رژیمی برای داروهای پرسیده‌شده دارند همیشه در `selected` می‌مانند، حتی اگر امتیاز کساینوس نداشته باشند.
+- در `seed_passages`، پاراگراف‌های مقاله‌های موضوعی (غیر «Drug information») پیش از مونوگراف‌ها انتخاب می‌شوند تا سهم اسلات‌ها را پر نکنند؛ مونوگراف‌ها ظرفیت باقی‌مانده را پر می‌کنند و ترتیب امتیاز داخل هر گروه حفظ می‌شود.
+
+`backend/apps/ai_retrieval/regimens.py`:
+- `POPULATION_TERMS`، `POPULATION_HEADING`، `requested_population()` و `unrequested_population()` اضافه شد: دوز/جملهٔ محدود به سالمندان، کودکان، بارداری، شیردهی، کلیه یا کبد (یا زیر تیتر Special populations/Dose adjustments) وقتی سؤال آن زیرگروه را نخواسته، به‌عنوان پوشش رژیم روتین حساب نمی‌شود.
+- `_affirmative_sentences` و `treatment_drug_sentences` اضافه شد تا توصیهٔ «خط اول» به جملهٔ حاوی نام دارو گره بخورد، نه به کل پاراگراف؛ `treatment_drugs` همچنان سازگار ماند.
+
+`backend/apps/ai_retrieval/source_context.py`:
+- `complete_regimens` اکنون اولویت را از سطح جمله می‌گیرد (`treatment_drug_sentences` + `unrequested_population` + `RECOMMENDATION.search(sentence)`) و فهرست `regimen_drugs` را به ترتیب اولویت مرتب می‌کند.
+- هر سوییپ دوز بودجهٔ مستقل خود را دارد (`remaining = limit`) و فقط مونوگراف‌های قبلاً تلاش‌شده را دوباره باز نمی‌کند (`regimen_attempts`).
+
+`backend/apps/ai_retrieval/retrieval.py`:
+- در `has_evidence`/`complete_mentioned_drugs`، دوزهای زیرگروه‌های نخواسته‌شده (مثل سالمندان، نارسایی کلیه و بخش «Dosage: Renal impairment») پوشش دوز روتین حساب نمی‌شوند تا مونوگراف همچنان خوانده شود.
+
+### ۱۸.۳ تست‌ها
+
+تست جدید `P2FirstLineDoseSweepRegressionTests.test_first_line_monographs_are_not_starved_by_listed_alternatives` در `backend/apps/ai_retrieval/test_p2_regressions.py`:
+- مقالهٔ افسردگی با جملهٔ «SSRIs … are first-line options»، ده داروی جایگزین با کساینوس بالاتر، پاراگراف Special populations برای سرترالین، و مونوگراف‌های سرترالین/اس‌سیتالوپرام.
+- assert می‌کند `regimen_drugs[:2]` دقیقاً `{escitalopram, sertraline}` است، `dose_sweep >= 2`، بلوک دوز بزرگسالانِ هر دو مونوگراف («Initial 50 mg» و «Initial 10 mg») در شواهد نهایی حاضر است و `drug_fact_completion` دیگر لازم نیست آن‌ها را دیر اضافه کند.
+
+نتیجهٔ اجرا روی PostgreSQL محلی با pgvector:
+
+- `test_p2_regressions` + `source_context` + `test_phase5_guarantees` + `test_p0_fixes` + `test_p1_fixes` + `test_evidence` + `test_retrieval`: **۱۰۴/۱۰۴ موفق**
+- `apps.ai_lab.test_phase6_regressions`: **۱۰/۱۰ موفق**
+
+### ۱۸.۴ فایل‌ها و کامیت
+
+- کد و تست: `36bb8ec Prioritize first-line antidepressant monographs in the dose sweep and focus`
+- فایل‌های تغییر‌یافته: `evidence.py`، `regimens.py`، `source_context.py`، `retrieval.py`، `test_p2_regressions.py`
+- حذف فایل‌های دیباگ موقت `test_tmp_debug.py` و `test_tmp_debug2.py` (هرگز کامیت نشده بودند).
+
+### ۱۸.۵ نکتهٔ عملیاتی
+
+- این تغییر مستقل از env است؛ برای فعال شدن کافی است کد پروداکشن دیپلوی شود. مقدار `AI_LAB_SOURCE_CONTEXT_DOSE_DRUGS=8` برای وارد کردن دو مونوگراف خط اول و چند گزینهٔ دیگر کافی است، اما اگر در پاسخ‌های عملی سقف ۸ باز هم با فهرست جایگزین‌ها پر شد، می‌توان آن را به ۱۲ تا ۱۶ افزایش داد.
