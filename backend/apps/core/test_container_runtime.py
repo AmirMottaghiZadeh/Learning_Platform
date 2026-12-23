@@ -126,6 +126,20 @@ while True: time.sleep(.02)
             with self.subTest(worker=name):
                 self.assertEqual(by_name[name][2]["DB_POOL_ENABLED"], "0")
 
+    def test_explicit_worker_warmup_disable_is_not_overridden(self):
+        entries = {entry[0]: entry for entry in container_runtime.commands(
+            {"AI_LAB_EXECUTOR": "celery", "AI_LAB_WORKER_WARMUP": "0",
+             "AI_LAB_WORKER_CONCURRENCY": "2"})}
+        self.assertEqual(entries["search-worker"][2]["AI_LAB_WORKER_WARMUP"], "0")
+
+    def test_worker_warmup_defaults_by_executor(self):
+        celery = {entry[0]: entry for entry in container_runtime.commands(
+            {"AI_LAB_EXECUTOR": "celery", "AI_LAB_WORKER_CONCURRENCY": "2"})}
+        thread = {entry[0]: entry for entry in container_runtime.commands(
+            {"AI_LAB_EXECUTOR": "thread", "AI_LAB_WORKER_CONCURRENCY": "2"})}
+        self.assertEqual(celery["search-worker"][2]["AI_LAB_WORKER_WARMUP"], "1")
+        self.assertEqual(thread["search-worker"][2]["AI_LAB_WORKER_WARMUP"], "0")
+
     def test_a_beat_process_drains_the_queue_when_no_request_arrives(self):
         commands = {entry[0]: entry for entry in container_runtime.commands(
             {"AI_LAB_WORKER_CONCURRENCY": "1", "CELERY_BEAT_SCHEDULE_FILE": "/tmp/test-beat"})}

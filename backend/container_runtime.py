@@ -12,6 +12,14 @@ import subprocess
 import time
 
 
+def search_worker_warmup(environ):
+    """An explicit operator switch wins; otherwise warm only the Celery worker."""
+    explicit = environ.get("AI_LAB_WORKER_WARMUP")
+    if explicit is not None and explicit != "auto":
+        return explicit
+    return "0" if environ.get("AI_LAB_EXECUTOR") == "thread" else "1"
+
+
 def commands(environ):
     concurrency = environ.get("AI_LAB_WORKER_CONCURRENCY", "1")
     if not re.fullmatch(r"[1-9][0-9]?", concurrency) or int(concurrency) > 32:
@@ -29,7 +37,7 @@ def commands(environ):
          # it into eight children) is pure memory cost. A global
          # DB_POOL_ENABLED=True belongs to the web tier only: a prefork worker
          # would create one pool per child against Postgres' client limit.
-         {"AI_LAB_WORKER_WARMUP": "0" if environ.get("AI_LAB_EXECUTOR") == "thread" else "1",
+         {"AI_LAB_WORKER_WARMUP": search_worker_warmup(environ),
           "DB_POOL_ENABLED": "0"}),
         # Keep password-reset email and support deliveries off the long search
         # queue when switching the platform from eager to real Celery execution.
