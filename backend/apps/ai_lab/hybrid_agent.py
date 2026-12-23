@@ -513,20 +513,30 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
         base_order = sorted(by_article.keys(), key=lambda aid: (-article_best[aid][0], -article_best[aid][1], aid))
 
         # Consume primary_and_modifier_conditions: guarantee the top matching
-        # article for each condition (primary + modifiers) enters the rotation
-        # without requiring a joint-condition article (Phase 5 item 2).
+        # article for each condition enters the rotation for ANY condition
+        # count (a single primary condition too), matching article titles and
+        # section heading paths. Primary is always promoted before modifiers,
+        # and joint-condition articles are no longer required.
         from . import question_profile as question_profile_mod
         primary, modifiers = question_profile_mod.primary_and_modifier_conditions(question_profile)
-        all_conditions = [*primary, *modifiers]
+        article_condition_text = {}
+        def condition_scope(aid):
+            if aid not in article_condition_text:
+                parts = [article_titles.get(aid, "")]
+                for _idx, passage in by_article.get(aid, ()):
+                    parts.extend(part for part in (
+                        passage.heading_path or (passage.section,)
+                    ) if part)
+                article_condition_text[aid] = " ".join(parts)
+            return article_condition_text[aid]
         promoted = []
-        if len(all_conditions) >= 2:
-            for cond in all_conditions:
-                for aid in base_order:
-                    if aid in promoted:
-                        continue
-                    if regimens.condition_matches(cond, article_titles.get(aid, "")):
-                        promoted.append(aid)
-                        break
+        for cond in [*primary, *modifiers]:
+            for aid in base_order:
+                if aid in promoted:
+                    continue
+                if regimens.condition_matches(cond, condition_scope(aid)):
+                    promoted.append(aid)
+                    break
         article_order = [*promoted, *[aid for aid in base_order if aid not in promoted]]
 
         # Round-robin across articles so one high-cosine article cannot starve others.
@@ -704,10 +714,23 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
         check_cancelled()
         analysis = persian.analyze(original)
         candidates = []
+        candidate_profile = persian.analysis_profile(analysis)
+        candidate_intent = (
+            candidate_profile["objectives"][0] if candidate_profile else "general"
+        )
+        candidate_audience = persian.analysis_audience(analysis)
+        candidate_kind = (
+            "drug" if candidate_profile and candidate_profile.get("kind") == "drug_question"
+            else "topic"
+        )
         try:
             with telemetry.operation("plan_candidates"):
                 rows = retriever.article_candidates(
                     analysis.get("query", ""),
+                    audience=candidate_audience,
+                    intent=candidate_intent,
+                    lookup_kind=candidate_kind,
+                    profile=candidate_profile,
                     limit=settings.AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES,
                 )
             candidates = [row for row in rows if isinstance(row, dict)

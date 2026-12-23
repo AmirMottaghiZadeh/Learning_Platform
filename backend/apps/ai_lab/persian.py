@@ -294,6 +294,72 @@ def english_phrase(text):
     return " ".join(dict.fromkeys(label for label in labels if label))
 
 
+def analysis_profile(analysis):
+    """Minimal retrieval profile built from the deterministic Persian analysis.
+
+    Used before the planner has returned its own question_profile so the
+    first candidate list already knows the recognized conditions, drugs,
+    constraints and requested objectives instead of ranking a bare query.
+    The planner's validated profile still replaces this on the first search.
+    """
+    if not isinstance(analysis, dict) or not analysis.get("available"):
+        return None
+    rows = [
+        row for row in (analysis.get("subjects") or ())
+        if isinstance(row, dict) and isinstance(row.get("en"), str) and row["en"].strip()
+    ]
+    conditions, medications, seen = [], [], set()
+    for row in rows:
+        name = row["en"].strip()
+        key = ("c", name.casefold())
+        if row.get("kind") in {"condition", "symptom"}:
+            if key not in seen:
+                seen.add(key)
+                conditions.append({"name": name, "status": "reported"})
+        elif row.get("kind") == "drug":
+            key = ("m", name.casefold())
+            if key not in seen:
+                seen.add(key)
+                medications.append(name)
+    constraints = list(dict.fromkeys(
+        str(value).strip() for value in [
+            *(analysis.get("contexts") or ()),
+            *(analysis.get("population") or ()),
+        ] if isinstance(value, str) and str(value).strip()
+    ))[:6]
+    objectives = list(dict.fromkeys(
+        intent for intent in (analysis.get("intents") or ())
+        if intent in {"emergency_care", "diagnosis", "differential", "drug_therapy", "treatment",
+                      "dose", "renal_dose", "adverse_effects", "contraindications", "interaction",
+                      "pregnancy", "mechanism", "indications", "monitoring", "comparison",
+                      "prevention", "general"}
+    ))[:4]
+    if not objectives:
+        objectives = ["general"]
+    kind = "drug_question" if medications and not conditions else (
+        "drug_disease" if medications and conditions else "disease_question"
+    )
+    return {
+        "kind": kind,
+        "objectives": objectives,
+        "focus": str(analysis.get("query") or "").strip(),
+        "regimen_requested": bool({"treatment", "drug_therapy", "dose", "renal_dose"} & set(objectives)),
+        "conditions": conditions,
+        "medications": medications,
+        "constraints": constraints,
+    }
+
+
+def analysis_audience(analysis):
+    """Map recognized population terms to the retrieval audience enum."""
+    population = set((analysis or {}).get("population") or ())
+    if population & {"pediatric", "neonate"}:
+        return "pediatric"
+    if population & {"adult", "geriatric"}:
+        return "adult"
+    return "general"
+
+
 def normalize_profile(profile):
     """Replace Persian entity names in a profile with the source's English labels.
 

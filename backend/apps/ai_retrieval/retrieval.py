@@ -271,7 +271,8 @@ class HybridRetriever:
         query_stems = {_title_stem(token) for token in (
             set(concepts) | set(context.aspects) | {token for entity in entities for token in entity})}
         entity_stems = [frozenset(_title_stem(token) for token in entity) for entity in entities]
-        joint_stems = evidence.joint_condition_stems(profile)
+        primary_stems = evidence.primary_condition_stems(profile)
+        modifier_stems = evidence.modifier_condition_stems(profile)
         context_canon = set()
         for constraint in (profile or {}).get("constraints", ()):
             context_canon |= set(lexical.context_words(str(constraint))) & set(lexical.CONTEXT_SYNONYMS)
@@ -285,7 +286,8 @@ class HybridRetriever:
         def rank(article):
             words = set(lexical.tokens(article.title))
             title_stems = {_title_stem(token) for token in words}
-            joint_match = bool(joint_stems) and all(group <= title_stems for group in joint_stems)
+            primary_match = bool(primary_stems) and any(group <= title_stems for group in primary_stems)
+            modifier_match = sum(1 for group in modifier_stems if group <= title_stems)
             context_match = (bool(context_canon and context_condition_stems)
                              and context_canon <= lexical.context_words(article.title)
                              and any(group <= title_stems for group in context_condition_stems))
@@ -304,14 +306,17 @@ class HybridRetriever:
             return (lookup_kind == "drug" and not drug, lookup_kind == "drug" and not exact_drug,
                 audience == "pediatric" and not pediatric,
                 (audience == "adult" or (lookup_kind == "drug" and audience == "general")) and pediatric,
-                article.source_id not in preferred,
                 not context_match,
-                not joint_match,
+                not primary_match,
                 hierarchy.unwanted_title_penalty(article.title, query, profile, intent=intent),
                 -max(overlap, default=0), -max(stem_overlap, default=0),
                 -sum(overlap) - sum(stem_overlap),
                 -len(lexical.matching_constraints(article.title, context)),
                 -len(title_stems & query_stems),
+                -modifier_match,
+                # The planner's own choice breaks the tie only among articles
+                # that already passed the condition/constraint match signals.
+                article.source_id not in preferred,
                 -round(hierarchy.article_title_score(
                     article.title, query, context=context, profile=profile,
                     audience=audience, lookup_kind=lookup_kind, intent=intent,
@@ -356,7 +361,9 @@ class HybridRetriever:
                     return True
                 if lexical.therapy_title_fit(article.title, context) > 0:
                     return True
-                if joint_stems and all(group <= title_stems for group in joint_stems):
+                if primary_stems and any(group <= title_stems for group in primary_stems):
+                    return True
+                if modifier_stems and any(group <= title_stems for group in modifier_stems):
                     return True
                 if (context_canon and context_condition_stems
                         and context_canon <= lexical.context_words(article.title)
@@ -402,15 +409,16 @@ class HybridRetriever:
                 key=rank)
             for article in context_rows:
                 take(article)
-        # For a comorbid-condition treatment question, the article whose title
-        # names every condition is the primary source for the combined answer.
-        if joint_stems:
-            joint_rows = sorted(
+        # The primary condition's article is the main source; a comorbid
+        # modifier condition (hyperlipidemia in a pregnant diabetic patient)
+        # must not displace it even when alias groups fill the whole scope.
+        if primary_stems:
+            primary_rows = sorted(
                 (article for article in rows
-                 if all(group <= {_title_stem(token) for token in lexical.tokens(article.title)}
-                        for group in joint_stems)),
+                 if any(group <= {_title_stem(token) for token in lexical.tokens(article.title)}
+                        for group in primary_stems)),
                 key=rank)
-            for article in joint_rows:
+            for article in primary_rows[:max(1, limit // 2)]:
                 take(article)
         if len(groups) > 1:
             # Each named condition keeps more than one root when the scope has

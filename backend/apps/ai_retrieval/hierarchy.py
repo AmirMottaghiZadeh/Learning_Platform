@@ -17,6 +17,26 @@ from apps.ai_lab.models import ReferenceParagraph, ReferenceSection
 from . import regimens
 
 
+def _weighted_conditions(profile):
+    """Active conditions split into (primary, modifiers) preserving order.
+
+    The first named condition is the question's primary disease; additional
+    comorbid conditions are modifiers and must not outweigh it in title or
+    section ranking. String rows are tolerated for legacy/unvalidated profiles.
+    """
+    active = []
+    for row in (profile or {}).get("conditions", ()) or ():
+        if isinstance(row, dict):
+            if row.get("status") == "excluded" or not row.get("name"):
+                continue
+            active.append(str(row["name"]))
+        elif isinstance(row, str) and row.strip():
+            active.append(row.strip())
+    if not active:
+        return [], []
+    return active[:1], active[1:]
+
+
 # Structural disease-qualifier detection replaces the old diabetes-centric
 # syndrome list. A title/section that adds an unrequested disease qualifier
 # ("Treatment of seizures in patients with brain tumors", "Diabetic
@@ -168,18 +188,23 @@ def article_title_score(title, query, *, context=None, profile=None, audience="g
     score = 0.0
 
     # Flexible condition matching (token-order-independent + plural/singular).
-    conditions = [
-        row.get("name", "") if isinstance(row, dict) else str(row)
-        for row in (profile or {}).get("conditions", ()) or ()
-        if not (isinstance(row, dict) and row.get("status") == "excluded")
-    ]
-    for cond in conditions:
+    # The primary condition outweighs comorbid modifiers so an article titled
+    # after a secondary condition cannot displace the main disease chapter.
+    primary_conditions, modifier_conditions = _weighted_conditions(profile)
+    for cond in primary_conditions:
         if regimens.condition_matches(cond, lowered):
             score += 24.0
         else:
             cond_stems = {lexical.title_stem(w) for w in lexical.tokens(cond) if w not in lexical.STOP_WORDS}
             if cond_stems:
                 score += 10.0 * len(cond_stems & title_stems) / len(cond_stems)
+    for cond in modifier_conditions:
+        if regimens.condition_matches(cond, lowered):
+            score += 14.0
+        else:
+            cond_stems = {lexical.title_stem(w) for w in lexical.tokens(cond) if w not in lexical.STOP_WORDS}
+            if cond_stems:
+                score += 6.0 * len(cond_stems & title_stems) / len(cond_stems)
 
     # Context/population alignment using context_words (pregestational/antenatal/
     # obstetric/maternal <-> pregnancy).
@@ -188,8 +213,9 @@ def article_title_score(title, query, *, context=None, profile=None, audience="g
         score += 18.0 * len(matched_constraints)
         score += lexical.heading_score(title, [title], context)
         score += 12.0 * lexical.therapy_title_fit(title, context)
-        if context.constraints and conditions and matched_constraints:
-            if any(regimens.condition_matches(cond, lowered) for cond in conditions):
+        if context.constraints and (primary_conditions or modifier_conditions) and matched_constraints:
+            if any(regimens.condition_matches(cond, lowered)
+                   for cond in (*primary_conditions, *modifier_conditions)):
                 score += 16.0
 
     concept_set = set(concepts) or _requested_stems(query, profile)
@@ -231,8 +257,11 @@ def rank_articles(articles, query, *, context=None, profile=None, audience="gene
             audience=audience, lookup_kind=lookup_kind, intent=intent, concepts=concepts,
         )
         return (
-            article.source_id not in preferred,
             -round(score, 4),
+            # The planner's preferred list breaks ties between comparable
+            # titles; it must not lift a weakly matching article above one
+            # whose title actually matches the question's condition/context.
+            article.source_id not in preferred,
             len(article.title),
             article.source_id,
         )
@@ -341,18 +370,18 @@ def score_article_sections(article, sections, query, *, context, chunks=(),
     )
     therapy_intent = intent in {"treatment", "drug_therapy", "dose", "renal_dose"} or bool(
         (profile or {}).get("regimen_requested"))
-    conditions = [
-        row.get("name", "") if isinstance(row, dict) else str(row)
-        for row in (profile or {}).get("conditions", ()) or ()
-        if not (isinstance(row, dict) and row.get("status") == "excluded")
-        and (row.get("name") if isinstance(row, dict) else str(row))
-    ]
-    condition_stems = [
-        frozenset(lexical.title_stem(word) for word in lexical.tokens(cond)
-                  if word not in lexical.STOP_WORDS and not word.isdigit())
-        for cond in conditions
-    ]
-    condition_stems = [group for group in condition_stems if group]
+    primary_conditions, modifier_conditions = _weighted_conditions(profile)
+    def _stems(names):
+        groups = [
+            frozenset(lexical.title_stem(word) for word in lexical.tokens(cond)
+                      if word not in lexical.STOP_WORDS and not word.isdigit())
+            for cond in names
+        ]
+        return [group for group in groups if group]
+    primary_condition_stems = _stems(primary_conditions)
+    modifier_condition_stems = _stems(modifier_conditions)
+    condition_stems = [*primary_condition_stems, *modifier_condition_stems]
+    conditions = [*primary_conditions, *modifier_conditions]
     direct_scores = {}
     section_chunk_map = _chunk_scores_by_section(
         sections, paragraphs_to_section or {}, chunks, chunk_scores,
@@ -371,13 +400,23 @@ def score_article_sections(article, sections, query, *, context, chunks=(),
         # unrequested disease qualifier ("... in patients with brain tumors")
         # subtracts instead of pulling that subtree into the answer.
         if conditions:
-            if any(regimens.condition_matches(cond, path_text) for cond in conditions):
+            primary_hit = any(regimens.condition_matches(cond, path_text)
+                              for cond in primary_conditions)
+            modifier_hit = any(regimens.condition_matches(cond, path_text)
+                               for cond in modifier_conditions)
+            if primary_hit:
                 score += 16.0
-            elif condition_stems:
+            if modifier_hit:
+                score += 8.0
+            if not (primary_hit or modifier_hit) and condition_stems:
                 path_stems = {lexical.title_stem(word) for word in lexical.tokens(path_text)
                               if word not in lexical.STOP_WORDS}
-                overlap = max((len(group & path_stems) / len(group) for group in condition_stems), default=0.0)
-                score += 12.0 * overlap
+                primary_overlap = max((len(group & path_stems) / len(group)
+                                       for group in primary_condition_stems), default=0.0)
+                modifier_overlap = max((len(group & path_stems) / len(group)
+                                        for group in modifier_condition_stems), default=0.0)
+                # Partial primary overlap still outweighs a partial modifier hit.
+                score += max(12.0 * primary_overlap, 6.0 * modifier_overlap)
         score -= unrequested_qualifier_penalty(path_text, query, profile, intent=intent)
         if therapy_intent:
             if DOSING_HIGH_PRIORITY.search(heading):

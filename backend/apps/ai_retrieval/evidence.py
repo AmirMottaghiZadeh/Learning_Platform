@@ -76,6 +76,18 @@ def condition_core_stems(question_profile):
     return result
 
 
+def primary_condition_stems(question_profile):
+    """Core stems of the primary (first active) reported condition."""
+    if not question_profile:
+        return []
+    groups = condition_groups(question_profile)
+    if not groups:
+        return []
+    core = frozenset(lexical.title_stem(word) for word in groups[0]
+                     if word not in CONDITION_QUALIFIERS and not word.isdigit())
+    return [core] if core else []
+
+
 def modifier_condition_stems(question_profile):
     """Secondary/comorbid conditions treated as clinical modifiers, never primary
     article overrides (e.g. hyperlipidemia in a pregnant diabetic patient)."""

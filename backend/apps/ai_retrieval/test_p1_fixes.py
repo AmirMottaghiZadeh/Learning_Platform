@@ -7,10 +7,12 @@ synonyms, profile/intent-aware article candidates and softened preferred-root
 rank, and primary/modifier condition consumption.
 """
 from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+import uuid
 
-from django.test import SimpleTestCase, TestCase
+from django.test import SimpleTestCase, TestCase, override_settings
 
-from apps.ai_lab import lexical, question_profile as profiles
+from apps.ai_lab import hybrid_agent as agent, lexical, persian, question_profile as profiles
 from apps.ai_lab.models import (
     ReferenceArticle, ReferenceGeneration, ReferenceParagraph, ReferenceSection, ReferenceSource,
 )
@@ -383,3 +385,252 @@ class P1CatalogConceptUnionTests(TestCase):
         }
         for form in ("تشنج فوکال", "تشنج کانونی", "صرع کانونی", "صرع فوکال", "تشنج موضعی"):
             self.assertIn(form, focal_forms)
+
+
+class P1ProfileAwareCandidateTests(SimpleTestCase):
+    @staticmethod
+    def _analysis(**overrides):
+        base = {
+            "available": True,
+            "subjects": [
+                {"fa": "تشنج فوکال", "en": "focal seizures", "kind": "condition",
+                 "score": 0.9, "confirm": False},
+                {"fa": "لاموتریژین", "en": "lamotrigine", "kind": "drug",
+                 "score": 0.8, "confirm": False},
+            ],
+            "contexts": ["pregnancy"],
+            "intents": ["drug_therapy", "dose"],
+            "population": ["adult"],
+            "query": "focal seizures lamotrigine pregnancy drug therapy dose",
+        }
+        base.update(overrides)
+        return base
+
+    def test_analysis_profile_maps_subjects_contexts_and_objectives(self):
+        profile = persian.analysis_profile(self._analysis())
+        self.assertEqual(profile["kind"], "drug_disease")
+        self.assertEqual(profile["conditions"], [{"name": "focal seizures", "status": "reported"}])
+        self.assertEqual(profile["medications"], ["lamotrigine"])
+        self.assertEqual(profile["constraints"], ["pregnancy", "adult"])
+        self.assertEqual(profile["objectives"], ["drug_therapy", "dose"])
+        self.assertTrue(profile["regimen_requested"])
+        self.assertEqual(persian.analysis_audience(self._analysis()), "adult")
+        self.assertEqual(
+            persian.analysis_audience(self._analysis(population=["pediatric"])), "pediatric",
+        )
+        self.assertEqual(persian.analysis_audience(self._analysis(population=[])), "general")
+
+    def test_drug_only_analysis_profile_is_drug_question(self):
+        profile = persian.analysis_profile(self._analysis(
+            subjects=[{"fa": "لاموتریژین", "en": "lamotrigine", "kind": "drug",
+                       "score": 0.8, "confirm": False}],
+            contexts=[], intents=["dose"],
+        ))
+        self.assertEqual(profile["kind"], "drug_question")
+        self.assertEqual(profile["medications"], ["lamotrigine"])
+        self.assertEqual(profile["conditions"], [])
+
+    def test_unavailable_analysis_has_no_profile(self):
+        self.assertIsNone(persian.analysis_profile({"available": False}))
+
+    @override_settings(AI_LAB_TAG_SCOPED_SEARCH=False)
+    def test_agent_loop_passes_analysis_profile_intent_and_audience_to_candidates(self):
+        from django.conf import settings
+
+        analysis = self._analysis()
+        retriever = MagicMock()
+        retriever.generation = SimpleNamespace(pk=uuid.uuid4())
+        retriever.article_candidates.return_value = []
+
+        class StopLoop(Exception):
+            pass
+
+        with patch.object(agent.persian, "analyze", return_value=analysis), \
+                patch.object(agent, "stream_chat", side_effect=StopLoop):
+            with self.assertRaises(StopLoop):
+                agent._answer_agent_loop("سؤال", [], None, retriever=retriever)
+        retriever.article_candidates.assert_called_once()
+        args, kwargs = retriever.article_candidates.call_args
+        self.assertEqual(args[0], analysis["query"])
+        self.assertEqual(kwargs["audience"], "adult")
+        self.assertEqual(kwargs["intent"], "drug_therapy")
+        self.assertEqual(kwargs["lookup_kind"], "topic")
+        self.assertEqual(kwargs["profile"], persian.analysis_profile(analysis))
+        self.assertEqual(
+            kwargs["limit"], settings.AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES,
+        )
+
+
+class P1PrimaryModifierConsumptionTests(SimpleTestCase):
+    def _profile(self):
+        return profiles.validate({
+            "kind": "disease_question",
+            "objectives": ["drug_therapy"],
+            "focus": "type 2 diabetes pharmacotherapy with hyperlipidemia",
+            "regimen_requested": True,
+            "conditions": [
+                {"name": "type 2 diabetes", "status": "reported"},
+                {"name": "hyperlipidemia", "status": "reported"},
+            ],
+        })
+
+    def test_single_condition_promotes_section_heading_match_for_any_condition_count(self):
+        from apps.ai_lab.retrieval import Passage
+
+        def passage(num, text, *, article, title, heading, path=None):
+            return Passage(
+                f"P{num}", article, title, heading, text,
+                {"screen": "uptodateArticle",
+                 "params": {"id": article, "sectionId": heading, "searchAnchor": f"a{num}"}},
+                "a" * 64,
+                heading_path=tuple(path) if path is not None else (heading,),
+                ordinal=num,
+            )
+
+        profile = profiles.validate({
+            "kind": "disease_question",
+            "objectives": ["drug_therapy"],
+            "focus": "focal seizure drug therapy",
+            "regimen_requested": True,
+            "conditions": [{"name": "focal seizures", "status": "reported"}],
+        })
+        unrelated = passage(
+            1, "General headache treatment discussion.",
+            article="20", title="Migraine: Treatment", heading="Treatment",
+        )
+        matching_section = passage(
+            2, "Lamotrigine is started for focal seizures.",
+            article="10", title="Epilepsy: Overview", heading="Initial therapy",
+            path=("Focal seizures", "Initial therapy"),
+        )
+        ordered = agent.ordered_evidence(
+            [unrelated, matching_section], "focal seizure treatment",
+            ["treatment_selection"], question_profile=profile, intent="drug_therapy",
+            vector_scores={"P1": 0.95, "P2": 0.50},
+        )
+        self.assertEqual([p.id for p in ordered], ["P2", "P1"])
+
+    def test_primary_condition_outweighs_modifier_in_article_promotion(self):
+        from apps.ai_lab.retrieval import Passage
+
+        profile = self._profile()
+        modifier = Passage(
+            "P1", "30", "Hyperlipidemia: Management", "Treatment",
+            "Statins lower LDL cholesterol.", {}, "a" * 64,
+            heading_path=("Treatment",), ordinal=1,
+        )
+        primary = Passage(
+            "P2", "10", "Type 2 diabetes mellitus: Treatment", "Initial therapy",
+            "Metformin is initial therapy.", {}, "b" * 64,
+            heading_path=("Initial therapy",), ordinal=2,
+        )
+        ordered = agent.ordered_evidence(
+            [modifier, primary], "type 2 diabetes hyperlipidemia treatment",
+            ["treatment_selection"], question_profile=profile, intent="drug_therapy",
+            vector_scores={"P1": 0.93, "P2": 0.80},
+        )
+        self.assertEqual(ordered[0].article_id, "10")
+        self.assertEqual({p.article_id for p in ordered[:2]}, {"10", "30"})
+
+    def test_primary_condition_section_and_title_outweigh_modifier(self):
+        profile = self._profile()
+        query = "management"
+        context = lexical.search_context(
+            query, [query], intent="drug_therapy", question_profile=profile,
+        )
+        article = SimpleNamespace(pk=1, source_id="4701", title="Clinical management")
+        primary_section = _section(1, "Type 2 diabetes", ordinal=1)
+        modifier_section = _section(2, "Hyperlipidemia", ordinal=2)
+        scored, _by_id, _children = hierarchy.score_article_sections(
+            article, [primary_section, modifier_section], query,
+            context=context, profile=profile, intent="drug_therapy",
+        )
+        scores = {sid: value for value, sid in scored}
+        self.assertGreater(scores[1], scores[2])
+        self.assertGreaterEqual(scores[1] - scores[2], 5.0)
+
+        primary_title = hierarchy.article_title_score(
+            "Type 2 diabetes mellitus: Treatment", query,
+            profile=profile, intent="drug_therapy",
+        )
+        modifier_title = hierarchy.article_title_score(
+            "Hyperlipidemia: Treatment", query,
+            profile=profile, intent="drug_therapy",
+        )
+        self.assertGreater(primary_title, modifier_title)
+
+
+class P1RootRankingTests(_SubtreeFixture):
+    def _retriever(self):
+        retriever = object.__new__(retrieval.HybridRetriever)
+        retriever.generation = SimpleNamespace(source_generation=self.generation.pk)
+        retriever.permitted = lambda identifier: True
+        retriever._article_cache = {}
+        return retriever
+
+    def test_preferred_root_does_not_outrank_condition_and_context_match(self):
+        self._article("4501", "Migraine in pregnancy: Treatment", ["Treatment"])
+        self._article("4502", "Focal seizures in pregnancy: Treatment", ["Treatment"])
+        profile = profiles.validate({
+            "kind": "disease_question",
+            "objectives": ["drug_therapy"],
+            "focus": "focal seizure drug therapy in pregnancy",
+            "regimen_requested": True,
+            "conditions": [{"name": "focal seizures", "status": "reported"}],
+            "constraints": ["pregnancy"],
+        })
+        roots = self._retriever()._choose_roots(
+            ["4501", "4502"], "focal seizure treatment pregnancy",
+            "general", "topic", "drug_therapy", profile, limit=2,
+            preferred=("4501",),
+        )
+        self.assertEqual(roots[0], "4502")
+
+    def test_preferred_root_wins_when_match_signals_tie(self):
+        self._article("4503", "Focal seizures: Treatment", ["Treatment"])
+        self._article("4504", "Focal seizures: Treatment", ["Treatment"])
+        roots = self._retriever()._choose_roots(
+            ["4504", "4503"], "focal seizure treatment",
+            "general", "topic", "drug_therapy", self._profile(), limit=2,
+            preferred=("4503",),
+        )
+        self.assertEqual(roots[0], "4503")
+
+    def test_article_candidates_forwards_profile_audience_and_intent(self):
+        self._article("4502", "Focal seizures: Treatment", ["Treatment"])
+        profile = self._profile()
+        retriever = self._retriever()
+        retriever.catalog_ids = MagicMock(return_value=["4502"])
+        retriever.article_shortlist = MagicMock(return_value=["4502"])
+        retriever._choose_roots = MagicMock(return_value=["4502"])
+        rows = retriever.article_candidates(
+            "focal seizure treatment", audience="adult", intent="drug_therapy",
+            lookup_kind="topic", profile=profile, limit=3,
+        )
+        retriever.catalog_ids.assert_called_once_with(
+            "focal seizure treatment", "adult", "drug_therapy", "topic", profile,
+        )
+        args, kwargs = retriever._choose_roots.call_args
+        self.assertEqual(args[0], ["4502"])
+        self.assertEqual(args[1], "focal seizure treatment")
+        self.assertEqual(args[2], "adult")
+        self.assertEqual(args[3], "topic")
+        self.assertEqual(args[4], "drug_therapy")
+        self.assertEqual(args[5], profile)
+        self.assertEqual(kwargs["limit"], 3)
+        self.assertEqual(rows, [{"id": "4502", "title": "Focal seizures: Treatment"}])
+
+    def test_rank_articles_preferred_is_a_tiebreak_not_an_override(self):
+        profile = self._profile()
+        context = lexical.search_context(
+            "focal seizure treatment", ["focal seizure treatment"],
+            intent="drug_therapy", question_profile=profile,
+        )
+        preferred = SimpleNamespace(source_id="4601", title="Migraine: Treatment")
+        matching = SimpleNamespace(source_id="4602", title="Focal seizures: Treatment")
+        ranked = hierarchy.rank_articles(
+            [preferred, matching], "focal seizure treatment",
+            context=context, profile=profile, intent="drug_therapy",
+            preferred=("4601",), limit=10,
+        )
+        self.assertEqual([row.source_id for row in ranked], ["4602", "4601"])
