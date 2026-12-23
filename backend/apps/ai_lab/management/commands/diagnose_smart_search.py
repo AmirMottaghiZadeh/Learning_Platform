@@ -43,7 +43,9 @@ class Command(BaseCommand):
             "pays for the answer.")
 
     def add_arguments(self, parser):
-        parser.add_argument("--question", required=True, help="The real question the app receives.")
+        parser.add_argument("--question", default="", help="The real question the app receives.")
+        parser.add_argument("--check-config", action="store_true",
+                            help="Verify the P2 environment settings without any paid request and exit.")
         parser.add_argument("--query", default="",
                             help="Use this search query instead of asking the planner (skips one paid request).")
         parser.add_argument("--generation", default="", help="Retrieval generation id; default is the active one.")
@@ -61,6 +63,16 @@ class Command(BaseCommand):
                             help="Include brand-name tables in the vector comparison (off by default).")
 
     def handle(self, *args, **options):
+        if options["check_config"]:
+            report = {"question": "", "runtime": {}, "config": {}, "budget": {}}
+            self._runtime(report)
+            issues = self._config_issues()
+            report["config"] = {"issues": issues, "ok": not issues}
+            self._config_section(issues)
+            self._finish(report, options)
+            if issues:
+                raise CommandError("CONFIG_MISMATCH")
+            return
         question = options["question"].strip()
         if not 3 <= len(question) <= 1500:
             raise CommandError("INVALID_QUESTION")
@@ -154,13 +166,20 @@ class Command(BaseCommand):
             "database_conn_max_age": settings.DATABASES["default"].get("CONN_MAX_AGE"),
             "top_k": settings.AI_LAB_HYBRID_TOP_K,
             "candidates": settings.AI_LAB_HYBRID_CANDIDATES,
+            "min_similarity": settings.AI_LAB_HYBRID_MIN_SIMILARITY,
+            "max_chunks_per_article": settings.AI_LAB_HYBRID_MAX_CHUNKS_PER_ARTICLE,
             "context_tokens": settings.AI_LAB_HYBRID_CONTEXT_TOKENS,
             "max_search_rounds": settings.AI_LAB_HYBRID_MAX_SEARCH_ROUNDS,
+            "writer_max_tokens": settings.AI_LAB_WRITER_MAX_TOKENS,
+            "shortlist_articles": settings.AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES,
+            "hierarchy_articles": getattr(settings, "AI_LAB_HIERARCHY_ARTICLES", 48),
             "verify_enabled": settings.AI_LAB_VERIFY_ENABLED,
             "verify_mode": settings.AI_LAB_VERIFY_MODE,
             "source_context_enabled": settings.AI_LAB_SOURCE_CONTEXT_ENABLED,
             "evidence_focus": settings.AI_LAB_HYBRID_EVIDENCE_FOCUS,
         }
+        if report["runtime"].get("cache_error"):
+            values["cache_error"] = report["runtime"]["cache_error"]
         report["runtime"] = values
         for name, value in values.items():
             self.stdout.write(f"  {name} = {value}")
@@ -168,6 +187,46 @@ class Command(BaseCommand):
             self.stdout.write("  WARNING: cache round trip is slow; ranking/plan caches will not pay off.")
         if values["cache_backend"] not in {"RedisCache", "MemcachedCache"}:
             self.stdout.write("  WARNING: process-local cache; every worker and every command starts cold.")
+
+    def _config_issues(self):
+        """P2 expected environment values; nonzero legacy caps override the new path."""
+        expected = [
+            ("AI_LAB_HYBRID_TOP_K", settings.AI_LAB_HYBRID_TOP_K, 0,
+             "legacy ordinal top-k cap must be disabled"),
+            ("AI_LAB_HYBRID_CANDIDATES", settings.AI_LAB_HYBRID_CANDIDATES, 0,
+             "legacy candidate cap must be disabled"),
+            ("AI_LAB_HYBRID_MAX_CHUNKS_PER_ARTICLE", settings.AI_LAB_HYBRID_MAX_CHUNKS_PER_ARTICLE, 0,
+             "artificial per-article chunk cap must be disabled"),
+            ("AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES", settings.AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES, 16,
+             "article shortlist must be 16"),
+            ("AI_LAB_HIERARCHY_ARTICLES", getattr(settings, "AI_LAB_HIERARCHY_ARTICLES", 48), 48,
+             "hierarchy article union cap must be 48"),
+            ("AI_LAB_HYBRID_MAX_SEARCH_ROUNDS", settings.AI_LAB_HYBRID_MAX_SEARCH_ROUNDS, 1,
+             "search must end after one retrieval round by default"),
+            ("AI_LAB_HYBRID_MIN_SIMILARITY", settings.AI_LAB_HYBRID_MIN_SIMILARITY, 0.25,
+             "minimum cosine similarity must be 0.25"),
+            ("AI_LAB_WRITER_MAX_TOKENS", settings.AI_LAB_WRITER_MAX_TOKENS, 4096,
+             "writer answer budget must be 4096 tokens"),
+        ]
+        issues = []
+        for name, value, wanted, reason in expected:
+            if isinstance(wanted, float):
+                ok = abs(float(value) - wanted) < 1e-9
+            else:
+                ok = int(value) == int(wanted)
+            if not ok:
+                issues.append({"name": name, "value": value, "expected": wanted, "reason": reason})
+        return issues
+
+    def _config_section(self, issues):
+        self._section("P2 CONFIG CHECK")
+        if not issues:
+            self.stdout.write("  OK: all P2 environment settings match the expected values.")
+            return
+        for issue in issues:
+            self.stdout.write(f"  MISMATCH {issue['name']}={issue['value']} (expected {issue['expected']}): "
+                              f"{issue['reason']}")
+        self.stdout.write("  Fix the server .env and redeploy/restart before measuring retrieval.")
 
     def _generation(self, identifier):
         if identifier:
@@ -332,7 +391,8 @@ class Command(BaseCommand):
             return
         try:
             configuration = vectors._configuration(generation)
-            limit = min(20, settings.AI_LAB_HYBRID_CANDIDATES)
+            raw_limit = int(settings.AI_LAB_HYBRID_CANDIDATES or 0)
+            limit = min(20, raw_limit) if raw_limit > 0 else 20
             excluded = "adult" if audience == "pediatric" else "pediatric" if audience == "adult" else ""
             started = time.perf_counter()
             indexed = vectors.search(generation, value, limit * 5 if exclude_brand else limit, audience=audience)
@@ -501,6 +561,24 @@ class Command(BaseCommand):
                           f"passages={audit.get('selected_passages')} tokens={audit.get('context_tokens')}")
         self.stdout.write(f"  embedding={audit.get('embedding')}; spell={audit.get('spell_correction')!r}; "
                           f"score_mode={audit.get('score_mode')}")
+        scope = audit.get("scope") or {}
+        if scope:
+            self.stdout.write(f"  scope roots={scope.get('roots')} fallback={scope.get('initial_fallback')} "
+                              f"rebound={scope.get('rebound')} reason={scope.get('rebind_reason')!r}")
+        hierarchy = audit.get("hierarchy") or {}
+        selected_hierarchy = hierarchy.get("selected") or []
+        self.stdout.write(f"  hierarchy enabled={hierarchy.get('enabled')} articles={hierarchy.get('articles')} "
+                          f"subtrees={hierarchy.get('subtrees')} sections={hierarchy.get('subtree_sections')} "
+                          f"paragraphs={hierarchy.get('paragraphs')}")
+        for item in selected_hierarchy:
+            self.stdout.write(f"    hierarchy: {item.get('article_id')} {item.get('title')} :: "
+                              f"{' > '.join(item.get('path') or ([] if not item.get('section') else [item['section']]))} "
+                              f"(sections={item.get('subtree_sections')}, score={item.get('score')})")
+        focus = audit.get("evidence_focus") or {}
+        self.stdout.write(f"  evidence focus enabled={focus.get('enabled')} mode={focus.get('mode')} "
+                          f"per_article={focus.get('per_article_threshold')} "
+                          f"threshold={focus.get('similarity_threshold')} "
+                          f"passages={focus.get('selected_passages')}/{focus.get('input_passages')}")
         for name, stats in sorted(operations.items(), key=lambda item: -item[1]["elapsed_ms"]):
             self.stdout.write(f"    stage {name:<18} {stats['elapsed_ms']:>9.1f} ms  x{stats['count']}"
                               f"{'  FAILED' if stats['failed'] else ''}")
@@ -566,7 +644,10 @@ class Command(BaseCommand):
                     "queries": part.get("queries"),
                     "searches": [{key: audit.get(key) for key in
                                   ("engine", "lexical_candidates", "semantic_candidates", "tagging_candidates",
-                                   "selected_passages", "context_tokens", "degraded", "embedding", "score_mode")}
+                                   "selected_chunks", "selected_passages", "context_tokens", "degraded",
+                                   "embedding", "score_mode", "scope", "hierarchy", "evidence_focus",
+                                   "source_context", "section_expansion", "regimen_supplement_chunks",
+                                   "selected_media")}
                                  for audit in (part.get("retrieval") or {}).get("searches", [])]})
         self.stdout.write(f"  wall {report['answer']['wall_ms']} ms; outcome={snapshot['outcome']}; error={error}")
         self.stdout.write(f"  provider requests={snapshot['provider_requests']}; "
