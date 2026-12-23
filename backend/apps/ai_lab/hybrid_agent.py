@@ -417,7 +417,8 @@ def _is_background_or_xref(passage):
 
 def ordered_evidence(passages, query, requirements, question="", *, question_profile=None,
                      intent="general", lookup_kind="topic", audience="general", keywords=(),
-                     regimen_roles=None, vector_scores=None, subtree_ids=None):
+                     regimen_roles=None, vector_scores=None, subtree_ids=None,
+                     paragraph_scores=None):
     """Order retrieved passages inside the vector-driven pipeline (Phase 5).
 
     1. Structural 2-layer sort: non-background/non-xref passages precede
@@ -533,8 +534,11 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
             subtree_passages = sorted(
                 (passage for _idx, passage in foreground
                  if passage.id in subtree_ids and passage.id not in used_ids),
-                key=lambda passage: condition_priority.index(passage.article_id or passage.id)
-                if (passage.article_id or passage.id) in condition_priority else len(condition_priority),
+                key=lambda passage: (
+                    -float((paragraph_scores or {}).get(passage.id, 0.0) or 0.0),
+                    condition_priority.index(passage.article_id or passage.id)
+                    if (passage.article_id or passage.id) in condition_priority else len(condition_priority),
+                ),
             )
             for passage in subtree_passages:
                 used_ids.add(passage.id)
@@ -619,8 +623,9 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
                  + lexical.text_score(passage.text, context)
                  + 8 * len(scoped) + 6 * len(roles))
         initial = lexical.initial_match(path, passage.text) if context.first_line_preference else 0
-        return (not (subtree_ids and passage.id in subtree_ids), -initial,
-                int(_is_background_or_xref(passage)), -score, index)
+        return (not (subtree_ids and passage.id in subtree_ids),
+                -float((paragraph_scores or {}).get(passage.id, 0.0) or 0.0),
+                -initial, int(_is_background_or_xref(passage)), -score, index)
 
     return [passage for _, passage in sorted(enumerate(passages), key=fallback_key)]
 
@@ -918,6 +923,8 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                 )
                 subtree_scope_ids = (set(audit.get("subtree_passage_ids") or ())
                                      | set(audit.get("subtree_table_ids") or ())) or None
+                paragraph_scores = ((audit.get("hierarchy") or {}).get("paragraph_scores")
+                                    or None)
                 ordered = ordered_evidence(
                     passages, query, _requirements(original, intent, profile),
                     original, question_profile=profile, intent=intent,
@@ -926,6 +933,7 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                     regimen_roles=roles or None,
                     vector_scores=vector_scores,
                     subtree_ids=subtree_scope_ids,
+                    paragraph_scores=paragraph_scores,
                 )
                 # Subtract the fixed writer input overhead: system prompt,
                 # the search tool schema (sent on every call), the actual

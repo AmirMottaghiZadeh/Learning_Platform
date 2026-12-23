@@ -363,6 +363,60 @@ class P1SubtreeGuaranteeAndCapTests(_SubtreeFixture):
             else:
                 self.assertIn(row.pk, included)
 
+    def test_paragraph_scores_are_independent_and_selection_is_level_by_level(self):
+        article = self._article("4322", "Focal seizures: Treatment", [])
+        overview = ReferenceSection.objects.create(
+            article=article, ordinal=1, source_id="S1", heading="Overview",
+            heading_path=["Overview"], hierarchy_known=True,
+        )
+        parent = ReferenceSection.objects.create(
+            article=article, ordinal=2, source_id="S2", heading="General treatment",
+            heading_path=["General treatment"], hierarchy_known=True,
+        )
+        child = ReferenceSection.objects.create(
+            article=article, ordinal=3, source_id="S3", heading="Monotherapy",
+            heading_path=["General treatment", "Monotherapy"], hierarchy_known=True,
+            parent=parent,
+        )
+        background_row = ReferenceParagraph.objects.create(
+            article=article, section=overview, ordinal=1, retrieval_number=1,
+            source_anchor="A1", kind="text",
+            text="Focal seizure treatment overview and prognosis in adults.",
+        )
+        generic_row = ReferenceParagraph.objects.create(
+            article=article, section=parent, ordinal=2, retrieval_number=2,
+            source_anchor="A2", kind="text",
+            text="General treatment principles for focal seizures are discussed here.",
+        )
+        relevant_row = ReferenceParagraph.objects.create(
+            article=article, section=child, ordinal=3, retrieval_number=3,
+            source_anchor="A3", kind="text",
+            text="We recommend lamotrigine 100 mg daily as initial therapy for focal seizures.",
+        )
+        profile = self._profile()
+        query = "focal seizure treatment"
+        context = lexical.search_context(
+            query, [query], intent="drug_therapy", question_profile=profile,
+        )
+        rows, audit = hierarchy.select_section_subtrees(
+            self.generation.pk, [article], query,
+            context=context, profile=profile, intent="drug_therapy",
+        )
+        selected_paths = {" > ".join(item["path"]) for item in audit["selected"]}
+        # The deep sub-heading is evaluated in its parent path context and is
+        # selected even though its generic parent heading alone is unremarkable.
+        self.assertIn("General treatment > Monotherapy", selected_paths)
+        included = {row.pk for row in rows}
+        self.assertIn(relevant_row.pk, included)
+        self.assertIn(background_row.pk, included)
+        # Every paragraph has its own relevance score, not the section score.
+        scores = audit["paragraph_scores"]
+        self.assertGreater(scores["P" + str(relevant_row.pk)], scores["P" + str(generic_row.pk)])
+        self.assertGreater(scores["P" + str(relevant_row.pk)], scores["P" + str(background_row.pk)])
+        # The most relevant paragraph is first in the guaranteed scope.
+        self.assertEqual(rows[0].pk, relevant_row.pk)
+        self.assertEqual(audit["top_paragraph_ids"][0], "P" + str(relevant_row.pk))
+
 
 class P1TitleTokenMatchTests(_SubtreeFixture):
     def setUp(self):

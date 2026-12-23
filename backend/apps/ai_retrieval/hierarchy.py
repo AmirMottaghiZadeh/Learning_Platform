@@ -95,6 +95,14 @@ SUBTREE_DOSING_PATH = re.compile(r"\bdos(?:e|es|ing|age)\b(?!\s+forms?)", re.I)
 # like a specific one. A chunk score is only a bounded tiebreak.
 CHUNK_TIEBREAK_WEIGHT = 0.25
 SECTION_DIRECT_MIN = 4.0
+# Paragraphs carry their own relevance (lexical text score + the chunk's real
+# cosine similarity when the paragraph belongs to one). A heading is ranked by
+# its most relevant paragraphs so a sub-heading without the question's literal
+# words can still outrank a generic parent heading.
+PARAGRAPH_VECTOR_WEIGHT = 20.0
+SECTION_HEADING_WEIGHT = 1.0
+SECTION_PARAGRAPH_SECOND_WEIGHT = 0.25
+LEVEL_SELECT_RATIO = 0.4
 # Deprecated compatibility names (no longer used to flatten or prune sections).
 ARTICLE_SCORE_WEIGHT = 0.0
 SUBTREE_FLOOR_RATIO = 0.0
@@ -369,17 +377,74 @@ def _chunk_scores_by_section(sections, paragraphs_to_section, chunks, chunk_scor
     return per_section
 
 
+def paragraph_score(text, query, *, context, profile=None, intent="general", vector_score=0.0):
+    """Independent relevance score for one original paragraph.
+
+    The paragraph is scored on its own text (question terms, requested aspects,
+    first-line preference and dose hints through ``lexical.text_score``) plus
+    the real cosine similarity of its chunk when available. It never inherits
+    a section-wide score, so two paragraphs in the same section can rank
+    differently and the most relevant paragraphs can be guaranteed for the
+    writer without any fixed count.
+    """
+    text = text or ""
+    score = float(lexical.text_score(text, context))
+    primary, modifiers = _weighted_conditions(profile)
+    lowered = text.lower()
+    for condition in primary:
+        if regimens.condition_matches(condition, lowered):
+            score += 4.0
+    for condition in modifiers:
+        if regimens.condition_matches(condition, lowered):
+            score += 2.0
+    if context.first_line_preference:
+        # First-line content is a soft positive signal, never a filter on
+        # later-line or maintenance paragraphs.
+        score += 6.0 * lexical.initial_match((), text)
+    score += PARAGRAPH_VECTOR_WEIGHT * max(0.0, min(1.0, float(vector_score or 0.0)))
+    return score
+
+
+def score_paragraph_rows(rows, query, *, context, profile=None, intent="general", block_scores=None):
+    """Score each paragraph independently on its own text plus its chunk cosine."""
+    block_scores = block_scores or {}
+    return {
+        row.pk: paragraph_score(
+            row.text, query, context=context, profile=profile,
+            intent=intent, vector_score=block_scores.get(row.pk, 0.0),
+        )
+        for row in rows
+    }
+
+
+def combine_section_score(heading_score, paragraph_scores=()):
+    """Heading relevance plus its most relevant paragraphs.
+
+    The best paragraph dominates (plus a smaller contribution from the second
+    best), so a sub-section whose paragraphs are more relevant ranks above a
+    generic parent even when the parent's heading repeats the question words.
+    """
+    values = sorted((float(value) for value in (paragraph_scores or ())), reverse=True)
+    best = values[0] if values else 0.0
+    second = values[1] if len(values) > 1 else 0.0
+    paragraph_signal = best + SECTION_PARAGRAPH_SECOND_WEIGHT * second
+    return SECTION_HEADING_WEIGHT * float(heading_score or 0.0) + paragraph_signal
+
+
 def score_article_sections(article, sections, query, *, context, chunks=(),
                            chunk_scores=None, paragraphs_to_section=None,
                            profile=None, audience="general", lookup_kind="topic",
-                           intent="general"):
+                           intent="general", paragraph_scores=None):
     """Score every section node of an article from its own heading and path.
 
     Returns ``(scored, by_id, children)`` where ``scored`` contains every
-    section sorted by direct heading relevance. Chunk scores contribute only a
-    bounded tiebreak (``CHUNK_TIEBREAK_WEIGHT``); ancestors are not boosted by
-    their children, so a specific sub-heading is never masked by a generic
-    parent and a low-relevance branch is never pulled in by a chunk hit.
+    section sorted by relevance. Without ``paragraph_scores`` the score is the
+    direct heading/path relevance (kept for title-only callers/tests). When
+    ``paragraph_scores`` ({section_id: [paragraph score, ...]}) is supplied,
+    each heading is ranked by heading relevance plus its most relevant
+    paragraphs. Chunk scores contribute only a bounded tiebreak
+    (``CHUNK_TIEBREAK_WEIGHT``); ancestors are not boosted by their children,
+    so a specific sub-heading is never masked by a generic parent.
     """
     if not sections:
         return [], {}, {}
@@ -449,10 +514,18 @@ def score_article_sections(article, sections, query, *, context, chunks=(),
         direct_scores[section.pk] = score
 
     # No subtree bubbling and no article-wide constant: every section keeps
-    # exactly the relevance of its own heading/path. Selection walks the tree
-    # from the title-ranked article down and takes every matching node.
+    # exactly the relevance of its own heading/path, optionally combined with
+    # the independently scored paragraphs that belong to it.
+    final_scores = direct_scores
+    if paragraph_scores is not None:
+        final_scores = {
+            section.pk: combine_section_score(
+                direct_scores[section.pk], paragraph_scores.get(section.pk, ()),
+            )
+            for section in sections
+        }
     ranked = sorted(
-        ((direct_scores[s.pk], s.ordinal, s.pk) for s in sections),
+        ((final_scores[s.pk], s.ordinal, s.pk) for s in sections),
         key=lambda item: (-item[0], item[1]),
     )
     return [(score, sid) for score, _ord, sid in ranked], by_id, children
@@ -567,6 +640,8 @@ def select_section_subtrees(generation_id, articles, query, *, context,
     chosen_entries = []
     article_choices = []
     article_trees = {}
+    article_block_scores = {}
+    paragraph_row_scores = {}
     for article_index, article in enumerate(ranked_articles):
         sections = all_sections.get(article.pk, [])
         if not sections:
@@ -579,18 +654,113 @@ def select_section_subtrees(generation_id, articles, query, *, context,
             profile=profile, audience=audience,
             lookup_kind=lookup_kind, intent=intent,
         )
-        article_trees[article.pk] = (article, sections, by_id, children)
-        # Every matching heading is selected at its own level: a sub-heading,
-        # sub-sub-heading or deeper section is never replaced by its generic
-        # ancestor and never dropped by a relative score floor.
-        matching = [(score, sid) for score, sid in scored if score >= SECTION_DIRECT_MIN]
-        if not matching and article_index == 0:
-            # The highest title-ranked article is the answer chapter. When its
-            # headings do not repeat the query wording, keep its best heading
-            # (or its first section) as the starting scope.
-            matching = [scored[0]] if scored else [(0.0, sections[0].pk)]
-        if not matching:
+        heading_scores = {sid: value for value, sid in scored}
+        child_ids = {child for kids in children.values() for child in kids}
+        roots = [section.pk for section in sorted(sections, key=lambda item: item.ordinal)
+                 if section.pk not in child_ids]
+        block_scores = {}
+        for chunk in chunks_by_article.get(article.source_id, ()):
+            sim = float((chunk_scores or {}).get(chunk.pk, 0.0) or 0.0)
+            if sim <= 0:
+                continue
+            for block_id in (getattr(chunk, "block_ids", None) or ()):
+                if sim > block_scores.get(block_id, 0.0):
+                    block_scores[block_id] = sim
+        article_block_scores[article.pk] = block_scores
+        paragraph_scores_by_section = {}
+        loaded_sections = set()
+
+        def ensure_paragraph_scores(section_ids):
+            missing = [sid for sid in section_ids if sid not in loaded_sections]
+            if not missing:
+                return
+            grouped = defaultdict(list)
+            for row in ReferenceParagraph.objects.filter(
+                    section_id__in=missing,
+            ).exclude(exclusion_reason="navigation").exclude(text__isnull=True).exclude(
+                    text="").only("pk", "section_id", "text"):
+                grouped[row.section_id].append(row)
+            for sid in missing:
+                loaded_sections.add(sid)
+                rows_for_section = grouped.get(sid, ())
+                scored_rows = score_paragraph_rows(
+                    rows_for_section, query, context=context, profile=profile,
+                    intent=intent, block_scores=block_scores,
+                )
+                paragraph_row_scores.update(scored_rows)
+                paragraph_scores_by_section[sid] = list(scored_rows.values())
+
+        # Strictly top-down level selection: article title selects root
+        # sections, then each selected parent selects its children with the
+        # child's own heading relevance plus the independently scored
+        # paragraphs inside that child. A deeper sub-heading whose paragraphs
+        # are more relevant therefore rises above a generic parent.
+        selected_ids = []
+        combined_scores = {}
+        frontier = list(roots)
+        levels = 0
+        while frontier and levels < 128:
+            levels += 1
+            ensure_paragraph_scores(frontier)
+            evaluated = {
+                sid: combine_section_score(
+                    heading_scores.get(sid, 0.0), paragraph_scores_by_section.get(sid, ()),
+                )
+                for sid in frontier
+            }
+            best = max(evaluated.values()) if evaluated else 0.0
+            # Adaptive floor: when a level has a clearly relevant heading, a
+            # child/peer must reach the same real relevance floor; when the
+            # whole level is weak (heading wording differs from the question),
+            # keep everything relative to the best heading instead of deleting
+            # the only relevant branch. The top title-ranked article always
+            # keeps at least its best heading as the answer chapter.
+            if best >= SECTION_DIRECT_MIN:
+                threshold = SECTION_DIRECT_MIN
+            else:
+                threshold = max(0.0, best * LEVEL_SELECT_RATIO)
+            chosen = [sid for sid, value in sorted(
+                evaluated.items(), key=lambda item: (-item[1], by_id[item[0]].ordinal),
+            ) if value >= threshold and (value > 0 or best <= 0)]
+            if not chosen and not selected_ids and article_index == 0 and frontier:
+                # The highest title-ranked article is the answer chapter: when
+                # its headings do not repeat the query wording, keep its best
+                # heading as the starting scope.
+                fallback_sid = max(
+                    frontier,
+                    key=lambda sid: (heading_scores.get(sid, 0.0), -by_id[sid].ordinal),
+                )
+                evaluated[fallback_sid] = max(
+                    evaluated.get(fallback_sid, 0.0),
+                    heading_scores.get(fallback_sid, 0.0),
+                )
+                chosen = [fallback_sid]
+            for sid in chosen:
+                if sid not in selected_ids:
+                    selected_ids.append(sid)
+            combined_scores.update(evaluated)
+            # Every child heading is evaluated at the next level with its full
+            # parent path context, even when the generic parent heading itself
+            # did not match the question wording. The child enters the
+            # selection only on its own combined relevance (heading + its
+            # paragraphs), so a relevant deep sub-heading is never hidden
+            # behind an unremarkable parent.
+            next_frontier = []
+            for sid in frontier:
+                for child in children.get(sid, ()):
+                    if child not in next_frontier:
+                        next_frontier.append(child)
+            frontier = next_frontier
+        if not selected_ids:
             continue
+        article_trees[article.pk] = (article, sections, by_id, children)
+        # Headings are ranked by their most relevant paragraphs (combined
+        # score), never by document order alone.
+        matching = sorted(
+            ((combined_scores.get(sid, heading_scores.get(sid, 0.0)), sid)
+             for sid in selected_ids),
+            key=lambda item: (-item[0], by_id[item[1]].ordinal),
+        )
         if max_subtrees_per_article and int(max_subtrees_per_article) > 0:
             matching = matching[:int(max_subtrees_per_article)]
         article_choices.append((article.pk, matching))
@@ -630,7 +800,6 @@ def select_section_subtrees(generation_id, articles, query, *, context,
     # Expand every winning root to its FULL subtree (all nested sub-subsections
     # and deeper levels) and load ALL eligible paragraphs without ordinal slicing.
     selected_section_ids = set()
-    section_score_map = {}
     audit_items = []
     for score, article_pk, root_id in chosen_entries:
         article, sections, by_id, children = article_trees[article_pk]
@@ -647,8 +816,6 @@ def select_section_subtrees(generation_id, articles, query, *, context,
             # section is chosen, its background-labelled sub-paragraphs are
             # still part of that selected section (no hidden pruning).
             selected_section_ids.add(sid)
-            if sid not in section_score_map or score > section_score_map[sid]:
-                section_score_map[sid] = score
         root_sec = by_id[root_id]
         audit_items.append({
             "article_id": article.source_id,
@@ -673,15 +840,40 @@ def select_section_subtrees(generation_id, articles, query, *, context,
         qs = qs.exclude(pk__in=list(exclude_paragraph_ids))
     rows = list(qs.select_related("article", "section").order_by("article_id", "section__ordinal", "ordinal"))
 
-    # Article title rank is primary; inside an article, section relevance then
-    # exact source order keeps every paragraph of every selected section.
+    # Every paragraph of every selected section gets its own score (including
+    # descendants that were never a decision level of their own). This makes
+    # the ranking paragraph-based instead of inheriting a section/article
+    # score, and lets the most relevant paragraphs reach the writer first.
+    for article_pk, block_scores in article_block_scores.items():
+        if article_pk not in article_trees:
+            continue
+        missing_rows = [row for row in rows
+                        if row.article_id == article_pk and row.pk not in paragraph_row_scores]
+        if missing_rows:
+            paragraph_row_scores.update(score_paragraph_rows(
+                missing_rows, query, context=context, profile=profile,
+                intent=intent, block_scores=block_scores,
+            ))
+    for row in rows:
+        if row.pk not in paragraph_row_scores:
+            paragraph_row_scores[row.pk] = paragraph_score(
+                row.text, query, context=context, profile=profile, intent=intent,
+            )
+
+    # Article title rank is primary and paragraph relevance is second: every
+    # paragraph of every selected section stays in scope, ordered so the most
+    # relevant paragraphs are guaranteed first regardless of a fixed count.
     article_rank = {article.pk: idx for idx, article in enumerate(ranked_articles)}
     rows.sort(key=lambda row: (
         article_rank.get(row.article_id, 999),
-        -round(section_score_map.get(row.section_id, 0.0), 2),
+        -round(paragraph_row_scores.get(row.pk, 0.0), 4),
         row.section.ordinal,
         row.ordinal,
     ))
+    paragraph_scores_audit = {
+        "P" + str(row.pk): round(paragraph_row_scores.get(row.pk, 0.0), 3)
+        for row in rows
+    }
     return rows, {
         "enabled": True,
         "articles": len(ranked_articles),
@@ -689,4 +881,6 @@ def select_section_subtrees(generation_id, articles, query, *, context,
         "subtree_sections": len(selected_section_ids),
         "paragraphs": len(rows),
         "selected": audit_items,
+        "paragraph_scores": paragraph_scores_audit,
+        "top_paragraph_ids": ["P" + str(row.pk) for row in rows[:24]],
     }

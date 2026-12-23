@@ -817,7 +817,7 @@ AI_LAB_PLAN_CANDIDATE_ARTICLES = config("AI_LAB_PLAN_CANDIDATE_ARTICLES", defaul
 # requested aspect and unread candidate articles remain. Capped at one round.
 AI_LAB_HYBRID_MODEL_ROUND = config("AI_LAB_HYBRID_MODEL_ROUND", default=True, cast=bool)
 AI_LAB_HYBRID_MODEL_ROUND_ARTICLES = config("AI_LAB_HYBRID_MODEL_ROUND_ARTICLES", default=3, cast=int)
-AI_LAB_HYBRID_CONTEXT_TOKENS = config("AI_LAB_HYBRID_CONTEXT_TOKENS", default=8000, cast=int)
+AI_LAB_HYBRID_CONTEXT_TOKENS = config("AI_LAB_HYBRID_CONTEXT_TOKENS", default=64000, cast=int)
 # The writer needs enough room for a complete multi-condition or multi-aspect
 # answer; the evidence budget is separate and still bounded above.
 AI_LAB_WRITER_MAX_TOKENS = config("AI_LAB_WRITER_MAX_TOKENS", default=4096, cast=int)
