@@ -148,6 +148,23 @@ class ProfileValidationTests(SimpleTestCase):
         self.assertEqual(set(context.intents), {"emergency_care", "contraindications", "adverse_effects"})
         self.assertIn("unconsciousness", context.aspects)
 
+    def test_first_line_pharmacotherapy_keeps_gathering_regimen_evidence_without_requiring_a_dose(self):
+        value = profile(kind="disease_question", objectives=["drug_therapy"], regimen_requested=True,
+                        conditions=[{"name": "major depressive disorder", "status": "reported"}],
+                        medications=[], findings=[], constraints=[])
+        adjusted = profiles.for_question(value, "دارودرمانی اولیهٔ افسردگی اساسی")
+        self.assertFalse(adjusted["regimen_requested"])
+        self.assertTrue(lexical.regimen_evidence(adjusted))
+        self.assertFalse(profiles.dose_required(adjusted, question="دارودرمانی اولیهٔ افسردگی اساسی"))
+        self.assertNotIn("drug_regimen", profiles.requirements(adjusted))
+        self.assertIn("treatment_selection", profiles.requirements(adjusted))
+        # The retriever re-validates the profile it receives; the internal flag
+        # must survive that round-trip instead of rejecting the search.
+        again = profiles.validate(adjusted)
+        self.assertTrue(lexical.regimen_evidence(again))
+        with self.assertRaisesMessage(ProviderError, "INVALID_SEARCH_TOOL_ARGUMENTS"):
+            profiles.validate({**adjusted, "regimen_evidence": "yes"})
+
     @override_settings(AI_LAB_HYBRID_EVIDENCE_FOCUS=True, AI_LAB_HYBRID_EVIDENCE_MAX_PASSAGES=16)
     def test_differential_does_not_discard_the_diagnostic_source_as_background(self):
         from dataclasses import replace

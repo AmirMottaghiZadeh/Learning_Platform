@@ -46,7 +46,7 @@ class SourceContext:
         self.context = lexical.search_context(question + " " + query, [query], audience=audience, intent=intent,
                                               question_profile=question_profile)
         self.regimen = (intent in {"treatment", "drug_therapy", "dose", "renal_dose"}
-                        or bool(question_profile and question_profile.get("regimen_requested")))
+                        or lexical.regimen_evidence(question_profile))
         self.drug_intents = [name for name in self.context.intents if name in {
             "treatment", "drug_therapy", "dose", "renal_dose", "adverse_effects", "contraindications",
             "interaction", "pregnancy", "monitoring", "mechanism", "indications"}]
@@ -120,7 +120,7 @@ class SourceContext:
         if row.exclusion_reason in {"complex_table", "too_long"}:
             return True
         text = row.text or ""
-        if not (DOSE_TEXT.search(text) or self.profile and self.profile["regimen_requested"]
+        if not (DOSE_TEXT.search(text) or lexical.regimen_evidence(self.profile)
                 and (regimens.INTERVAL.search(text) or regimens.DURATION.search(text))):
             return False
         if "drug information" not in (row.article.title or "").lower():
@@ -670,7 +670,7 @@ class SourceContext:
         present = {p.article_id for p in self.result.values()}
         added = 0
         limit = max(0, settings.AI_LAB_SOURCE_CONTEXT_DOSE_DRUGS)
-        if self.profile and self.profile["regimen_requested"] and self.concepts and limit:
+        if self.profile and lexical.regimen_evidence(self.profile) and self.concepts and limit:
             with telemetry.operation("source_context_regimens"):
                 self.complete_regimens(names, limit)
             return
@@ -864,7 +864,7 @@ class SourceContext:
             balanced.append((priority,depth,score,order,parent,link))
         # Reserve scoped article slots for missing treatment regimens before
         # incidental outgoing links can exhaust the shared allowance.
-        targeted = self.profile and self.profile["regimen_requested"] and self.concepts
+        targeted = self.profile and lexical.regimen_evidence(self.profile) and self.concepts
         if targeted:
             with telemetry.operation("source_context_sweep"):
                 self.sweep_drug_doses()

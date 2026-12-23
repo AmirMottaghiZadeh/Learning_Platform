@@ -1489,7 +1489,7 @@ class HybridRetriever:
         if (settings.AI_LAB_HYBRID_REGIMEN_ENRICHMENT and lookup_kind == "topic"
                 and enrichment_cap > 1
                 and not (settings.AI_LAB_SOURCE_CONTEXT_ENABLED and question_profile
-                         and question_profile["regimen_requested"] and question_profile["conditions"]
+                         and lexical.regimen_evidence(question_profile) and question_profile["conditions"]
                          and settings.AI_LAB_SOURCE_CONTEXT_DOSE_DRUGS > 0)
                 and not lexical.first_line_without_regimen(question or query)
                 and intent in {"treatment", "drug_therapy"}):
@@ -1632,7 +1632,7 @@ class HybridRetriever:
             # dosing rows must still be guaranteed for the writer.
             regimen_roles = (
                 regimens.regimen_roles(passages, drugs, question_profile, query, audience)
-                if (question_profile and question_profile.get("regimen_requested")) else {}
+                if lexical.regimen_evidence(question_profile) else {}
             )
             passages, focus = evidence.focus_passages(passages, question or query, query, regimen_roles=regimen_roles,
                 lookup_kind=lookup_kind, audience=audience, intent=intent, keywords=keywords,

@@ -21,6 +21,7 @@ from django.core.management.base import CommandError
 from django.test import TestCase, override_settings
 
 from apps.ai_lab import question_profile as profiles
+from apps.ai_lab import lexical
 from apps.ai_lab import test_reference_index as fixtures
 from apps.ai_lab.models import ReferenceArticle, ReferenceParagraph
 from .models import ReferenceMedia, RetrievalGeneration, SearchChunk
@@ -518,6 +519,45 @@ class P2FirstLineDoseSweepRegressionTests(TestCase):
         self.assertIn("sertraline", completion["covered"])
         self.assertIn("escitalopram", completion["covered"])
         self.assertEqual(completion["drugs"], [])
+
+    @override_settings(AI_LAB_SOURCE_CONTEXT_DOSE_DRUGS=8)
+    def test_first_line_question_without_dose_words_still_sweeps_starting_doses(self):
+        question = "دارودرمانی اولیهٔ افسردگی اساسی"
+        raw = profiles.validate({
+            "kind": "disease_question",
+            "objectives": ["drug_therapy"],
+            "focus": "initial drug therapy for major depressive disorder",
+            "regimen_requested": False,
+            "conditions": [{"name": "major depressive disorder", "status": "reported"}],
+        })
+        profile = profiles.for_question(raw, question)
+        self.assertFalse(profile["regimen_requested"])
+        self.assertTrue(lexical.regimen_evidence(profile))
+
+        query = "initial antidepressant selection major depressive disorder"
+        retriever = HybridRetriever(self.request, generation=self.generation)
+        scores = {}
+        source_scores = {"5401": 0.55, "5402": 0.54}
+        for index in range(len(self.ALTERNATIVES)):
+            source_scores[str(5410 + index)] = 0.70 + index * 0.02
+        for chunk in SearchChunk.objects.filter(generation=self.generation):
+            if chunk.source_id in source_scores:
+                scores[chunk.pk] = source_scores[chunk.source_id]
+
+        def fake_scores(queries, audience, *, source_ids=None, min_similarity=None):
+            return dict(scores), {"queries": len(queries), "requests": 0}
+
+        with patch.object(retriever, "semantic_scores", side_effect=fake_scores):
+            passages, audit = retriever.search(
+                query, intent="drug_therapy", question_profile=profile, question=question,
+            )
+
+        self.assertGreaterEqual(audit["source_context"]["dose_sweep"], 2)
+        by_article = {}
+        for passage in passages:
+            by_article.setdefault(passage.article_id, []).append(passage.text or "")
+        self.assertIn("Initial 50 mg once daily", "\n".join(by_article.get("5403", [])))
+        self.assertIn("Initial 10 mg once daily", "\n".join(by_article.get("5404", [])))
 
 
 class P2Section19SubtreeTableRegressionTests(TestCase):

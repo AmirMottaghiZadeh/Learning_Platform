@@ -1,6 +1,7 @@
 """Focused tests for Phase 4: telemetry stage, writer max_tokens, evidence
 overhead budget, batched multi-query embeddings, near-duplicate query dedupe,
 cache code_signature, and .env.example alignment."""
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -13,6 +14,7 @@ from django.test import SimpleTestCase, override_settings
 from apps.ai_lab import hybrid_agent, persian, question_profile as profiles, response_cache, telemetry
 from apps.ai_lab.retrieval import Passage
 from apps.ai_retrieval import vectors
+from apps.ai_retrieval.chunking import token_count
 from apps.ai_retrieval.retrieval import HybridRetriever
 
 
@@ -92,6 +94,11 @@ class Phase4InfraTests(SimpleTestCase):
         self.assertEqual(len(admit_budgets), 1)
         self.assertIsNotNone(admit_budgets[0])
         self.assertLess(admit_budgets[0], 6000)
+        # The search tool schema is part of every writer request and must be
+        # subtracted from the evidence budget, not silently added on top.
+        fixed = (token_count(hybrid_agent.AGENT_PROMPT)
+                 + token_count(json.dumps(hybrid_agent.SEARCH_TOOL, ensure_ascii=False)))
+        self.assertLessEqual(admit_budgets[0], 6000 - fixed)
 
     def test_semantic_scores_batches_multiple_uncached_queries_into_one_embed_call(self):
         caches["ai_lab"].clear()

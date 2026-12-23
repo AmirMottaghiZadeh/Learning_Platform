@@ -682,7 +682,7 @@ def clinical_queries(query, analysis, profile=None, *, max_queries=4):
     add(base)
 
     # 2) Dedicated dosing/pharmacotherapy query when treatment or regimen is asked.
-    regimen = bool(profile.get("regimen_requested")) or bool(
+    regimen = lexical.regimen_evidence(profile) or bool(
         {"treatment", "drug_therapy", "dose", "renal_dose"} & set(objectives)
     )
     if regimen and primary_subject:

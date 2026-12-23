@@ -368,8 +368,8 @@ def score_article_sections(article, sections, query, *, context, chunks=(),
         article.title, query, context=context, profile=profile,
         audience=audience, lookup_kind=lookup_kind, intent=intent,
     )
-    therapy_intent = intent in {"treatment", "drug_therapy", "dose", "renal_dose"} or bool(
-        (profile or {}).get("regimen_requested"))
+    therapy_intent = (intent in {"treatment", "drug_therapy", "dose", "renal_dose"}
+                      or lexical.regimen_evidence(profile))
     primary_conditions, modifier_conditions = _weighted_conditions(profile)
     def _stems(names):
         groups = [
@@ -542,8 +542,8 @@ def select_section_subtrees(generation_id, articles, query, *, context,
     for section in ReferenceSection.objects.filter(article_id__in=article_pks).order_by("article_id", "ordinal"):
         all_sections[section.article_id].append(section)
 
-    therapy_intent = intent in {"treatment", "drug_therapy", "dose", "renal_dose"} or bool(
-        (profile or {}).get("regimen_requested"))
+    therapy_intent = (intent in {"treatment", "drug_therapy", "dose", "renal_dose"}
+                      or lexical.regimen_evidence(profile))
     chosen_entries = []
     article_choices = []
     article_trees = {}

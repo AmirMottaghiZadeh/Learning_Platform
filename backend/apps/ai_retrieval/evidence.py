@@ -317,7 +317,7 @@ def focus_passages(passages, question, query, *, lookup_kind="topic", audience="
             aid = passage.article_id or passage.id
             article_best[aid] = max(article_best.get(aid, 0.0), sim)
         therapy = (intent in {"treatment", "drug_therapy", "dose", "renal_dose"}
-                   or bool(question_profile and question_profile.get("regimen_requested")))
+                   or lexical.regimen_evidence(question_profile))
         selected = set()
         for sim, _pos, passage in kept:
             aid = passage.article_id or passage.id
@@ -382,7 +382,7 @@ def focus_passages(passages, question, query, *, lookup_kind="topic", audience="
         context = replace(context, aspects=tuple(dict.fromkeys([*context.aspects, "important"])))
     therapy_intents = {"treatment", "drug_therapy", "dose", "renal_dose"}
     therapy = (intent in therapy_intents or context.first_line_regimen
-               or bool(question_profile and question_profile.get("regimen_requested"))
+               or lexical.regimen_evidence(question_profile)
                or (intent == "general" and bool(therapy_intents & set(context.intents))))
     specific = set(context.intents) - {"general"}
     enumerative = lexical.enumerative(question, query, question_profile)

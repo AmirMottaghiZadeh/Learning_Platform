@@ -458,7 +458,7 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
         # Minimal dosing guarantee using real regimen_roles (Phase 5 item 4).
         guaranteed = []
         used_ids = set()
-        regimen_req = bool((question_profile or {}).get("regimen_requested"))
+        regimen_req = lexical.regimen_evidence(question_profile)
         if regimen_req and regimen_roles:
             dose_cap = max(1, int(getattr(settings, "AI_LAB_SOURCE_CONTEXT_DOSE_DRUGS", 10) or 10))
             by_drug = {}
@@ -883,7 +883,7 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                 ))
                 roles = (
                     regimens.regimen_roles(passages, regimen_drugs, profile, query, audience)
-                    if profile and profile.get("regimen_requested") else {}
+                    if lexical.regimen_evidence(profile) else {}
                 )
                 ordered = ordered_evidence(
                     passages, query, _requirements(original, intent, profile),
@@ -895,16 +895,19 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                     subtree_ids=(set(audit.get("subtree_passage_ids") or ())
                                  | set(audit.get("subtree_table_ids") or ())) or None,
                 )
-                # Subtract prompt + metadata overhead so total writer input stays
-                # inside AI_LAB_HYBRID_CONTEXT_TOKENS (Phase 4 item و-۶).
+                # Subtract the fixed writer input overhead: system prompt,
+                # the search tool schema (sent on every call), the actual
+                # initial user message, and profile/requirements metadata.
+                requirements_now = _requirements(original, intent, profile)
                 overhead = (
                     token_count(AGENT_PROMPT)
+                    + token_count(json.dumps(SEARCH_TOOL, ensure_ascii=False))
+                    + token_count(json.dumps(initial_payload, ensure_ascii=False))
                     + token_count(json.dumps({
-                        "question": original, "history": history,
                         "question_profile": profile,
-                        "requirements": _requirements(original, intent, profile),
+                        "requirements": requirements_now,
                     }, ensure_ascii=False))
-                    + 64
+                    + 160
                 )
                 evidence_budget = settings.AI_LAB_HYBRID_CONTEXT_TOKENS - overhead
                 if evidence_budget <= 0:
@@ -913,6 +916,11 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                 used_tokens=token_count(json.dumps(_evidence_payload(list(evidence.values())),ensure_ascii=False))
                 audit["model_passages_after_search"] = len(evidence)
                 audit["model_context_tokens_after_search"] = used_tokens
+                audit["writer_overhead_tokens"] = overhead
+                audit["evidence_budget_tokens"] = evidence_budget
+                audit["evidence_considered"] = len(ordered)
+                audit["evidence_admitted"] = len(evidence)
+                audit["evidence_skipped"] = max(0, len(ordered) - len(fresh))
                 if fresh:
                     titles=list({p.article_id:{"id":p.article_id,"title":p.title} for p in evidence.values()}.values())
                     observe({"type":"titles","part_index":part_index,"question_fa":original,"query":query,"articles":titles})

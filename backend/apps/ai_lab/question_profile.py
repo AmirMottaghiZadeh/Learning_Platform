@@ -71,7 +71,11 @@ def _text(value, minimum=1):
 
 def validate(value):
     """Reject malformed/unbounded model metadata before any source query."""
-    if not isinstance(value, dict) or set(value) - set(SCHEMA["properties"]):
+    # regimen_evidence is an internal flag set by for_question (never sent by
+    # the planner) and must survive re-validation by the retriever.
+    if not isinstance(value, dict) or set(value) - set(SCHEMA["properties"]) - {"regimen_evidence"}:
+        raise ProviderError("INVALID_SEARCH_TOOL_ARGUMENTS")
+    if "regimen_evidence" in value and type(value["regimen_evidence"]) is not bool:
         raise ProviderError("INVALID_SEARCH_TOOL_ARGUMENTS")
     if value.get("kind") not in KINDS:
         raise ProviderError("INVALID_SEARCH_TOOL_ARGUMENTS")
@@ -116,6 +120,8 @@ def validate(value):
     if not isinstance(setting, str) or setting not in SETTINGS:
         raise ProviderError("INVALID_SEARCH_TOOL_ARGUMENTS")
     result["care_setting"] = setting
+    if value.get("regimen_evidence") is True:
+        result["regimen_evidence"] = True
     return result
 
 
@@ -211,9 +217,11 @@ def dose_required(profile, question="", query=""):
 def for_question(profile, question):
     from .lexical import first_line_without_regimen
 
-    if first_line_without_regimen(question) and {"treatment", "drug_therapy"} & set(profile["objectives"]):
-        goals = [goal for goal in profile["objectives"] if goal not in {"dose", "renal_dose"}]
-        return {**profile, "objectives": goals, "regimen_requested": False}
+    if first_line_without_regimen(question) and (
+            {"treatment", "drug_therapy"} & set(profile["objectives"])
+            or profile.get("regimen_requested") or profile.get("regimen_evidence")):
+        goals = [goal for goal in profile["objectives"] if goal not in {"dose", "renal_dose"}] or ["treatment"]
+        return {**profile, "objectives": goals, "regimen_requested": False, "regimen_evidence": True}
     return profile
 
 

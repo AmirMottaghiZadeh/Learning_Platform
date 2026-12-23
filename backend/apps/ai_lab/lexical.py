@@ -176,8 +176,23 @@ def matching_constraints(text, context):
 
 def first_line_treatment(question):
     text = re.sub(r"[\u200c\u200d\u0640]", " ", question).replace("ي", "ی").replace("ك", "ک")
-    return bool(re.search(r"خط\s*(?:اول|۱|1)(?:ش|اش)?\s*درمان|(?:درمان|دارو(?:ی|های)?)\s*(?:انتخابی\s*)?(?:خط\s*)?(?:اولیه|اول|۱|1)(?:\s*(?:ش|اش))?\b"
-                          r"|\bfirst[- ‐‑–]+line\b", text, re.I))
+    return bool(re.search(
+        r"خط\s*(?:اول|۱|1)(?:ش|اش)?\s*(?:درمان|دارو)"
+        r"|(?:درمان(?:\s*دارویی)?|دارو\s*درمانی(?:\s*ها[یی])?|دارو(?:ی|های)?)"
+        r"\s*(?:انتخابی\s*)?(?:خط\s*)?(?:اولیه|اول|۱|1)(?:\s*(?:ش|اش))?(?=\b|$)"
+        r"|\bfirst[- ‐‑–]+line\b", text, re.I))
+
+
+def regimen_evidence(profile):
+    """Whether dose/regimen evidence should be gathered for this question.
+
+    Distinct from ``regimen_requested``: a first-line drug-therapy question
+    ("دارودرمانی اولیهٔ ...") must still fetch the starting regimen from the
+    source, yet a missing dose does not make the answer partial. The planner
+    profile carries that decision in ``regimen_evidence`` after for_question
+    strips the strict dosing objective.
+    """
+    return bool(profile and (profile.get("regimen_requested") or profile.get("regimen_evidence")))
 
 
 def initial_treatment_only(question):
@@ -238,7 +253,7 @@ def search_context(question, queries=(), *, lookup_kind="topic", audience="gener
     terms = tuple(dict.fromkeys(word for word in words if word not in STOP_WORDS))[:MAX_TERMS]
     specific_scope = re.search(r"موضعی|سیستمیک|شدید|خفیف|مقاوم|شکست|باردار|کلیوی|کلیه|حساسیت|آلرژی|topical|systemic|severe|mild|refractory|failure|pregnan|renal|allerg", question, re.I)
     broad = lookup_kind == "topic" and bool({"treatment", "drug_therapy"} & set(detected)) and not specific_scope
-    if question_profile and not question_profile["regimen_requested"]:
+    if question_profile and not regimen_evidence(question_profile):
         broad = False
     groups = [context_words(term) for term in (question_profile or {}).get("constraints", [])]
     # The planner may express the population in its query instead of a separate constraint.

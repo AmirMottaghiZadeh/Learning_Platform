@@ -12,7 +12,9 @@ class LexicalRankingTests(SimpleTestCase):
     def test_detects_first_line_with_or_without_an_explicit_regimen(self):
         for question in ["خط اول درمان چیست؟", "درمان خط اول بیماری", "داروی خط اول چیست؟",
                          "خط‌اول‌درمان چیست", "درمان اولیه چیست؟", "first-line treatment", "first line therapy",
-                         "آرتریت روماتویید درمان خط اولش چیه"]:
+                         "آرتریت روماتویید درمان خط اولش چیه",
+                         "دارودرمانی اولیهٔ افسردگی اساسی", "دارودرمانی اولیه افسردگی اساسی",
+                         "دارودرمانی خط اول افسردگی", "درمان دارویی اولیه افسردگی"]:
             with self.subTest(question=question):
                 context = lexical.search_context(question, ["example condition"])
                 self.assertTrue(context.first_line_regimen)
