@@ -687,3 +687,20 @@ flowchart TD
    python manage.py diagnose_smart_search --question "دارودرمانی اولیهٔ افسردگی اساسی چگونه انتخاب می‌شود؟" --full --json
    ```
    در JSON خروجی، بخش `searches` هر جست‌وجو شامل `scope`، `hierarchy` (از جمله `selected`) و `evidence_focus` است؛ انتظار می‌رود مقالهٔ مدیریتی اصلی در `scope.roots` و `hierarchy.selected` با بخش‌های درمانی/دوز و شواهد آن در پاسخ حاضر باشد و سقف‌های قدیمی (کاهش به ۸/۱۲ یا ۴ چانک در مقاله) دیده نشود.
+
+### ۱۶.۷ بازبینی پروفایل کامل env پروداکشن (آذر ۱۴۰۵)
+
+پروفایل کامل ارسالی مالک برای سرور پروداکشن با کد و `production.py` تطبیق داده شد؛ همهٔ کلیدها توسط settings، اسکریپت‌های کانتینر یا `gunicorn.conf.py` خوانده می‌شوند و شرط‌های `production.py` (hybrid tag-scoped، Redis مشترک برای `throttle`/`ai_lab`، غیرفعال‌بودن eager، وجود `REFERENCE_SEARCH_DATABASE_URL`) برقرارند.
+
+نکته‌های عملی این پروفایل:
+- `APP_SERVER=asgi` با `WEB_CONCURRENCY=2` و `WEB_THREADS_PER_WORKER=64` یعنی uvicorn با دو worker و `--limit-concurrency 128`؛ مقدارهای `GUNICORN_*` در این حالت خوانده نمی‌شوند و بی‌اثرند.
+- `DB_POOL_ENABLED=True` در env سراسری است، ولی استخر اتصال فقط مال لایهٔ وب است. برای جلوگیری از ساخت pool در هر فرزند prefork و پر شدن سقف clientهای Postgres، `container_runtime.py` برای `search-worker`/`platform-worker`/`otp-worker`/`beat` و `docker-start.sh` برای نقش‌های `ai-search-worker`/`otp-worker`/`ops-bot`/`db-watch` مقدار `DB_POOL_ENABLED=0` را تحمیل می‌کنند؛ `web-start.sh` برای وب ASGI خودش `1` می‌گذارد.
+- `AI_LAB_EXECUTOR=celery` و `AI_LAB_WORKER_CONCURRENCY=2` با `AI_LAB_MAX_CONCURRENT_SLOTS=2`/`AI_LAB_MAX_CONCURRENT_JOBS=2` هم‌خوان‌اند.
+- `AI_LAB_EMBEDDING_API_KEY` صریح است و بر `AI_LAB_EMBEDDING_USE_CHAT_KEY=True` مقدم می‌شود؛ هر دو روی یک base URL تنظیم شده‌اند.
+- `DB_CONN_MAX_AGE=0` با استخر اتصال سازگار است. `DB_POOL_MAX_SIZE=30` باید در کنار سقف clientهای Postgres و چند worker وب دیده شود.
+- `.env.example` با کلیدهای خوانده‌شده ولی مستندنشده تکمیل شد (`GUNICORN_*`، `DB_POOL_*`، `WEB_THREADS_PER_WORKER`، `APP_SERVER`، `CELERY_RUN_TASKS_IN_REQUEST`، `FLASHCARDS_API_ENABLED`، `SITE_DRUG_ATC_PREFIXES`، `UPTODATE_DB_DIR`/`LEXICOMP_DB_DIR`، `AI_LAB_EMBEDDING_CACHE_TTL_SECONDS`، `AI_LAB_EXECUTOR_THREADS`) و تکرار `OTP_WORKER_CONCURRENCY` حذف شد.
+- چون سرور SSH متصل نیست، اعمال روی سرور انجام نشده و مالک خودش env را در سرویس بک‌اند جای‌گذاری می‌کند. پس از ری‌استارت، تأیید بدون هزینه:
+  ```bash
+  python manage.py diagnose_smart_search --check-config --json
+  ```
+  و بررسی `/ready/` و `/health/` روی دامنهٔ `api.pharmenta.ir` (اگر health check داخلی رانفلر با هاست دیگری بیاید، باید در `ALLOWED_HOSTS` باشد).

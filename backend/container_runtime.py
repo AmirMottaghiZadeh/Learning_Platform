@@ -26,8 +26,11 @@ def commands(environ):
                            "--hostname", "search@%h", "--loglevel", "INFO"],
          # With the thread executor searches run in the web process; this worker
          # only builds indexes, so loading a ~111MB lexicon in it (and copying
-         # it into eight children) is pure memory cost.
-         {"AI_LAB_WORKER_WARMUP": "0" if environ.get("AI_LAB_EXECUTOR") == "thread" else "1"}),
+         # it into eight children) is pure memory cost. A global
+         # DB_POOL_ENABLED=True belongs to the web tier only: a prefork worker
+         # would create one pool per child against Postgres' client limit.
+         {"AI_LAB_WORKER_WARMUP": "0" if environ.get("AI_LAB_EXECUTOR") == "thread" else "1",
+          "DB_POOL_ENABLED": "0"}),
         # Keep password-reset email and support deliveries off the long search
         # queue when switching the platform from eager to real Celery execution.
         ("platform-worker", ["celery", "-A", "config", "worker", "-Q", "default,events,maintenance",
@@ -35,7 +38,7 @@ def commands(environ):
                              "--hostname", "platform@%h", "--loglevel", "INFO"],
          # This queue never runs a search: loading the search caches in its
          # child would only cost memory and startup time.
-         {"AI_LAB_WORKER_WARMUP": "0"}),
+         {"AI_LAB_WORKER_WARMUP": "0", "DB_POOL_ENABLED": "0"}),
         # Codes are short-lived and every send blocks on the provider, so this
         # one runs threads instead of processes: many sends in flight, one
         # copy of Django. Without it a deployment would queue codes and never
@@ -47,14 +50,14 @@ def commands(environ):
          # Forty threads must not hold forty idle Postgres sockets: a send is a
          # provider call, and the few short queries around it can connect and
          # release each time.
-         {"DB_CONN_MAX_AGE": "0"}),
+         {"DB_CONN_MAX_AGE": "0", "DB_POOL_ENABLED": "0"}),
         # ai_lab.promote_queue is the safety net for a slot freed by a crashed
         # worker or an expired lease. Without a beat process the schedule in
         # config/celery.py never runs and a queued search waits for the next
         # request instead of the next five seconds.
         ("beat", ["celery", "-A", "config", "beat", "--loglevel", "INFO",
                   "--schedule", environ.get("CELERY_BEAT_SCHEDULE_FILE", "/tmp/celerybeat-schedule")],
-         {"AI_LAB_WORKER_WARMUP": "0"}),
+         {"AI_LAB_WORKER_WARMUP": "0", "DB_POOL_ENABLED": "0"}),
     ]
 
 

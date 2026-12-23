@@ -116,6 +116,16 @@ while True: time.sleep(.02)
         # The threaded sender must not pin one Postgres connection per thread.
         self.assertEqual(otp[2]["DB_CONN_MAX_AGE"],"0")
 
+    def test_worker_processes_never_use_the_web_connection_pool(self):
+        entries = container_runtime.commands({"AI_LAB_WORKER_CONCURRENCY": "2",
+                                              "DB_POOL_ENABLED": "True"})
+        by_name = {entry[0]: entry for entry in entries}
+        # The web child runs web-start.sh, which enables the pool itself.
+        self.assertIsNone(by_name["web"][2] if len(by_name["web"]) > 2 else None)
+        for name in ("search-worker", "platform-worker", "otp-worker", "beat"):
+            with self.subTest(worker=name):
+                self.assertEqual(by_name[name][2]["DB_POOL_ENABLED"], "0")
+
     def test_a_beat_process_drains_the_queue_when_no_request_arrives(self):
         commands = {entry[0]: entry for entry in container_runtime.commands(
             {"AI_LAB_WORKER_CONCURRENCY": "1", "CELERY_BEAT_SCHEDULE_FILE": "/tmp/test-beat"})}

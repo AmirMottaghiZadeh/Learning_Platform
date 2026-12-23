@@ -36,6 +36,9 @@ case "${SERVICE_ROLE:-web}" in
     ai-search-worker)
         concurrency="${AI_LAB_WORKER_CONCURRENCY:-2}"
         validate_concurrency
+        # The shared connection pool belongs to the web tier; a prefork worker
+        # would pool per child against Postgres' client limit.
+        export DB_POOL_ENABLED=0
         echo "[docker-start] starting dedicated ai_search worker; concurrency=$concurrency"
         exec celery -A config worker -Q ai_search -c "$concurrency" \
             --prefetch-multiplier 1 --loglevel INFO
@@ -47,15 +50,18 @@ case "${SERVICE_ROLE:-web}" in
         concurrency="${OTP_WORKER_CONCURRENCY:-40}"
         # Forty threads must not hold forty idle Postgres sockets.
         export DB_CONN_MAX_AGE=0
+        export DB_POOL_ENABLED=0
         echo "[docker-start] starting OTP sender; threads=$concurrency"
         exec celery -A config worker -Q otp --pool=threads -c "$concurrency" \
             --prefetch-multiplier 1 --hostname otp@%h --loglevel INFO
         ;;
     ops-bot)
+        export DB_POOL_ENABLED=0
         echo "[docker-start] starting ops command bot"
         exec python manage.py ops_bot
         ;;
     db-watch)
+        export DB_POOL_ENABLED=0
         interval="${DB_WATCH_INTERVAL_SECONDS:-300}"
         # A scheduler (Runflare cron) starts this container again on every
         # tick. Looping here would leave one immortal watcher -- and one

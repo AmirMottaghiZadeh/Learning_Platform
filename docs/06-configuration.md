@@ -201,9 +201,14 @@
 | متغیر | پیش‌فرض | رانفلر | کار |
 |---|---|---|---|
 | `PORT` | `8000` | معمولاً رانفلر می‌گذارد | درگاه گوش دادن (`docker-start.sh`) |
+| `APP_SERVER` | `asgi` | `asgi` | `asgi` = uvicorn با `WEB_CONCURRENCY` و `WEB_THREADS_PER_WORKER`؛ مقدار دیگر = Gunicorn با `GUNICORN_*` |
 | `WEB_CONCURRENCY` | `max(2, 2×CPU+1)` | پیشنهاد: صریح، مثلاً `3` | تعداد worker. در کانتینر، تعداد CPU میزبان دیده می‌شود نه سهم کانتینر، پس بدون این متغیر ممکن است worker زیادی ساخته شود |
-| `GUNICORN_THREADS` | `2` | — | |
-| `GUNICORN_TIMEOUT` / `GUNICORN_GRACEFUL_TIMEOUT` | `60` / `30` | — | ثانیه |
+| `WEB_THREADS_PER_WORKER` | `8` | — | فقط ASGI: سقف هم‌زمانی هر worker (`WEB_CONCURRENCY × WEB_THREADS_PER_WORKER`) |
+| `DB_CONN_MAX_AGE` | `0` | `0` | عمر اتصال پایدار؛ با pool باید `0` بماند |
+| `DB_POOL_ENABLED` | `False` (وب ASGI خودش `1` می‌کند) | `True` | استخر اتصال مشترک فقط برای لایهٔ وب؛ `container_runtime.py` و `docker-start.sh` آن را برای همهٔ ورکرها و فرمان‌های غیروب روی `0` می‌گذارند |
+| `DB_POOL_MIN_SIZE` / `DB_POOL_MAX_SIZE` / `DB_POOL_TIMEOUT` | `1` / `10` / `10` | — | حداقل/حداکثر اتصال هر pool و مهلت گرفتن اتصال (ثانیه) |
+| `GUNICORN_THREADS` | `2` | — | فقط حالت Gunicorn؛ در `APP_SERVER=asgi` استفاده نمی‌شود |
+| `GUNICORN_TIMEOUT` / `GUNICORN_GRACEFUL_TIMEOUT` | `60` / `30` | — | ثانیه؛ فقط حالت Gunicorn |
 | `GUNICORN_KEEPALIVE` | `5` | — | |
 | `GUNICORN_LOG_LEVEL` | `info` | — | |
 | `GUNICORN_BIND` | `0.0.0.0:8000` | — | `docker-start.sh` با `--bind` بر آن مقدم است |
@@ -256,7 +261,9 @@
 | `AI_LAB_FRONTEND_BUNDLE_SHA256` | خالی؛ SHA-256 فایل اصلی JS اندازه‌گیری‌شده؛ برای تطبیق build در سرور فاقد export وب؛ [سند ۳۱](31-smart-search-release-evaluation.fa.md) |
 | `AI_LAB_BASE_URL` | `https://api.gapgpt.app/v1`؛ آدرس پایهٔ قابل تغییر برای ارائه‌دهندهٔ سازگار با Chat Completions، شامل پیشوند مسیر/نسخه؛ فقط HTTPS؛ سرور `/chat/completions` را اضافه می‌کند |
 | `AI_LAB_TIMEOUT_SECONDS` | `90`؛ سقف هر فراخوانی مدل |
-| `AI_LAB_TOTAL_TIMEOUT_SECONDS` | `18`؛ بودجهٔ کل worker شامل انتظار صف؛ deadline تمام مراحل و retryها مشترک است |
+| `AI_LAB_TOTAL_TIMEOUT_SECONDS` | `120`؛ بودجهٔ کل worker شامل انتظار صف؛ deadline تمام مراحل و retryها مشترک است |
+| `AI_LAB_EXECUTOR_THREADS` | `0`؛ اندازهٔ thread pool در `AI_LAB_EXECUTOR=thread`؛ `0` یعنی از ظرفیت اسلات/job محاسبه شود |
+| `AI_LAB_EMBEDDING_CACHE_TTL_SECONDS` | `3600`؛ مدت نگه‌داشتن نتیجهٔ embedding در کش مشترک (ثانیه) |
 | `AI_LAB_MIN_CALL_BUDGET_SECONDS` | `1`؛ حداقل زمان باقی‌مانده برای آغاز درخواست مدل بعدی |
 | `AI_LAB_MAX_PROVIDER_REQUESTS` | `12`؛ سقف درخواست واقعی provider در یک اجرای کامل، شامل سؤال‌های چندبخشی و retry |
 | `AI_LAB_HTTP_POOL_ENABLED` | `True`؛ اتصال HTTPS پایدار در هر thread؛ با proxy صریح مسیر قدیمی حفظ می‌شود |
