@@ -4626,7 +4626,8 @@ her2 مثبت|اچ ای آر ۲ مثبت|هر۲ مثبت,her2 positive,condition
 مرحله‌بندی سرطان مثانه|تعیین مرحله تهاجم و گسترش تومور مثانه|استیجینگ سرطان مثانه,bladder cancer staging,test,proposed,oncology
 گرانولوم کلسیفیه در ریه|لکه آهکی‌شده قدیمی در عکس ریه|جوشگاه کلسیمی خوش‌خیم عفونت قدیمی ریه,calcified granuloma lung,condition,proposed,pulmonology
 اطلاعات بیمار درباره ضربه مغزی خفیف|راهنمای بیمار برای کانکاشن|مراقبت‌های خانگی پس از ضربه به سر,concussion patient info,condition,proposed,neurology
-تشنج‌های کانونی|صرع فوکال|تشنج با منشا یک نقطه مشخص از مغز,focal seizures,condition,proposed,neurology
+تشنج‌های کانونی|تشنج فوکال|تشنج‌های فوکال|تشنج کانونی|تشنج‌های کانونی|صرع فوکال|صرع کانونی|تشنج موضعی|تشنج با منشا یک نقطه مشخص از مغز,focal seizures,condition,proposed,neurology
+تشنج فوکال|تشنج کانونی|صرع فوکال|صرع کانونی,focal seizure,condition,proposed,neurology
 واژینیت عودکننده|التهاب و عفونت مکرر واژن|ترشحات و سوزش تکرارشونده واژینال,recurrent vaginitis,condition,proposed,obgyn
 سوراخ مادرزادی جلوی گوش|سینوس پری‌اوریکولار|فرورفتگی کوچک و مادرزادی کنار لاله گوش,preauricular pit,condition,proposed,ent
 بیماری پریونی|بیماری‌های تخریب‌کننده مغز ناشی از پروتئین غیرطبیعی پریون|آنسفالوپاتی اسفنجی شکل مانند کروتسفلد جاکوب,prion disease,condition,proposed,neurology

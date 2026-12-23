@@ -147,6 +147,40 @@ def article_title_catalog(source_generation):
                  ).values_list("source_id", "title"))
 
 
+def title_condition_candidates(source_generation, conditions=(), terms=(), *,
+                               limit=40, min_ratio=0.5):
+    """``(source_id, title)`` rows whose titles match conditions/terms by stems.
+
+    Replaces raw ``title__icontains`` filters: plural/singular and word-order
+    differences ("focal seizures" vs "Seizures and epilepsy in adults:
+    Treatment") still match, while a condition written in a different form is
+    not silently missed. Ordered by full condition match, stem overlap ratio,
+    term overlap, shorter title and source id.
+    """
+    clean_conditions = [str(cond).strip() for cond in conditions if str(cond).strip()]
+    condition_groups = []
+    for cond in clean_conditions:
+        group = {_title_stem(token) for token in lexical.tokens(cond)
+                 if token not in lexical.STOP_WORDS and not token.isdigit()}
+        if group:
+            condition_groups.append(group)
+    term_stems = {_title_stem(token) for token in terms
+                  if token and token not in lexical.STOP_WORDS}
+    if not clean_conditions and not term_stems:
+        return []
+    scored = []
+    for source_id, title, title_stems in article_title_catalog(source_generation):
+        strong = sum(1 for cond in clean_conditions if regimens.condition_matches(cond, title))
+        ratio = max((len(group & title_stems) / len(group) for group in condition_groups), default=0.0)
+        term_overlap = len(term_stems & title_stems)
+        if strong == 0 and ratio < min_ratio and term_overlap == 0:
+            continue
+        scored.append((-strong, -ratio, -term_overlap, len(title), source_id, title))
+    scored.sort()
+    rows = [(source_id, title) for *_, source_id, title in scored]
+    return rows[:limit] if limit else rows
+
+
 def inherit_subtree_scores(passages, subtree_ids, passage_vector_scores, *, article_scores=None):
     """Give hierarchy-loaded subtree paragraphs an inherited similarity score.
 
@@ -291,13 +325,17 @@ class HybridRetriever:
                 and not any(lexical.therapy_title_fit(row.title, context) == 1 for row in rows)):
             conditions = [c["name"] for c in profile["conditions"] if c["status"] == "reported"]
             if conditions:
-                title_filter = reduce(operator.or_, (Q(title__icontains=name) for name in conditions))
-                extra = ReferenceArticle.objects.filter(title_filter,
-                    generation_id=self.generation.source_generation, is_directory=False
-                ).only("source_id", "title", "content_hash", "related_topics", "is_directory",
-                       "generation_id").order_by(Length("title"), "source_id")[:40]
                 existing = {row.source_id for row in rows}
-                rows.extend(row for row in extra if row.source_id not in existing)
+                matched = [source_id for source_id, _ in title_condition_candidates(
+                    self.generation.source_generation, conditions=conditions, limit=40)]
+                missing = [source_id for source_id in matched if source_id not in existing]
+                if missing:
+                    extra = ReferenceArticle.objects.filter(
+                        source_id__in=missing, generation_id=self.generation.source_generation,
+                        is_directory=False,
+                    ).only("source_id", "title", "content_hash", "related_topics", "is_directory",
+                           "generation_id")
+                    rows.extend(extra)
         rows.sort(key=rank)
         # Do not fill the scope with unrelated articles merely because the
         # candidate list was long: one wrong drug monograph (tetracycline for
@@ -436,10 +474,8 @@ class HybridRetriever:
         conditions = [row["name"] for row in (profile or {}).get("conditions", ())
                       if row.get("status") != "excluded"]
         if conditions:
-            title_filter = reduce(operator.or_, (Q(title__icontains=name) for name in conditions))
-            result.extend(ReferenceArticle.objects.filter(title_filter,
-                generation_id=self.generation.source_generation, is_directory=False
-            ).order_by(Length("title"), "source_id").values_list("source_id", flat=True)[:40])
+            result.extend(source_id for source_id, _ in title_condition_candidates(
+                self.generation.source_generation, conditions=conditions, limit=40))
         return list(dict.fromkeys(result))
 
     def article_candidates(self, query, *, audience="general", intent="general", lookup_kind="topic",
@@ -531,14 +567,16 @@ class HybridRetriever:
                 condition_terms.extend(word for word in lexical.tokens(name) if len(word) >= 4
                                        and word not in lexical.STOP_WORDS)
             if context_canon and condition_terms:
-                context_filter = reduce(operator.or_, (
-                    Q(title__icontains=alias) for canonical in context_canon
-                    for alias in lexical.CONTEXT_SYNONYMS.get(canonical, ())), Q(pk__in=[]))
-                condition_filter = reduce(operator.or_, (
-                    Q(title__icontains=word) for word in list(dict.fromkeys(condition_terms))[:4]), Q(pk__in=[]))
-                extra = list(ReferenceArticle.objects.filter(
-                    context_filter & condition_filter, generation_id=self.generation.source_generation,
-                    is_directory=False).values_list("source_id", flat=True)[:30])
+                conditions_raw = [
+                    row.get("name", "") if isinstance(row, dict) else str(row)
+                    for row in profile.get("conditions", ())
+                    if not (isinstance(row, dict) and row.get("status") == "excluded")
+                ]
+                extra = [
+                    source_id for source_id, title in title_condition_candidates(
+                        self.generation.source_generation, conditions=conditions_raw, limit=None)
+                    if context_canon <= lexical.context_words(title)
+                ][:30]
                 if extra:
                     catalog = list(dict.fromkeys([*extra, *catalog]))
         # No exact alias is still a fallback scope, even when the global
@@ -553,10 +591,8 @@ class HybridRetriever:
             # Cheap title metadata first. Never OR/rank the complete paragraph corpus.
             terms = concept_terms(query, intent)
             terms = sorted(set(terms), key=lambda word: -len(word))[:4]
-            title_filter = reduce(operator.or_, [Q(title__icontains=word) for word in terms], Q(pk__in=[]))
-            identifiers = list(ReferenceArticle.objects.filter(title_filter,
-                generation_id=self.generation.source_generation, is_directory=False)
-                .values_list("source_id", flat=True)[:120])
+            identifiers = [source_id for source_id, _ in title_condition_candidates(
+                self.generation.source_generation, terms=terms, limit=120)]
             roots = self._choose_roots(identifiers, query, audience, lookup_kind, intent, profile,
                                        limit=settings.AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES,
                                        preferred=preferred)
@@ -670,6 +706,11 @@ class HybridRetriever:
                     else (-len(row.alias.split()), start, -row.weight, row.alias))
         match = min(matches, key=score)
         suffix = {"pediatric":" children", "adult":" adult", "patient":" patient education"}.get(audience, "")
+        # Every matching concept contributes its topic list, not just the single
+        # best alias: one alias ("focal seizures") can point at a monograph or a
+        # narrow complication article, while a broader matching concept/monograph
+        # carries the general management chapter. Order keeps the best alias
+        # first and entity matches next; the union is bounded.
         chosen = []
         if question_profile:
             for group in entity_phrases:
@@ -677,7 +718,8 @@ class HybridRetriever:
                 if candidates:
                     chosen.append(min(candidates,key=lambda row:(-len(row.alias.split()),-row.weight,row.alias)))
         chosen.append(match)
-        selected = list({row.concept.source_id:row for row in chosen}.values())[:4]
+        chosen.extend(sorted(matches, key=score)[:12])
+        selected = list({row.concept.source_id:row for row in chosen}.values())[:8]
         catalogs = [SearchCatalog([], {row.concept.source_id:row.concept.topic_lists}).hits(
             row.concept.source_id,query+suffix) for row in selected]
         self._catalog_groups = [group for group in catalogs if group]
@@ -1009,10 +1051,8 @@ class HybridRetriever:
         if not identifiers:
             terms = concept_terms(query, intent)[:4]
             if terms:
-                title_filter = reduce(operator.or_, (Q(title__icontains=word) for word in terms), Q(pk__in=[]))
-                identifiers = list(ReferenceArticle.objects.filter(
-                    title_filter, generation_id=self.generation.source_generation, is_directory=False
-                ).values_list("source_id", flat=True)[:120])
+                identifiers = [source_id for source_id, _ in title_condition_candidates(
+                    self.generation.source_generation, terms=terms, limit=120)]
         roots = self._choose_roots(identifiers, query, audience, lookup_kind, intent, question_profile,
                                    limit=settings.AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES) if identifiers else []
         if not roots:

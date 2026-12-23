@@ -14,7 +14,8 @@ from apps.ai_lab import lexical, question_profile as profiles
 from apps.ai_lab.models import (
     ReferenceArticle, ReferenceGeneration, ReferenceParagraph, ReferenceSection, ReferenceSource,
 )
-from . import hierarchy, regimens
+from . import hierarchy, regimens, retrieval
+from .models import RetrievalGeneration, SearchAlias, SearchConcept
 
 
 def _section(pk, heading, path=None, *, ordinal=None, parent_id=None, hierarchy_known=True):
@@ -307,3 +308,78 @@ class P1SubtreeGuaranteeAndCapTests(_SubtreeFixture):
             per_article[item["article_id"]] = per_article.get(item["article_id"], 0) + 1
         self.assertTrue(per_article)
         self.assertLessEqual(max(per_article.values()), 6)
+
+
+class P1TitleTokenMatchTests(_SubtreeFixture):
+    def setUp(self):
+        # The title catalog is cached per generation id; clear it between tests
+        # because each test writes its own articles into the shared generation.
+        retrieval.article_title_catalog.cache_clear()
+
+    def test_condition_title_match_handles_plural_and_word_order_without_icontains(self):
+        self._article("4401", "Seizures and epilepsy in adults: Treatment", ["Treatment"])
+        self._article("4402", "Seizures in patients with primary and metastatic brain tumors: Treatment", ["Treatment"])
+        self._article("4403", "Hypertension in adults: Treatment", ["Treatment"])
+        matched = [source_id for source_id, _ in retrieval.title_condition_candidates(
+            self.generation.pk, conditions=["focal seizures"], limit=10)]
+        self.assertIn("4401", matched)
+        self.assertIn("4402", matched)
+        self.assertNotIn("4403", matched)
+
+    def test_term_title_match_is_stem_based(self):
+        self._article("4404", "Seizures: Treatment", ["Treatment"])
+        self._article("4405", "Migraine: Treatment", ["Treatment"])
+        matched = [source_id for source_id, _ in retrieval.title_condition_candidates(
+            self.generation.pk, terms=["seizure"], limit=10)]
+        self.assertIn("4404", matched)
+        self.assertNotIn("4405", matched)
+
+
+class P1CatalogConceptUnionTests(TestCase):
+    databases = "__all__"
+
+    def setUp(self):
+        self.generation = RetrievalGeneration.objects.create(
+            source_identity="p1-catalog", source_revision="r1",
+            source_generation="00000000-0000-0000-0000-000000000001",
+            chunker_version="v1", expected_articles=2,
+        )
+        narrow = SearchConcept.objects.create(
+            generation=self.generation, source_id="narrow",
+            topic_lists=["4101", "", "", "", ""],
+        )
+        broad = SearchConcept.objects.create(
+            generation=self.generation, source_id="broad",
+            topic_lists=["4102,4103", "", "", "", ""],
+        )
+        SearchAlias.objects.create(
+            generation=self.generation, concept=narrow, alias="focal seizure", weight=100,
+        )
+        SearchAlias.objects.create(
+            generation=self.generation, concept=broad, alias="focal seizure treatment", weight=100,
+        )
+        self.retriever = object.__new__(retrieval.HybridRetriever)
+        self.retriever.generation = self.generation
+        self.retriever.permitted = lambda identifier: True
+
+    def test_catalog_ids_unions_topic_lists_of_all_matching_concepts(self):
+        identifiers = self.retriever.catalog_ids(
+            "focal seizure treatment", "general", intent="drug_therapy",
+        )
+        self.assertIn("4101", identifiers)
+        self.assertIn("4102", identifiers)
+        self.assertIn("4103", identifiers)
+        self.assertEqual(len(self.retriever._catalog_groups), 2)
+
+    def test_focal_seizure_persian_synonyms_are_in_lexicon_csv(self):
+        from apps.uptodate.search_concepts import LEXICON_DIR
+        import csv
+        with open(LEXICON_DIR / "concepts_fa.csv", encoding="utf-8") as handle:
+            rows = list(csv.DictReader(handle))
+        focal_forms = {
+            form.strip()
+            for row in rows if row["en"] in {"focal seizures", "focal seizure"}
+            for form in row["fa"].split("|")
+        }
+        for form in ("تشنج فوکال", "تشنج کانونی", "صرع کانونی", "صرع فوکال", "تشنج موضعی"):
+            self.assertIn(form, focal_forms)
