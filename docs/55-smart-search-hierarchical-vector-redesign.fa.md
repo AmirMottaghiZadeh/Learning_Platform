@@ -504,3 +504,88 @@ flowchart TD
 2. **بدون تغییر API یا اسکیمای پاسخ:** خروجی سرویس فقط audit داخلی (`per_article_threshold`) و تنظیم جدید دارد؛ فرانت‌اند نیازی به تغییر ندارد.
 3. **خارج از محدودهٔ P0 (باقی‌مانده):** اصلاحات مربوط به envهای قدیمی پروداکشن (مثل `TOP_K`/`CANDIDATES`/`MAX_CHUNKS_PER_ARTICLE`)، سیاست‌های P1/P2، و رفع خرابی‌های محیطی نامرتبط بالا در این کامیت انجام نشده‌اند.
 4. **پیشنهاد راستی‌آزمایی روی سرور:** پس از دیپلوی، اجرای `diagnose_smart_search` روی سؤال‌های تشنج فوکال و افسردگی ماژور و بررسی audit سلسله‌مراتب (تعداد مقاله‌های ورودی ≤ ۴۸ و انتخاب زیردرخت از مقالهٔ درمانی) و `focus.mode=vector` با `per_article_threshold=true` توصیه می‌شود.
+
+## ۱۵. گزارش کامل اصلاحات P1 (اجراشده مرحله‌به‌مرحله — ۲۰۲۶-۱۲-۲۳)
+
+### ۱۵.۱ هدف و دامنه
+
+پس از تکمیل P0 در بخش ۱۴، پنج مورد P1 باقی‌مانده که مستقیماً روی دو مثال واقعی گزارش‌شده (دارودرمانی تشنج فوکال و دارودرمانی اولیهٔ افسردگی ماژور) اثر داشتند به‌ترتیب اجرا و هرکدام مستقل تست و کامیت شدند: تعمیم regexهای بخش درمانی و جریمهٔ ساختاری qualifier بیماری، تقویت وزن امتیاز مقاله و سقف‌های زیردرخت با تضمین حداقل یک زیردرخت برای مقالهٔ برتر، اتحاد topic listهای همهٔ مفاهیم کاتالوگ و تطبیق عنوان مقاله با stem/token، آگاه‌سازی `article_candidates` از پروفایل/نیت/مخاطب تحلیل فارسی و تبدیل `preferred` به tiebreak ملایم، و مصرف واقعی شرط اصلی (primary) و تعدیل‌کننده‌ها (modifiers) در انتخاب ریشه، بخش و پاراگراف. هیچ‌کدام از این تغییرات اسکیمای API یا پاسخ را عوض نمی‌کنند و رفتار P0 و تست‌های قبلی حفظ شده است.
+
+| مورد | موضوع P1 | کامیت |
+|---|---|---|
+| P1-1 | تعمیم regexهای سلسله‌مراتب (درمان اولیه/خط اول/انتخاب/مونوتراپی/داروهای تشنج و ضدافسردگی) و تشخیص ساختاری qualifier بیماری | `555eb6f` |
+| P1-2 | افزایش `ARTICLE_SCORE_WEIGHT` و سقف‌های زیردرخت + تضمین یک زیردرخت برای مقالهٔ برتر | `52a8709` |
+| P1-3 | اتحاد topic listهای تمام مفاهیم هم‌تطبیق کاتالوگ و تطبیق عنوان مقاله با stem (جمع/ترتیب واژه/مترادف فارسی) | `ee9a0eb` |
+| P1-4 | ساخت پروفایل/نیت/مخاطب اولیه از تحلیل قطعی فارسی برای `article_candidates` و ملایم‌کردن اولویت مطلق `preferred` | `a9eeb87` |
+| P1-5 | مصرف واقعی شرط اصلی و تعدیل‌کننده‌ها در انتخاب ریشه، امتیاز بخش و ترتیب پاراگراف‌ها (برای هر تعداد شرط و شامل تیتر بخش‌ها) | `a9eeb87` |
+
+### ۱۵.۲ شرح دقیق تغییرات به‌ازای هر مورد
+
+#### P1-1 — تعمیم regexهای درمان و جریمهٔ ساختاری qualifier (`555eb6f`)
+
+| فایل | تغییر |
+|---|---|
+| `backend/apps/ai_retrieval/hierarchy.py` | (۱) `DOSING_SECTION`، `DOSING_HIGH_PRIORITY` و `PRIMARY_THERAPY_TITLE` تعمیم یافتند تا عبارت‌های رایج درمانی مثل `Initial therapy`، `First-line therapy`، `Choosing initial`، `Selection`، `Monotherapy`، `Antiseizure medications`، `Antiepileptic drugs`، `Antidepressant therapy`، `SSRI selection` و `SNRI therapy` را پوشش دهند؛ پیش‌تر regexها عمدتاً diabetes/insulin-centric بودند و بخش‌های درمانی مثال افسردگی ماژور و تشنج فوکال امتیاز لازم را نمی‌گرفتند. (۲) تشخیص qualifier بیماری از فهرست سندرم‌های دیابت‌محور جدا شد و ساختاری شد: `DISEASE_TERM`، `PATIENT_QUALIFIER`/`WITH_QUALIFIER`، `_unrequested_disease_stems` و `unrequested_qualifier_penalty` هر بیماری اضافه‌شده‌ای که در سؤال/پروفایل درخواست نشده باشد (مثل brain tumors در عنوان `Focal seizures in patients with brain tumors`) را جریمه می‌کنند و اگر qualifier واقعاً درخواست شده باشد جریمه صفر است. (۳) `score_article_sections` امتیاز تطبیق شرط روی مسیر بخش (`condition_matches` + امتیاز نسبی هم‌پوشانی stem) و جریمهٔ `unrequested_qualifier_penalty` را اعمال می‌کند. |
+| `backend/apps/ai_retrieval/test_p1_fixes.py` | تست‌های `P1GeneralizedRegexAndQualifierTests` برای regexهای درمانی تعمیم‌یافته، جریمهٔ qualifier نامرتبط/درخواست‌شده، برتری مقالهٔ اصلی focal seizures بر مقالهٔ qualifier و امتیاز بخش شرط‌دار اضافه شد. |
+
+#### P1-2 — وزن امتیاز مقاله، سقف‌های زیردرخت و تضمین مقالهٔ برتر (`52a8709`)
+
+| فایل | تغییر |
+|---|---|
+| `backend/apps/ai_retrieval/hierarchy.py` | (۱) ثابت `ARTICLE_SCORE_WEIGHT` به `0.60` افزایش یافت تا امتیاز عنوان مقالهٔ درست در امتیاز زیردرخت وزن کافی داشته باشد و بخش‌های خنثیِ مقالهٔ qualifier بر مقالهٔ اصلی غالب نشوند. (۲) `SUBTREE_FLOOR_RATIO` به `0.30` و `SUBTREE_FLOOR_MIN` به `3.0` تنظیم شدند تا زیردرخت‌های واقعاً درمانی زیر آستانهٔ نسبی حذف نشوند. (۳) سقف‌های پیش‌فرض `select_section_subtrees` به `max_subtrees_per_article=6` و `max_total_subtrees=24` افزایش یافتند. (۴) تضمین یک زیردرخت برای هر یک از مقاله‌های برتر (تا نصف سقف کل) اضافه شد تا اگر مقالهٔ برتر زیر آستانهٔ کلی افتاد، نمایندهٔ خود را از دست ندهد و یک مقالهٔ qualifier تمام ظرفیت را نگیرد. |
+| `backend/apps/ai_retrieval/test_p1_fixes.py` | تست‌های `P1ArticleScoreWeightTests` و `P1SubtreeGuaranteeAndCapTests` برای سهم `ARTICLE_SCORE_WEIGHT`، سقف‌های پیش‌فرض و حفظ یک زیردرخت برای مقالهٔ برتر اضافه شد. |
+
+#### P1-3 — اتحاد کاتالوگ مفاهیم و تطبیق stemی عنوان (`ee9a0eb`)
+
+| فایل | تغییر |
+|---|---|
+| `backend/apps/ai_retrieval/retrieval.py` | (۱) `catalog_ids` به‌جای انتخاب فقط یک alias برتر، topic listهای همهٔ مفاهیم هم‌تطبیق (هم‌زمان با حفظ ترتیب بهترین alias و تطبیق entityهای پروفایل) را به‌صورت اتحاد برمی‌گرداند؛ مثلاً alias باریک `focal seizure` ممکن است به مقالهٔ مونوگراف/عارضه اشاره کند در حالی که مفهوم عام‌تر فصل مدیریت کلی را در topic list دارد. (۲) `title_condition_candidates`/`article_title_catalog` تطبیق عنوان را به‌جای `icontains` به تطبیق token/stem تبدیل کردند تا جمع/مفرد و ترتیب واژه (`Seizures` برای `focal seizures`) را پوشش دهند و در عین حال از تطبیق‌های نادرست جلوگیری شود. (۳) عبارت‌های entity از `question_profile` هم به فهرست کاندیدهای عنوان اضافه می‌شوند. |
+| `backend/apps/uptodate/search_lexicon/concepts_fa.csv` | مترادف‌های فارسی focal seizure (`تشنج فوکال`، `تشنج کانونی`، `صرع کانونی`، `صرع فوکال`، `تشنج موضعی`) افزوده شد تا سؤال فارسی از همان ابتدا به مفهوم انگلیسی درست نگاشت شود. |
+| `backend/apps/ai_retrieval/test_p1_fixes.py` | تست‌های `P1CatalogConceptUnionTests` و `P1TitleTokenMatchTests` برای اتحاد چند مفهوم کاتالوگ، تطبیق stemی جمع/ترتیب واژه و وجود مترادف‌های فارسی اضافه شد. |
+
+#### P1-4 — کاندیدهای آگاه از پروفایل تحلیل فارسی و اولویت ملایم `preferred` (`a9eeb87`)
+
+| فایل | تغییر |
+|---|---|
+| `backend/apps/ai_lab/persian.py` | `analysis_profile(analysis)` و `analysis_audience(analysis)` اضافه شدند. `analysis_profile` از خروجی قطعی `analyze` یک پروفایل سبک برای بازیابی اولیه می‌سازد: `subjects` با نوع condition/symptom به `conditions` (status=`reported`) و نوع drug به `medications`، `contexts` و `population` به `constraints` (حداکثر ۶ مورد)، `intents` شناخته‌شده به `objectives` (حداکثر ۴ مورد)، `kind` مناسب (`drug_question`/`drug_disease`/`disease_question`)، `focus` از query و `regimen_requested` بر اساس اهداف درمانی/دوز. `analysis_audience` جمعیت را به enum `pediatric`/`adult`/`general` نگاشت می‌کند. اگر تحلیل در دسترس نباشد `None` برمی‌گردد. |
+| `backend/apps/ai_lab/hybrid_agent.py` | در `_answer_agent_loop` فراخوانی `retriever.article_candidates` پیش‌تر فقط `query` و `limit` می‌فرستاد و کاندیدها کور از پروفایل بودند. اکنون `query` تحلیل، `audience` از `analysis_audience`، `intent` از اولین objective پروفایل، `lookup_kind` (`drug` فقط برای `drug_question` وگرنه `topic`) و `profile` از `analysis_profile` به `article_candidates` پاس می‌شوند؛ پروفایل معتبر planner همچنان در اولین جست‌وجو جایگزین این پروفایل اولیه می‌شود. |
+| `backend/apps/ai_retrieval/retrieval.py` | در `_choose_roots` شرط `article.source_id not in preferred` از ابتدای کلید رتبه‌بندی به tiebreak بعد از سیگنال‌های تطبیق شرط/context/اصلی منتقل شد؛ دیگر انتخاب قبلی planner نمی‌تواند مقاله‌ای با عنوان نامرتبط را بالاتر از مقاله‌ای که شرط و context سؤال را در عنوان دارد بنشاند. `article_candidates` نیز این پروفایل/مخاطب/نیت را به `catalog_ids`، `article_shortlist` و `_choose_roots` عبور می‌دهد. |
+| `backend/apps/ai_retrieval/hierarchy.py` | در `rank_articles` نیز `preferred` از قبل از امتیاز به بعد از امتیاز منتقل شد تا فقط بین عنوان‌های هم‌امتیاز/نزدیک tiebreak باشد، نه جایگزین امتیاز محتوای عنوان. |
+| `backend/apps/ai_retrieval/test_p1_fixes.py` | تست‌های `P1ProfileAwareCandidateTests` (نگاشت subjects/contexts/population/objectives، تشخیص drug_question، نبود تحلیل، و پاس‌شدن profile/intent/audience/lookup_kind/limit در حلقهٔ agent با mock)، تست‌های `P1RootRankingTests` برای برتری شرط+context بر `preferred` و برد `preferred` در تساوی، تست عبور آرگومان‌ها در `article_candidates` و تست tiebreak بودن `preferred` در `rank_articles` اضافه شد. |
+
+#### P1-5 — مصرف واقعی شرط اصلی و تعدیل‌کننده در ریشه، بخش و پاراگراف (`a9eeb87`)
+
+| فایل | تغییر |
+|---|---|
+| `backend/apps/ai_retrieval/evidence.py` | `primary_condition_stems(profile)` اضافه شد که stemهای هستهٔ اولین شرط فعال را برمی‌گرداند؛ `modifier_condition_stems(profile)` (قبلاً تعریف‌شده ولی بی‌استفاده) اکنون در ریشه/بخش مصرف می‌شود و `joint_condition_stems` مطابق رفتار Phase 3 به برگرداندن `[]` ادامه می‌دهد تا تست سازگاری قبلی حفظ شود. |
+| `backend/apps/ai_retrieval/retrieval.py` | در `_choose_roots` تطبیق شرط اصلی به سیگنال‌های رتبه‌بندی ریشه‌ها (پس از context_match و پیش از جریمهٔ qualifier/هم‌پوشانی) اضافه شد و تطبیق تعدیل‌کننده‌ها به‌صورت tiebreak ملایم بعد از هم‌پوشانی عنوان در نظر گرفته می‌شود؛ همچنین مقاله‌های شرط اصلی پیش از پر شدن اسکوپ با گروه‌های alias (حداکثر نصف ظرفیت) برداشته می‌شوند و در فیلتر relevance هم تطبیق شرط اصلی و تعدیل‌کننده پذیرفته می‌شود. در نتیجه hyperlipidemia به‌عنوان comorbid modifier دیگر مقالهٔ اصلی دیابت نوع ۲ را از ریشه‌ها بیرون نمی‌کند. |
+| `backend/apps/ai_retrieval/hierarchy.py` | `_weighted_conditions(profile)` شرط‌های فعال را به `(primary, modifiers)` با حفظ ترتیب تقسیم می‌کند. در `article_title_score` تطبیق کامل شرط اصلی `+24` و تعدیل‌کننده `+14` (و هم‌پوشانی نسبی `10`/`6`) و در `score_article_sections` تطبیق شرط اصلی `+16` و تعدیل‌کننده `+8` (هم‌پوشانی `12`/`6`) می‌گیرد؛ اگر یک مسیر هر دو را داشته باشد جمع می‌شوند و شرط اصلی همیشه وزن بیشتری دارد. این وزن‌دهی از طریق `select_section_subtrees` و `score_article_sections` روی انتخاب زیردرخت‌ها و بخش‌ها اثر می‌گذارد. |
+| `backend/apps/ai_lab/hybrid_agent.py` | در `ordered_evidence` (مسیر برداری) promotion مقاله‌ها برای شرط‌ها دیگر به `len(all_conditions) >= 2` محدود نیست و برای تک‌شرط هم انجام می‌شود؛ تطبیق شرط علاوه بر عنوان مقاله روی `title` + همهٔ `heading_path`/`section` پاراگراف‌های همان مقاله انجام می‌شود تا مقاله‌ای که شرط در تیتر بخش آن است (نه در عنوان) نیز شناسایی شود؛ ترتیب promotion اول شرط اصلی و سپس تعدیل‌کننده‌هاست. round-robin مقاله‌ها پس از این promotion حفظ می‌شود. |
+| `backend/apps/ai_retrieval/test_p1_fixes.py` | تست‌های `P1PrimaryModifierConsumptionTests` شامل promotion تک‌شرطی با تطبیق تیتر بخش، برتری مقالهٔ شرط اصلی بر modifier با وجود cosine بالاتر modifier، و برتری بخش/عنوان شرط اصلی بر modifier اضافه شد. |
+
+### ۱۵.۳ فایل‌های تغییریافته در P1
+
+- `backend/apps/ai_retrieval/hierarchy.py`
+- `backend/apps/ai_retrieval/retrieval.py`
+- `backend/apps/ai_retrieval/evidence.py`
+- `backend/apps/ai_lab/hybrid_agent.py`
+- `backend/apps/ai_lab/persian.py`
+- `backend/apps/uptodate/search_lexicon/concepts_fa.csv`
+- `backend/apps/ai_retrieval/test_p1_fixes.py`
+
+### ۱۵.۴ نتایج تست و راستی‌آزمایی
+
+| مجموعه | نتیجه |
+|---|---|
+| `apps.ai_retrieval.test_p1_fixes` | **۲۳/۲۳ موفق** (regex/qualifier، وزن مقاله/سقف/تضمین زیردرخت، اتحاد کاتالوگ و stem، پروفایل/حلقهٔ کاندیدها و tiebreak بودن `preferred`، مصرف شرط اصلی/تعدیل‌کننده در ریشه/بخش/پاراگراف) |
+| `test_p0_fixes` + `test_p1_fixes` + `test_phase1_hierarchy` + `test_phase2_vectors` + `test_phase3_fixes` + `test_phase4_infra` + `test_phase5_guarantees` + `test_evidence` + `test_retrieval` + `source_context` + `test_phase6_regressions` + `test_question_profile` | **۱۵۴/۱۵۴ موفق** |
+
+- تست‌ها با PostgreSQL محلی تست و دستور `manage.py test ... --noinput` اجرا شدند؛ هیچ build سنگین یا مرورگری استفاده نشد.
+- تست‌های P0 و فازهای قبلی (از جمله `joint_condition_stems == []`، آستانهٔ per-article و رفتار `focus_passages`) بدون شکست باقی ماندند.
+- محدودیت محیطی: در این محیط واژگان/cache فارسی برای `persian.analyze` ساخته نشده بود؛ بنابراین تست‌های P1-4 با تحلیل ساختاری mocked/profile مستقیم اعتبارسنجی شدند و تست `concepts_fa.csv` وجود مترادف‌های فارسی را مستقیماً از فایل CSV تأیید می‌کند.
+
+### ۱۵.۵ یادداشت‌های عملیاتی
+
+1. **بدون تغییر API/اسکیما:** خروجی سرویس و تنظیمات محیطی تغییر نکرد؛ فقط کیفیت رتبه‌بندی ریشه/بخش/پاراگراف و کاندیدهای planner بهبود یافته است.
+2. **پیشنهاد راستی‌آزمایی روی سرور:** پس از دیپلوی، اجرای `diagnose_smart_search` روی دو سؤال مرجع (دارودرمانی تشنج فوکال و انتخاب ضدافسردگی اولیه در افسردگی ماژور) و بررسی audit سلسله‌مراتب (ورود مقالهٔ درمانی اصلی و بخش‌های `Initial therapy`/`Monotherapy`/`First-line therapy`) و audit کاندیدها (پروفایل تحلیل فارسی و `intent`/`audience` درست) توصیه می‌شود.
+3. **باقی‌ماندهٔ خارج از محدوده:** بهینه‌سازی‌های P2 و تنظیمات env پروداکشن در این مرحله دست نخورده‌اند.
