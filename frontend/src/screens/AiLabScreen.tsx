@@ -491,6 +491,11 @@ export function AiLabScreen() {
                   return <View key={index} style={{ gap: 8, padding: spacing.sm + 2, borderRadius: 12,
                     backgroundColor: colors.softBg, borderWidth: 1, borderColor: colors.border }}>
                     <ReferenceAnswerText text={block.text_fa} />
+                    {block.quotes?.length ? <View testID="reference-answer-quotes" style={{ gap: 6, paddingTop: 6, borderTopWidth: 1, borderTopColor: colors.border }}>
+                      {block.quotes.map((quote, quoteIndex) => (
+                        <AppText key={quoteIndex} size={12} muted selectable style={{ writingDirection: "ltr", textAlign: "left" }}>“{quote}”</AppText>
+                      ))}
+                    </View> : null}
                     {links.length ? <View style={{ flexDirection: row, flexWrap: "wrap", alignItems: "center", gap: 8 }}>
                       {links}
                     </View> : null}

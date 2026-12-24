@@ -59,12 +59,31 @@ ANSWERING: Write ONE complete but focused Persian answer; start with the actual 
 - For tables/figures identify and cite the supplied original media in two or three short Persian sentences; never reconstruct or translate the table and never infer missing cells when media_content_complete is false; describe only returned captions/text.
 - Do not spend the answer on causes or diagnostic work-up unless asked; match length to requested details but never omit documented doses or branches the question asks for. Return no JSON or tool metadata; do not mention a model, provider, prompt or reasoning."""
 
+QUOTE_GROUNDING_PROMPT = """
+- QUOTE GROUNDING: For every claim containing a number, dose, route, frequency, duration, maximum or laboratory/exact quantitative detail, include the exact English source phrase that supports it inside double braces {{...}} immediately before the [P#] citation, copied verbatim from the cited paragraph. Example: دوز اولیه ۵۰ میلی‌گرم روزانه است. {{Initial: 50 mg once daily}} [P1]. Never translate, paraphrase or invent inside {{...}}. Skip {{...}} for claims without a quantitative detail."""
 
-@lru_cache(maxsize=1)
-def fixed_prompt_tokens():
-    """System prompt + search tool schema cost, tokenized once per process."""
-    return (token_count(AGENT_PROMPT)
+
+def system_prompt(quote_grounding=None):
+    """The agent system prompt; the quote rule is opt-in via its rollout flag."""
+    if quote_grounding is None:
+        quote_grounding = bool(getattr(settings, "AI_LAB_QUOTE_GROUNDING", False))
+    return AGENT_PROMPT + (QUOTE_GROUNDING_PROMPT if quote_grounding else "")
+
+
+@lru_cache(maxsize=2)
+def _fixed_prompt_tokens(quote_grounding):
+    return (token_count(system_prompt(quote_grounding))
             + token_count(json.dumps(SEARCH_TOOL, ensure_ascii=False)))
+
+
+def fixed_prompt_tokens(quote_grounding=None):
+    """System prompt + search tool schema cost, tokenized once per variant."""
+    if quote_grounding is None:
+        quote_grounding = bool(getattr(settings, "AI_LAB_QUOTE_GROUNDING", False))
+    return _fixed_prompt_tokens(bool(quote_grounding))
+
+
+fixed_prompt_tokens.cache_clear = _fixed_prompt_tokens.cache_clear
 
 
 def chat(alias, prompt, data, max_tokens, *, check_cancelled=lambda:None):
@@ -242,7 +261,45 @@ def _extract_citation_ids(raw_marker):
     return list(dict.fromkeys(found))
 
 
-def _claims(text, passages, *, drop_uncited=None):
+_QUOTE_BLOCK = re.compile(r"\{\{(.+?)\}\}", re.S)
+
+
+def _quote_key(text):
+    return re.sub(r"\s+", " ", str(text or "")).strip().casefold()
+
+
+def quote_is_grounded(quote, passages):
+    """True when the exact (whitespace/case-normalized) quote occurs in a cited passage."""
+    needle = _quote_key(quote)
+    return bool(needle) and any(
+        needle in _quote_key(getattr(passage, "text", "")) for passage in (passages or ())
+    )
+
+
+def _take_quotes(segment, passages, stats=None):
+    """Strip {{quotes}} from a claim; keep only quotes grounded in cited passages."""
+    total = valid = 0
+    quotes = []
+
+    def replace(match):
+        nonlocal total, valid
+        total += 1
+        value = match.group(1).strip()
+        if value and quote_is_grounded(value, passages):
+            valid += 1
+            quotes.append(value)
+        return ""
+
+    cleaned = _QUOTE_BLOCK.sub(replace, segment)
+    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned).strip()
+    if stats is not None:
+        stats["total"] = stats.get("total", 0) + total
+        stats["valid"] = stats.get("valid", 0) + valid
+        stats["dropped"] = stats.get("dropped", 0) + (total - valid)
+    return cleaned, list(dict.fromkeys(quotes))
+
+
+def _claims(text, passages, *, drop_uncited=None, quote_stats=None):
     if drop_uncited is None:
         drop_uncited = bool(getattr(settings, "AI_LAB_DROP_UNCITED_TEXT", False))
     text = sanitize_answer_text(text)
@@ -269,7 +326,9 @@ def _claims(text, passages, *, drop_uncited=None):
                 if not drop_uncited and segment:
                     if match[1] and segment[-1] not in ".!?؟":
                         segment += match[1]
-                    result.append({"text": segment, "source_ids": list(leading)})
+                    cleaned, _quotes = _take_quotes(segment, [], quote_stats)
+                    if cleaned:
+                        result.append({"text": cleaned, "source_ids": list(leading), "quotes": []})
                 leading = []
                 continue
             if not segment:
@@ -279,19 +338,32 @@ def _claims(text, passages, *, drop_uncited=None):
                 continue
             if match[1] and segment[-1] not in ".!?؟":
                 segment += match[1]
-            result.append({"text": segment, "source_ids": list(dict.fromkeys([*leading, *identifiers]))})
+            source_ids = list(dict.fromkeys([*leading, *identifiers]))
+            cleaned, quotes = _take_quotes(
+                segment, [known[identifier] for identifier in source_ids if identifier in known],
+                quote_stats,
+            )
+            if cleaned:
+                result.append({"text": cleaned, "source_ids": source_ids, "quotes": quotes})
             leading = []
         tail = paragraph[offset:].strip()
         if tail and not re.fullmatch(r"#{1,6}\s.*", tail):
             if leading:
-                result.append({"text": tail, "source_ids": leading})
+                cleaned, quotes = _take_quotes(
+                    tail, [known[identifier] for identifier in leading if identifier in known],
+                    quote_stats,
+                )
+                if cleaned:
+                    result.append({"text": cleaned, "source_ids": leading, "quotes": quotes})
             else:
                 if passages:
                     # Record uncited text for telemetry; only drop it when
                     # AI_LAB_DROP_UNCITED_TEXT is explicitly enabled.
                     uncited = True
                 if not drop_uncited:
-                    result.append({"text": tail, "source_ids": []})
+                    cleaned, _quotes = _take_quotes(tail, [], quote_stats)
+                    if cleaned:
+                        result.append({"text": cleaned, "source_ids": [], "quotes": []})
     return result, uncited
 
 
@@ -727,7 +799,11 @@ def _citation(passage, *, retrieved=False):
 
 
 def answer_blocks(claims):
-    return [{"text_fa": claim["text"], "source_ids": claim["source_ids"]} for claim in claims]
+    return [
+        {"text_fa": claim["text"], "source_ids": claim["source_ids"],
+         **({"quotes": claim["quotes"]} if claim.get("quotes") else {})}
+        for claim in claims
+    ]
 
 
 def related_citations(passages, cited, *, include_unquoted=False):
@@ -887,7 +963,7 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
             initial_payload["recognized_entities"] = analysis["subjects"]
         if candidates:
             initial_payload["candidate_articles"] = candidates
-        messages=[{"role":"system","content":AGENT_PROMPT},
+        messages=[{"role":"system","content":system_prompt()},
                   {"role":"user","content":json.dumps(initial_payload,ensure_ascii=False)}]
         evidence, queries, searches, used_tokens, raw_answer = {}, [], [], 0, ""
         evidence_tokens_sent = 0
@@ -1101,7 +1177,8 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
             parts.append(part)
             on_event({"type": "answer_part_complete", "part_index": part_index, "part": part})
             continue
-        claims,uncited=_claims(raw_answer,list(evidence.values()))
+        quote_stats = {"total": 0, "valid": 0, "dropped": 0}
+        claims,uncited=_claims(raw_answer,list(evidence.values()),quote_stats=quote_stats)
         if claims and not re.search(r"[\u0600-\u06ff]", raw_answer):
             raise ProviderError("INVALID_MODEL_OUTPUT")
         # No post-stream verification/correction pass: the streamed answer is final.
@@ -1138,6 +1215,12 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                 "early_stopped":True,
                 "stop_reason":"writer_answer" if cited_kept else "evidence_exhausted",
                 "missing_facets":missing,"verification":verification,
+                "quote_grounding": {
+                    "enabled": bool(getattr(settings, "AI_LAB_QUOTE_GROUNDING", False)),
+                    **quote_stats,
+                    "validity": (round(quote_stats["valid"] / quote_stats["total"], 4)
+                                 if quote_stats["total"] else None),
+                },
                 "context_tokens":used_tokens,"evidence_context_tokens_sent":evidence_tokens_sent,
                 "contains_uncited_text":uncited,"generation":str(retriever.generation.pk)}}
         if profile is not None:

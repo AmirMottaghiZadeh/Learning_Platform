@@ -139,7 +139,7 @@ class Command(BaseCommand):
                 semantic_ready=prepared.generation.embedding_ready,
                 embedding_profile=embeddings.profile(), section_selection="direct_hybrid_evidence",
                 lexical_enabled=True, outline_limits=None,
-                prompt_digest=evaluation.digest([hybrid_agent.AGENT_PROMPT]),
+                prompt_digest=evaluation.digest([hybrid_agent.system_prompt()]),
                 hybrid_limits={"top_k": settings.AI_LAB_HYBRID_TOP_K, "context_tokens": settings.AI_LAB_HYBRID_CONTEXT_TOKENS,
                     "search_rounds": settings.AI_LAB_HYBRID_MAX_SEARCH_ROUNDS},
                 pipeline_code_digest=evaluation.digest({module.__name__: Path(module.__file__).read_text() for module in [
