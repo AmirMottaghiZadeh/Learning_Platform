@@ -876,7 +876,17 @@ AI_LAB_FAST_MAX_CHUNKS = config("AI_LAB_FAST_MAX_CHUNKS", default=24, cast=int)
 AI_LAB_DECOMPOSE_QUERIES = config("AI_LAB_DECOMPOSE_QUERIES", default=False, cast=bool)
 AI_LAB_DECOMPOSE_MAX_QUERIES = config("AI_LAB_DECOMPOSE_MAX_QUERIES", default=4, cast=int)
 AI_LAB_QUOTE_GROUNDING = config("AI_LAB_QUOTE_GROUNDING", default=False, cast=bool)
-AI_LAB_RERANK_MODE = config("AI_LAB_RERANK_MODE", default="on" if AI_LAB_RERANK_ENABLED else "off").strip().lower()
+# Phase 6: on a fast path with conditional rerank, only low-confidence or
+# timed-out retrieval asks the LLM reranker; dose repair is an opt-in second
+# bounded writer call when documented doses exist but the answer omitted them.
+AI_LAB_RERANK_CONDITIONAL_MIN_SCORE = config(
+    "AI_LAB_RERANK_CONDITIONAL_MIN_SCORE", default=0.30, cast=float)
+AI_LAB_DOSE_REPAIR_ENABLED = config("AI_LAB_DOSE_REPAIR_ENABLED", default=False, cast=bool)
+AI_LAB_RERANK_MODE = config(
+    "AI_LAB_RERANK_MODE",
+    default=("conditional" if AI_LAB_FAST_PATH_ENABLED
+             else ("on" if AI_LAB_RERANK_ENABLED else "off")),
+).strip().lower()
 AI_LAB_ENRICHMENT_MODE = config("AI_LAB_ENRICHMENT_MODE", default="legacy").strip().lower()
 if AI_LAB_RERANK_MODE not in {"off", "conditional", "on"}:
     AI_LAB_RERANK_MODE = "off"

@@ -444,6 +444,66 @@ def missing_facets(passages, profile, query="", *, drugs=(), audience="general",
     return list(dict.fromkeys(missing))
 
 
+_FA_DOSE = re.compile(
+    r"[0-9۰-۹]+(?:[.,][0-9۰-۹]+)?[\s\u200c]*(?:میلی[\s\u200c]*گرم|میکرو[\s\u200c]*گرم|گرم|"
+    r"میلی[\s\u200c]*لیتر|واحد|درصد)",
+    re.I)
+
+
+def dose_answer_audit(answer_text, passages, profile, *, drugs=(), roles=None):
+    """Phase 6: whether the answer states documented doses of recommended drugs.
+
+    Independent of the ``dose_required`` partial gate: a question that did not
+    explicitly ask for a dose can still be checked and repaired when the
+    evidence contains a documented dose for a recommended drug.
+    """
+    empty = {"expected": False, "covered": True, "missing": [], "drugs": []}
+    if not profile or not lexical.regimen_evidence(profile):
+        return empty
+    passages = list(passages or ())
+    recommended = recommended_drugs(passages, drugs, limit=2) if drugs else []
+    if not recommended:
+        from_roles = []
+        for parts in (roles or {}).values():
+            for drug, part in parts:
+                if part == "amount" and drug and drug not in from_roles:
+                    from_roles.append(drug)
+        recommended = from_roles[:2]
+    expected = []
+    for drug in recommended:
+        aliases = regimens.drug_aliases(drug)
+        if not aliases:
+            continue
+        found = False
+        for passage in passages:
+            text = passage.text or ""
+            if not dose_line(text):
+                continue
+            padded = " " + normalize(text) + " "
+            if any(" " + alias + " " in padded for alias in aliases):
+                found = True
+                break
+        if found:
+            expected.append(drug)
+    if not expected:
+        return empty
+    text = (answer_text or "").translate(_CITATION_DIGITS)
+    sentences = re.split(r"(?<=[.!?؟])\s+|\n", text)
+    missing = []
+    for drug in expected:
+        aliases = regimens.drug_aliases(drug)
+        covered = False
+        for sentence in sentences:
+            padded = " " + normalize(sentence) + " "
+            if ((retrieval_evidence.DOSE_NUMBER.search(sentence) or _FA_DOSE.search(sentence))
+                    and any(" " + alias + " " in padded for alias in aliases)):
+                covered = True
+                break
+        if not covered:
+            missing.append(drug)
+    return {"expected": True, "covered": not missing, "missing": missing, "drugs": expected}
+
+
 def _is_background_or_xref(passage):
     """True for introduction/reference/meta sections or standalone See cross-references."""
     from apps.ai_retrieval import hierarchy
@@ -1082,7 +1142,23 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                     **({"question_profile": profile} if profile else {}),
                     **arguments,
                 }
-                use_fast = bool(getattr(settings, "AI_LAB_FAST_PATH_ENABLED", False)) and not explicit_media
+                enrichment_mode = str(getattr(settings, "AI_LAB_ENRICHMENT_MODE", "legacy")).strip().lower()
+                fast_enabled = (
+                    bool(getattr(settings, "AI_LAB_FAST_PATH_ENABLED", False))
+                    and enrichment_mode != "off"
+                )
+                if fast_enabled and enrichment_mode == "conditional":
+                    complex_question, route_reason = fast_retrieval.needs_legacy(
+                        original, profile, intent=intent, audience=audience,
+                        explicit_media=explicit_media,
+                        contexts=analysis.get("contexts") or ())
+                    use_fast = not complex_question
+                    if use_fast:
+                        route_reason = "fast_simple"
+                else:
+                    use_fast = fast_enabled and not explicit_media
+                    route_reason = ("fast" if use_fast
+                                    else ("legacy_media" if explicit_media else "legacy"))
                 if use_fast:
                     search_queries = [query]
                     if getattr(settings, "AI_LAB_DECOMPOSE_QUERIES", False):
@@ -1120,6 +1196,9 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                 else:
                     with telemetry.operation("retrieval"):
                         passages,audit=retriever.search(query, **search_kwargs)
+                if use_fast and not audit.get("fast_path"):
+                    route_reason = "fast_fallback_legacy"
+                audit["routing"] = route_reason
                 searches.append(audit)
                 if explicit_media:
                     media_passages.extend(passage for passage in passages if passage.media)
@@ -1151,12 +1230,9 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                     paragraph_scores=paragraph_scores,
                     regimen_drugs=regimen_drugs,
                 )
-                rerank_audit = {"enabled": False}
-                if audit.get("fast_path"):
-                    # Phase 4: the fast path relies on hybrid RRF ranking; the
-                    # LLM rerank (9s in the production trace) stays off.
-                    rerank_audit = {"enabled": False, "reason": "fast_path"}
-                elif getattr(settings, "AI_LAB_RERANK_ENABLED", False) and ordered:
+                should_rerank, rerank_decision = reranker.should_rerank(audit, ordered, profile)
+                rerank_audit = {"enabled": False, **rerank_decision}
+                if should_rerank:
                     pinned_ids = _rerank_pinned_ids(
                         ordered, roles, regimen_drugs, requirements_now)
                     ordered, rerank_audit = reranker.rerank_passages(
@@ -1164,6 +1240,7 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                         requirements=requirements_now, intent=intent,
                         pinned_ids=pinned_ids,
                     )
+                    rerank_audit["decision"] = rerank_decision
                 # Subtract the fixed writer input overhead: system prompt,
                 # the search tool schema (sent on every call), the actual
                 # initial user message, and profile/requirements metadata.
@@ -1239,6 +1316,42 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
         claims,uncited=_claims(raw_answer,list(evidence.values()),quote_stats=quote_stats)
         if claims and not re.search(r"[\u0600-\u06ff]", raw_answer):
             raise ProviderError("INVALID_MODEL_OUTPUT")
+        dose_validation = dose_answer_audit(
+            " ".join(claim["text"] for claim in claims), list(evidence.values()),
+            profile, drugs=regimen_drugs, roles=roles)
+        repair_audit = {"attempted": False, "succeeded": None,
+                        "missing": list(dose_validation.get("missing") or [])}
+        if (getattr(settings, "AI_LAB_DOSE_REPAIR_ENABLED", False)
+                and dose_validation.get("expected") and not dose_validation.get("covered")):
+            repair_audit["attempted"] = True
+            try:
+                reminder = (
+                    "پاسخ قبلی دوز مستند این داروها را نیاورده است: "
+                    + "، ".join(dose_validation.get("missing") or ())
+                    + ". پاسخ را کامل بازنویسی کن و دوز، مسیر و دفعات هر داروی توصیه‌شده را "
+                      "با [P#] از شواهد بیاور؛ عدد دوز را حذف نکن."
+                )
+                repaired_message, repair_meta = stream_chat(
+                    [*messages, {"role": "assistant", "content": raw_answer},
+                     {"role": "user", "content": reminder}],
+                    tools=[], max_tokens=max(1200, settings.AI_LAB_WRITER_MAX_TOKENS),
+                    check_cancelled=check_cancelled)
+                stages.append({"stage": "dose_repair", **repair_meta})
+                repaired_text = repaired_message.get("content") or ""
+                if repaired_text:
+                    repaired_claims, repaired_uncited = _claims(
+                        repaired_text, list(evidence.values()), quote_stats=quote_stats)
+                    if repaired_claims and re.search(r"[\u0600-\u06ff]", repaired_text):
+                        raw_answer, claims, uncited = repaired_text, repaired_claims, repaired_uncited
+                repaired_audit = dose_answer_audit(
+                    " ".join(claim["text"] for claim in claims), list(evidence.values()),
+                    profile, drugs=regimen_drugs, roles=roles)
+                dose_validation = repaired_audit
+                repair_audit["succeeded"] = bool(repaired_audit.get("covered"))
+                repair_audit["missing"] = list(repaired_audit.get("missing") or [])
+            except Exception:
+                logger.warning("dose_repair_failed query=%s", original, exc_info=True)
+                repair_audit["succeeded"] = False
         # No post-stream verification/correction pass: the streamed answer is final.
         kept=claims
         verification={"enabled":False,"checked":0,"unsupported":0,"dropped":0}
@@ -1252,6 +1365,9 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                 question=original) if profile else []
         except Exception:
             missing = []
+        if dose_validation.get("expected") and not dose_validation.get("covered"):
+            if "dose" not in missing:
+                missing.append("dose")
         sufficient = bool(citations) and not missing
         if "drug_regimen" in requirements and (profile and profile["regimen_requested"]
                 or re.search(lexical.INTENTS["dose"][0], original, re.I)):
@@ -1278,6 +1394,15 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                     **quote_stats,
                     "validity": (round(quote_stats["valid"] / quote_stats["total"], 4)
                                  if quote_stats["total"] else None),
+                },
+                "dose_validation": {**dose_validation, "repair": repair_audit},
+                "answer_audit": {
+                    "requirements": requirements,
+                    "dose_expected": dose_validation.get("expected"),
+                    "dose_covered": dose_validation.get("covered"),
+                    "quotes_valid": quote_stats.get("valid"),
+                    "fast_path": any(bool(item.get("fast_path")) for item in searches),
+                    "queries": queries,
                 },
                 "context_tokens":used_tokens,"evidence_context_tokens_sent":evidence_tokens_sent,
                 "contains_uncited_text":uncited,"generation":str(retriever.generation.pk)}}

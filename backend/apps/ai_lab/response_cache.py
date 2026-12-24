@@ -64,6 +64,8 @@ def rollout_inputs():
                       int(getattr(settings, "AI_LAB_DECOMPOSE_MAX_QUERIES", 4) or 4)],
         "quote_grounding": bool(getattr(settings, "AI_LAB_QUOTE_GROUNDING", False)),
         "rerank_mode": getattr(settings, "AI_LAB_RERANK_MODE", "off"),
+        "rerank_min_score": float(getattr(settings, "AI_LAB_RERANK_CONDITIONAL_MIN_SCORE", 0.30) or 0.30),
+        "dose_repair": bool(getattr(settings, "AI_LAB_DOSE_REPAIR_ENABLED", False)),
         "enrichment_mode": getattr(settings, "AI_LAB_ENRICHMENT_MODE", "legacy"),
     }
 

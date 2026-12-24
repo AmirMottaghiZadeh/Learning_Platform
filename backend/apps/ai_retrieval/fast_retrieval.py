@@ -36,6 +36,50 @@ def _owns_connection():
     return settings.RUNNING_TESTS and threading.current_thread() is threading.main_thread()
 
 
+COMPLEX_KINDS = frozenset({
+    "clinical_scenario", "drug_disease", "drug_interaction", "comparison", "media_lookup",
+})
+COMPLEX_INTENTS = frozenset({
+    "emergency_care", "diagnosis", "differential", "adverse_effects", "contraindications",
+    "interaction", "pregnancy", "comparison", "prevention", "monitoring",
+})
+CONTEXT_WORDS = frozenset({
+    "pregnancy", "renal", "hepatic", "dialysis", "pediatric", "lactation", "obesity", "postpartum",
+})
+
+
+def needs_legacy(question="", question_profile=None, *, intent="general", audience="general",
+                 explicit_media=False, contexts=()):
+    """Phase 6 conservative router: complex questions keep the legacy graph path."""
+    if explicit_media:
+        return True, "media"
+    if audience == "pediatric":
+        return True, "pediatric"
+    if contexts:
+        return True, "context"
+    profile = question_profile or {}
+    if profile.get("kind") in COMPLEX_KINDS:
+        return True, "kind"
+    objectives = set(profile.get("objectives") or ())
+    if objectives & COMPLEX_INTENTS or intent in COMPLEX_INTENTS:
+        return True, "intent"
+    if profile.get("constraints"):
+        return True, "constraints"
+    conditions = [
+        row for row in (profile.get("conditions") or ())
+        if isinstance(row, dict) and row.get("status") != "excluded" and row.get("name")
+    ]
+    if len(conditions) > 1:
+        return True, "multi_condition"
+    try:
+        from apps.ai_lab import lexical
+        if lexical.context_words(question or "") & CONTEXT_WORDS:
+            return True, "question_context"
+    except Exception:
+        pass
+    return False, ""
+
+
 def decompose_queries(query, *, question="", question_profile=None, intent="general", audience="general"):
     """Build focused sub-queries for a question's distinct aspects.
 

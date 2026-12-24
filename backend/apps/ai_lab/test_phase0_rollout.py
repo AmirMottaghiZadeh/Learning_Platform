@@ -37,6 +37,8 @@ class Phase0FlagTests(SimpleTestCase):
             "AI_LAB_DECOMPOSE_MAX_QUERIES=4",
             "AI_LAB_QUOTE_GROUNDING=False",
             "AI_LAB_RERANK_MODE=on",
+            "AI_LAB_RERANK_CONDITIONAL_MIN_SCORE=0.30",
+            "AI_LAB_DOSE_REPAIR_ENABLED=False",
             "AI_LAB_ENRICHMENT_MODE=legacy",
         ):
             self.assertIn(line, env_example)
@@ -45,7 +47,7 @@ class Phase0FlagTests(SimpleTestCase):
         base = response_cache.rollout_inputs()
         self.assertEqual(set(base), {
             "fast_path", "fast_top_k", "fast", "decompose", "quote_grounding",
-            "rerank_mode", "enrichment_mode",
+            "rerank_mode", "rerank_min_score", "dose_repair", "enrichment_mode",
         })
         with override_settings(AI_LAB_FAST_PATH_ENABLED=True,
                                AI_LAB_DECOMPOSE_QUERIES=True,

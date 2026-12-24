@@ -217,16 +217,18 @@ class Command(BaseCommand):
                     paragraph_scores=paragraph_scores,
                     regimen_drugs=regimen_drugs,
                 )
-                if audit.get("fast_path"):
-                    audit["rerank"] = {"enabled": False, "reason": "fast_path"}
-                elif getattr(settings, "AI_LAB_RERANK_ENABLED", False) and ordered:
+                should_rerank, rerank_decision = reranker.should_rerank(audit, ordered, profile)
+                if should_rerank:
                     pinned_ids = agent._rerank_pinned_ids(
                         ordered, roles, regimen_drugs, requirements)
                     ordered, rerank_audit = reranker.rerank_passages(
                         question, ordered, profile=profile, requirements=requirements,
                         intent=intent, pinned_ids=pinned_ids,
                     )
+                    rerank_audit["decision"] = rerank_decision
                     audit["rerank"] = rerank_audit
+                else:
+                    audit["rerank"] = {"enabled": False, **rerank_decision}
                 overhead = (
                     agent.fixed_prompt_tokens()
                     + agent.token_count(json.dumps({"question": question, "history": []}, ensure_ascii=False))

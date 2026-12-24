@@ -123,7 +123,8 @@ class PhaseBRerankerTests(SimpleTestCase):
                     '"constraints":["pregnancy"]}}'
                 )}}]}
         writer_reply = {"role": "assistant", "content": "انسولین توصیه می‌شود. [P1]"}
-        with override_settings(AI_LAB_RERANK_ENABLED=True, AI_LAB_RERANK_CANDIDATES=4,
+        with override_settings(AI_LAB_RERANK_ENABLED=True, AI_LAB_RERANK_MODE="on",
+                               AI_LAB_RERANK_CANDIDATES=4,
                                AI_LAB_RERANK_TOP_K=2), \
                 patch.object(agent, "stream_chat",
                              side_effect=[(plan_reply, {}), (writer_reply, {})]), \
