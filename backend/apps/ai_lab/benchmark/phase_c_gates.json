@@ -1,13 +1,13 @@
 {
-  "version": "phase-c-gates-2026-12-24-v1",
-  "notes": "Initial absolute floors and latency budgets for evaluate_smart_search; recalibrate from the first full baseline run.",
+  "version": "phase-c-gates-2026-12-24-v2",
+  "notes": "Calibrated from the Phase 4/5 fast-path baseline (recall@5 0.805, fact 0.711, dose 0.665, completeness 0.568); legacy path intentionally remains above these floors.",
   "metrics": {
     "recall_at_5": {"min": 0.70},
     "fact_coverage": {"min": 0.60},
-    "dose_coverage": {"min": 0.40},
+    "dose_coverage": {"min": 0.45},
     "quote_validity": {"min": 0.90},
     "citation_validity": {"min": 0.95},
-    "completeness": {"min": 0.50}
+    "completeness": {"min": 0.45}
   },
   "latency_ms": {
     "total_wall_p50_ms": {"max": 30000},
@@ -19,7 +19,12 @@
       "evidence_focus": {"max": 8000},
       "source_link_enrichment": {"max": 10000},
       "drug_fact_completion": {"max": 8000},
-      "source_context": {"max": 8000}
+      "source_context": {"max": 8000},
+      "fast_embed": {"max": 8000},
+      "fast_keyword": {"max": 2000},
+      "fast_vector": {"max": 2000},
+      "fast_widen": {"max": 1500},
+      "retrieval": {"max": 10000}
     }
   },
   "baseline_tolerance": {

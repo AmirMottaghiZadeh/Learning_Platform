@@ -1,7 +1,7 @@
 # بازطراحی سرچ هوشمند فارمنتا: بازیابی سلسله‌مراتبی، بردارمحور و اصلاح دوزینگ
 
 **تاریخ:** ۱۴۰۵/۱۰/۰۱ (`2026-12-22`)  
-**وضعیت:** فازهای ۱–۳ پیاده‌سازی شدند؛ راستی‌آزمایی مستقل ۲۰۲۶-۱۲-۲۲ دو شکست تست و چند مغایرت را ثبت کرد (بخش ۷) و اصلاحات در ۳ فاز بعدی برنامه‌ریزی شدند (بخش ۹). راستی‌آزمایی معماری ۲۰۲۶-۱۲-۲۴ (بخش ۲۸) و فازبندی A–D (بخش ۲۹) ثبت شد و **فاز A + گیت معنایی (بخش‌های ۳۰–۳۱)، فاز B (بخش ۳۲)، فاز C (بخش ۳۳) و فاز D (بخش ۳۴)** اجرا شدند. تحلیل نمونهٔ واقعی پروداکشن دربارهٔ کوتاهی/ناقص‌بودن پاسخ و کندی (بخش ۳۵) ثبت شد؛ اصلاحات پیشنهادی آن هنوز اعمال نشده‌اند. مقایسهٔ خواندنی با UpToGPT (uptogpt.ir) و فناوری‌های جاافتاده (بخش ۳۶) و فازبندی کم‌ریسک تغییرات (بخش ۳۷) نیز ثبت شد؛ **فاز ۰ (فلگ‌های خاموش و ابزار baseline) در بخش ۳۸ اجرا و ثبت شد** و **فاز ۱ (دوز مستند در الزامات/رتبه‌بندی بدون تغییر وضعیت partial) در بخش ۳۹ اجرا و ثبت شد** و **فاز ۲ (بازگرداندن کامل‌نویسی به پرامپت فشرده) در بخش ۴۰ اجرا و ثبت شد** و **فاز ۳ (پاسخ نقل‌قول‌محور با اعتبارسنجی substring و نمایش در UI) در بخش ۴۱ اجرا و ثبت شد** و **فاز ۴ (مسیر سریع chunk-level hybrid؛ recall@5 0.805، completeness 0.547، p50 2.2s) در بخش ۴۲ اجرا و ثبت شد** و **فاز ۵ (تجزیهٔ سؤال به چند query هدفمند؛ recall@5 0.805، dose 0.665، retrieval p95 3.7s) در بخش ۴۳ اجرا و ثبت شد** و **فاز ۶ (مسیریابی شرطی، rerank اختیاری و اعتبارسنجی/ترمیم دوز) در بخش ۴۴ اجرا و ثبت شد**.
+**وضعیت:** فازهای ۱–۳ پیاده‌سازی شدند؛ راستی‌آزمایی مستقل ۲۰۲۶-۱۲-۲۲ دو شکست تست و چند مغایرت را ثبت کرد (بخش ۷) و اصلاحات در ۳ فاز بعدی برنامه‌ریزی شدند (بخش ۹). راستی‌آزمایی معماری ۲۰۲۶-۱۲-۲۴ (بخش ۲۸) و فازبندی A–D (بخش ۲۹) ثبت شد و **فاز A + گیت معنایی (بخش‌های ۳۰–۳۱)، فاز B (بخش ۳۲)، فاز C (بخش ۳۳) و فاز D (بخش ۳۴)** اجرا شدند. تحلیل نمونهٔ واقعی پروداکشن دربارهٔ کوتاهی/ناقص‌بودن پاسخ و کندی (بخش ۳۵) ثبت شد؛ اصلاحات پیشنهادی آن هنوز اعمال نشده‌اند. مقایسهٔ خواندنی با UpToGPT (uptogpt.ir) و فناوری‌های جاافتاده (بخش ۳۶) و فازبندی کم‌ریسک تغییرات (بخش ۳۷) نیز ثبت شد؛ **فاز ۰ (فلگ‌های خاموش و ابزار baseline) در بخش ۳۸ اجرا و ثبت شد** و **فاز ۱ (دوز مستند در الزامات/رتبه‌بندی بدون تغییر وضعیت partial) در بخش ۳۹ اجرا و ثبت شد** و **فاز ۲ (بازگرداندن کامل‌نویسی به پرامپت فشرده) در بخش ۴۰ اجرا و ثبت شد** و **فاز ۳ (پاسخ نقل‌قول‌محور با اعتبارسنجی substring و نمایش در UI) در بخش ۴۱ اجرا و ثبت شد** و **فاز ۴ (مسیر سریع chunk-level hybrid؛ recall@5 0.805، completeness 0.547، p50 2.2s) در بخش ۴۲ اجرا و ثبت شد** و **فاز ۵ (تجزیهٔ سؤال به چند query هدفمند؛ recall@5 0.805، dose 0.665، retrieval p95 3.7s) در بخش ۴۳ اجرا و ثبت شد** و **فاز ۶ (مسیریابی شرطی، rerank اختیاری و اعتبارسنجی/ترمیم دوز) در بخش ۴۴ اجرا و ثبت شد** و **فاز ۷ (انتشار زودهنگام منابع، کالیبراسیون گیت‌ها و رول‌اوت) در بخش ۴۵ اجرا و ثبت شد** — همهٔ فازهای ۰–۷ کامل شدند (گیت نهایی deterministic: `GATE OK`؛ ۷۷۹/۷۷۹ تست).
 **آمار کل تغییرات:** ۲۴ فایل تغییر‌یافته/حذف‌شده (`+913 / -1853` خط، خالص `−940` خط) + ۴ فایل جدید (`hierarchy.py` و ۳ مجموعه تست فاز ۱–۳)
 
 ---
@@ -1903,3 +1903,58 @@ cd backend && python manage.py test apps.ai_retrieval.test_p2_regressions apps.a
 - **بدون تغییر frontend/DB:** داده‌های جدید فقط در `part.retrieval` اضافه شده‌اند.
 - **تست‌ها:** ۷۷۶/۷۷۶ سبز؛ تست‌های هدفمند فاز ۶+مرتبط ۳۷/۳۷ سبز.
 - **محدودیت‌ها/ادامه:** بدون اجرای LLM واقعی end-to-end، نرخ trigger rerank شرطی و نرخ موفقیت ترمیم دوز در پروداکشن باید trace شود؛ ترمیم دوز برای سؤال‌های صریح دوز همچنان `dose_required` را تغییر نمی‌دهد و فقط facet `dose` را در نبود پوشش اضافه می‌کند. فعال‌سازی پیشنهادی env: `AI_LAB_FAST_PATH_ENABLED=True`, `AI_LAB_DECOMPOSE_QUERIES=True`, `AI_LAB_ENRICHMENT_MODE=conditional`, `AI_LAB_RERANK_MODE=conditional` (یا `off`), `AI_LAB_DOSE_REPAIR_ENABLED=True` (اختیاری), `AI_LAB_QUOTE_GROUNDING=True` (اختیاری فاز ۳). Rollback = خاموش‌کردن همین flagها.
+
+---
+
+## ۴۵. گزارش اجرای فاز ۷ — انتشار زودهنگام منابع، کالیبراسیون گیت‌ها و رول‌اوت (۲۰۲۶-۱۲-۲۴)
+
+**وضعیت:** ✅ پیاده‌سازی و تست شد؛ تست کامل بک‌اند: **۷۷۹/۷۷۹ موفق** (`166.4s`)؛ بنچمارک نهایی با گیت‌های کالیبره‌شده: **GATE OK**.
+
+### ۴۵.۱ تغییرات
+
+| فایل | تغییر |
+|---|---|
+| `backend/apps/ai_lab/hybrid_agent.py` | `_early_source_batch(passages, audit, limit_articles=4, per_article=3)`: انتخاب زیرمجموعهٔ کوچک و مرتب‌شده بر اساس `paragraph_scores`/`vector_scores` (حداکثر ۴ مقاله × ۳ پاراگراف). در مسیر fast پس از پایان `search_fast` و **قبل از** ordered_evidence/admission/rerank، رویداد `titles` و findings اولیه (`publish`) ارسال می‌شود و `first_source_ms` ثبت می‌گردد؛ سپس مسیر عادی admission/`fresh` ادامه می‌یابد و findings تکراری توسط job dedupe می‌شوند. |
+| `backend/apps/ai_lab/benchmark/phase_c_gates.json` | کالیبراسیون از baseline فاز ۴/۵ (`v2`): `completeness min 0.45`، `dose_coverage min 0.45` و افزودن بودجه‌های مرحله‌ای fast: `fast_embed≤8000ms`, `fast_keyword≤2000ms`, `fast_vector≤2000ms`, `fast_widen≤1500ms`, `retrieval≤10000ms`. |
+| `backend/apps/ai_lab/management/commands/diagnose_smart_search.py` | افزودن گزارش runtime همهٔ تنظیمات فاز ۴–۶ برای کنترل env سرور: `fast_candidates`، `fast_lexical_candidates`، `fast_lexical_timeout_ms`، `fast_widen_neighbors`، `fast_max_chunks`، `rerank_conditional_min_score`، `dose_repair_enabled`. |
+| `backend/apps/ai_lab/test_phase7_streaming.py` (جدید) | ۳ تست: مرتب‌بودن/سقف `_early_source_batch`؛ انتشار titles/findings **قبل از فراخوانی writer** در مسیر fast (ترتیب رویدادها)؛ وجود بودجه‌های fast و کالیبراسیون گیت‌ها. |
+
+### ۴۵.۲ نتیجهٔ بنچمارک نهایی (fast + decompose، گیت‌های کالیبره‌شده)
+
+فایل خروجی: `.private/phase7-final-fast.json` (با `--baseline .private/phase5-fast-baseline.json`):
+
+| متریک | مقدار | گیت |
+|---|---|---|
+| recall@1 | 0.5421 | — |
+| recall@5 | **0.8053** | ≥0.70 ✅ |
+| recall@10 | 0.8368 | — |
+| fact_coverage | **0.7105** | ≥0.60 ✅ |
+| dose_coverage | **0.6654** | ≥0.45 ✅ |
+| citation_validity | **1.0000** | ≥0.95 ✅ |
+| completeness | **0.5684** | ≥0.45 ✅ |
+| total_wall_p50_ms | 2630.6 | ≤30000 ✅ |
+| total_wall_p95_ms | 4395.6 | ≤60000 ✅ |
+| retrieval p95 | 4028.7 | ≤10000 ✅ |
+| fast_embed p95 | 3175.8 | ≤8000 ✅ |
+| fast_keyword p95 | 793.9 | ≤2000 ✅ |
+| fast_vector p95 | 539.5 | ≤2000 ✅ |
+| fast_widen p95 | 70.2 | ≤1500 ✅ |
+
+`gate.ok = true` و `issues = []`. نسبت به legacy (`.private/phase0-baseline.json`): recall@5 0.663→0.805، fact 0.507→0.711، dose 0.433→0.665، citation 0.943→1.0، completeness 0.032→0.568، p50 6428→2631ms، p95 16662→4396ms.
+
+### ۴۵.۳ رول‌اوت و rollback
+
+- **ترتیب فعال‌سازی پیشنهادی روی سرور:**
+  1. `python manage.py diagnose_smart_search --check-config` و سپس گزارش runtime برای تأیید مقادیر.
+  2. ابتدا `AI_LAB_FAST_PATH_ENABLED=True` و `AI_LAB_DECOMPOSE_QUERIES=True` با `AI_LAB_ENRICHMENT_MODE=conditional` و `AI_LAB_RERANK_MODE=conditional` (یا `off`) و `AI_LAB_QUOTE_GROUNDING=True` (اختیاری) و `AI_LAB_DOSE_REPAIR_ENABLED=True` (اختیاری)؛ بدون تغییر DB/frontend.
+  3. چند سؤال واقعی (افسردگی، دوز لابتالول، سیپروفلوکساسین، بارداری/تعامل برای مسیر legacy) و بررسی `part.retrieval.answer_audit` / `quote_grounding` / `dose_validation` / `routing` در trace.
+- **مانیتورینگ:** p50/p95، `first_titles_ms`/`first_source_ms`، نرخ `fast_fallback_legacy`، نرخ trigger `rerank: conditional`، `dose_validation.repair.succeeded`، `quote_grounding.validity`، `citation_validity`، خطای provider.
+- **Rollback:** خاموش‌کردن `AI_LAB_DECOMPOSE_QUERIES` (تک‌query)، سپس `AI_LAB_FAST_PATH_ENABLED` (مسیر legacy کامل)؛ `AI_LAB_ENRICHMENT_MODE=off` نیز fast را خاموش می‌کند. تغییر هر flag کش پاسخ را جدا می‌کند.
+
+### ۴۵.۴ محدودیت‌ها
+
+1. **بدون اجرای LLM واقعی end-to-end:** اعداد نهایی deterministic (planner/writer واقعی صدا زده نشده‌اند). در پروداکشن باید `writer` (~۴–۱۰s) و `planning` (~۲–۵s) را به latency اضافه کرد؛ با fast مسیر، `first_titles_ms` از ~۴۳٫۸s به تخمین ~۶–۹s و کل پاسخ از ~۴۷s به تخمین ~۱۰–۱۸s می‌رسد و باید با trace واقعی تأیید شود.
+2. **انتشار زودهنگام فقط در مسیر fast:** مسیر legacy همچنان پس از admission تیترها را منتشر می‌کند؛ برای مسیر legacy این فاز تغییری نداد.
+3. **گیت‌ها روی مسیر fast کالیبره شده‌اند:** مسیر legacy عمداً از آستانه‌های جدید (fact/dose/completeness) پایین‌تر است؛ اجرای گیت روی `--mode legacy` شکست می‌دهد و این مورد انتظار است.
+4. **`quote_validity` گیت تا وقتی `AI_LAB_QUOTE_GROUNDING` فعال نشود داده ندارد و در گیت نادیده گرفته می‌شود.**
+5. **وضعیت کل پروژه:** فازهای ۰–۷ کامل شدند؛ قدم بعدی طبق تصمیم کاربر، استفاده از فایل Excel 500 سؤالی با gold answer برای ارزیابی end-to-end و کالیبراسیون بیشتر است.

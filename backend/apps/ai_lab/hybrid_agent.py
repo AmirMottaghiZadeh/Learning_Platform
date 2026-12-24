@@ -913,6 +913,30 @@ def related_citations(passages, cited, *, include_unquoted=False):
     return result[:24] + attachments
 
 
+def _early_source_batch(passages, audit, *, limit_articles=4, per_article=3):
+    """Phase 7: a small, score-ranked subset to publish before the writer runs."""
+    scores = ((audit.get("hierarchy") or {}).get("paragraph_scores")
+              or audit.get("vector_scores") or {})
+    ranked = sorted(
+        passages,
+        key=lambda passage: (
+            -float(scores.get(passage.id, 0.0) or 0.0),
+            getattr(passage, "ordinal", 0) or 0,
+            str(passage.id),
+        ),
+    )
+    grouped = {}
+    for passage in ranked:
+        article_id = passage.article_id or passage.id
+        if article_id not in grouped and len(grouped) >= limit_articles:
+            continue
+        bucket = grouped.setdefault(article_id, [])
+        if len(bucket) >= per_article:
+            continue
+        bucket.append(passage)
+    return grouped
+
+
 def _evidence_payload(passages):
     contexts, sources = {}, []
     for passage in passages:
@@ -1200,6 +1224,24 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                     route_reason = "fast_fallback_legacy"
                 audit["routing"] = route_reason
                 searches.append(audit)
+                if audit.get("fast_path") and passages:
+                    early = _early_source_batch(passages, audit)
+                    if early:
+                        observe({
+                            "type": "titles", "part_index": part_index,
+                            "question_fa": original, "query": query,
+                            "articles": [
+                                {"id": article_id, "title": rows[0].title}
+                                for article_id, rows in early.items()
+                            ],
+                        })
+                        for article_id, rows in early.items():
+                            publish({
+                                "part_index": part_index, "question_fa": original,
+                                "article_id": article_id,
+                                "citations": [_citation(passage, retrieved=True) for passage in rows],
+                            })
+                        telemetry.mark("first_source_ms")
                 if explicit_media:
                     media_passages.extend(passage for passage in passages if passage.media)
                     originals = media.media_answer(original, media_passages)

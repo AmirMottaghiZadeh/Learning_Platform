@@ -190,10 +190,17 @@ class Command(BaseCommand):
             "evidence_focus": settings.AI_LAB_HYBRID_EVIDENCE_FOCUS,
             "fast_path_enabled": getattr(settings, "AI_LAB_FAST_PATH_ENABLED", False),
             "fast_top_k": getattr(settings, "AI_LAB_FAST_TOP_K", 10),
+            "fast_candidates": getattr(settings, "AI_LAB_FAST_CANDIDATES", 40),
+            "fast_lexical_candidates": getattr(settings, "AI_LAB_FAST_LEXICAL_CANDIDATES", 50),
+            "fast_lexical_timeout_ms": getattr(settings, "AI_LAB_FAST_LEXICAL_TIMEOUT_MS", 2500),
+            "fast_widen_neighbors": getattr(settings, "AI_LAB_FAST_WIDEN_NEIGHBORS", 1),
+            "fast_max_chunks": getattr(settings, "AI_LAB_FAST_MAX_CHUNKS", 24),
             "decompose_queries": getattr(settings, "AI_LAB_DECOMPOSE_QUERIES", False),
             "decompose_max_queries": getattr(settings, "AI_LAB_DECOMPOSE_MAX_QUERIES", 4),
             "quote_grounding": getattr(settings, "AI_LAB_QUOTE_GROUNDING", False),
             "rerank_mode": getattr(settings, "AI_LAB_RERANK_MODE", "off"),
+            "rerank_conditional_min_score": getattr(settings, "AI_LAB_RERANK_CONDITIONAL_MIN_SCORE", 0.30),
+            "dose_repair_enabled": getattr(settings, "AI_LAB_DOSE_REPAIR_ENABLED", False),
             "enrichment_mode": getattr(settings, "AI_LAB_ENRICHMENT_MODE", "legacy"),
         }
         if report["runtime"].get("cache_error"):
