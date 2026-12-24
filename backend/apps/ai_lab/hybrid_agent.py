@@ -29,6 +29,8 @@ SEARCH_TOOL = {"type":"function","function":{"name":"search_references",
         "audience":{"type":"string","enum":["general","adult","pediatric","patient"]},
         "intent":{"type":"string","enum":list(lexical.INTENTS)},
         "keywords":{"type":"array","items":{"type":"string"},"maxItems":8},
+        "queries":{"type":"array","items":{"type":"string","minLength":2},"maxItems":5,
+            "description":"Optional focused English sub-queries for distinct aspects/branches (e.g. drug options, dose/regimen, special population/restrictions). Put the primary query in query; do not repeat it."},
         "question_profile":question_profile.SCHEMA,
         "retain_source_ids":{"type":"array","items":{"type":"string","pattern":"^P[1-9][0-9]*$"},"maxItems":48,
             "description":"On a complementary search, keep ONLY these existing source IDs for the answer. Omit irrelevant prior evidence. An empty list replaces all prior evidence."}},
@@ -42,6 +44,7 @@ PLANNING: First call search_references with a short English clinical query (4-14
 - Preserve negatives and unknowns; never invent vital signs, weight, labs or diagnoses.
 - For emergency/diagnosis/interaction cases choose the appropriate objectives and search the stated syndrome/entities; include both entities of a drug-disease/interaction question.
 - Use keywords only for discriminating findings or a secondary aspect. Do not repeat a query; if evidence is empty try one equivalent or broader query.
+- For a multi-aspect, multi-condition or broad drug-therapy question, add 2-4 focused English sub-queries in queries for the distinct aspects (drug options, dose/regimen, special population/restrictions) in addition to query; do not repeat query and keep the total at most 4.
 - After evidence, request a complementary search only for a still-missing aspect; set retain_source_ids to only the existing IDs needed. The newest tool result supersedes earlier ones; cite only its IDs.
 - linked_from is a literal source relation, not a treatment recommendation; respect its parent's preference, population and negation.
 - Do not ask for demographics that do not prevent a reference answer. If a dose needs missing weight/renal data, state that limit and give only the source-supported regimen.
@@ -110,11 +113,22 @@ def _arguments(call):
         value = json.loads(call["function"]["arguments"])
     except (ValueError,KeyError,TypeError):
         raise ProviderError("INVALID_SEARCH_TOOL_ARGUMENTS") from None
-    if not isinstance(value,dict) or set(value)-{"query","lookup_kind","audience","intent","keywords","retain_source_ids","question_profile","article_ids"}:
+    if not isinstance(value,dict) or set(value)-{"query","queries","lookup_kind","audience","intent","keywords","retain_source_ids","question_profile","article_ids"}:
         raise ProviderError("INVALID_SEARCH_TOOL_ARGUMENTS")
     query = value.get("query")
     if not isinstance(query,str) or len(query.strip())<2 or re.search(r"sk-[A-Za-z0-9_-]{16,}",query):
         raise ProviderError("INVALID_SEARCH_TOOL_ARGUMENTS")
+    if "queries" in value:
+        queries = value.get("queries")
+        if not isinstance(queries,list) or len(queries)>5:
+            raise ProviderError("INVALID_SEARCH_TOOL_ARGUMENTS")
+        cleaned = []
+        for item in queries:
+            if (not isinstance(item,str) or len(item.strip())<2
+                    or len(item)>400 or re.search(r"sk-[A-Za-z0-9_-]{16,}",item)):
+                raise ProviderError("INVALID_SEARCH_TOOL_ARGUMENTS")
+            cleaned.append(item.strip())
+        value["queries"] = list(dict.fromkeys(cleaned))
     for name, choices, default in [("lookup_kind",{"drug","topic"},"topic"),
         ("audience",{"general","adult","pediatric","patient"},"general"),("intent",set(lexical.INTENTS),"general")]:
         item = value.setdefault(name,default)
@@ -1017,6 +1031,7 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
             messages.append({**message,"content":None})
             arguments = _arguments(calls[0])
             candidate_profile = arguments.pop("question_profile",None)
+            planner_queries = arguments.pop("queries", None) or []
             if not queries:
                 profile = question_profile.for_question(candidate_profile, original) if candidate_profile else None
                 name = monographs.bare_name(original)
@@ -1069,10 +1084,27 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                 }
                 use_fast = bool(getattr(settings, "AI_LAB_FAST_PATH_ENABLED", False)) and not explicit_media
                 if use_fast:
+                    search_queries = [query]
+                    if getattr(settings, "AI_LAB_DECOMPOSE_QUERIES", False):
+                        seen_queries = {query.strip().casefold()}
+                        decomposed = [
+                            *planner_queries,
+                            *fast_retrieval.decompose_queries(
+                                query, question=original, question_profile=profile,
+                                intent=intent, audience=audience),
+                        ]
+                        for item in decomposed:
+                            text = " ".join(str(item or "").split())
+                            if text and text.casefold() not in seen_queries:
+                                seen_queries.add(text.casefold())
+                                search_queries.append(text)
+                        max_queries = max(1, min(6, int(getattr(
+                            settings, "AI_LAB_DECOMPOSE_MAX_QUERIES", 4) or 4)))
+                        search_queries = search_queries[:max_queries]
                     try:
                         with telemetry.operation("retrieval"):
                             passages, audit = fast_retrieval.search_fast(
-                                retriever, [query],
+                                retriever, search_queries,
                                 question=persian.retrieval_question(original, analysis),
                                 audience=audience, intent=intent, lookup_kind=kind,
                                 question_profile=profile,

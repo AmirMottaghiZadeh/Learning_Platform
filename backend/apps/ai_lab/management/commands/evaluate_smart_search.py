@@ -168,10 +168,15 @@ class Command(BaseCommand):
                     )
 
                 if mode == "fast":
+                    fast_queries = [query]
+                    if getattr(settings, "AI_LAB_DECOMPOSE_QUERIES", False):
+                        fast_queries = fast_retrieval.decompose_queries(
+                            query, question=question, question_profile=profile,
+                            intent=intent, audience=audience)
                     try:
                         with telemetry.operation("retrieval"):
                             passages, audit = fast_retrieval.search_fast(
-                                retriever, [query], question=search_question,
+                                retriever, fast_queries, question=search_question,
                                 audience=audience, intent=intent, lookup_kind="topic",
                                 question_profile=profile,
                             )

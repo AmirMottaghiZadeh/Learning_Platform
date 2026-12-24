@@ -36,6 +36,72 @@ def _owns_connection():
     return settings.RUNNING_TESTS and threading.current_thread() is threading.main_thread()
 
 
+def decompose_queries(query, *, question="", question_profile=None, intent="general", audience="general"):
+    """Build focused sub-queries for a question's distinct aspects.
+
+    Deterministic fallback for the planner's optional ``queries`` list: a
+    broad drug-therapy/regimen question always gets a dose-focused query, a
+    multi-condition/comparison question gets one focused query per condition
+    and stated population constraints get a management query. Returns at most
+    ``AI_LAB_DECOMPOSE_MAX_QUERIES`` queries, primary first, deduplicated.
+    """
+    base = " ".join(str(query or "").split())
+    if not base:
+        return []
+    max_queries = max(1, min(6, int(getattr(settings, "AI_LAB_DECOMPOSE_MAX_QUERIES", 4) or 4)))
+    result = [base]
+    if not question_profile:
+        return result
+    from apps.ai_lab import lexical, question_profile as profiles
+    seen = {base.casefold()}
+
+    def add(text):
+        cleaned = " ".join(str(text or "").split())
+        if (len(cleaned) >= 2 and len(result) < max_queries
+                and cleaned.casefold() not in seen):
+            seen.add(cleaned.casefold())
+            result.append(cleaned)
+
+    conditions = [
+        row["name"] for row in (question_profile.get("conditions") or ())
+        if isinstance(row, dict) and row.get("status") != "excluded" and row.get("name")
+    ]
+    medications = [
+        str(name) for name in (question_profile.get("medications") or ()) if str(name).strip()
+    ]
+    constraints = [
+        str(item) for item in (question_profile.get("constraints") or ()) if str(item).strip()
+    ]
+    try:
+        broad = bool(profiles.broad_general_therapy(question, question_profile))
+    except Exception:
+        broad = False
+    need_dose = bool(
+        lexical.regimen_evidence(question_profile) or broad
+        or intent in {"dose", "renal_dose"}
+    )
+    primary = conditions[0] if conditions else (medications[0] if medications else "")
+    if need_dose and primary:
+        if medications:
+            add(" ".join([*medications[:3], primary, "dose dosing regimen"]))
+        else:
+            add(f"{primary} drug dose dosing regimen")
+    if primary:
+        for constraint in constraints[:2]:
+            add(f"{primary} {constraint} treatment management dosing")
+    for other in conditions[1:3]:
+        if intent in {"diagnosis", "differential"}:
+            add(f"{other} diagnosis differential clinical features")
+        else:
+            add(f"{other} treatment management")
+    if len(conditions) > 1 and (
+            question_profile.get("kind") == "comparison"
+            or set(question_profile.get("objectives") or ()) & {"diagnosis", "differential", "comparison"}):
+        for condition in conditions[:3]:
+            add(f"{condition} diagnosis differential clinical features")
+    return result[:max_queries]
+
+
 def _limits():
     top_k = max(1, min(50, int(getattr(settings, "AI_LAB_FAST_TOP_K", 10) or 10)))
     candidates = max(top_k, min(200, int(getattr(settings, "AI_LAB_FAST_CANDIDATES", 40) or 40)))
