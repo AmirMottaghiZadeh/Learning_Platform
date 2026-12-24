@@ -1,0 +1,250 @@
+"""Phase C deterministic 100-case smart-search benchmark and regression gate.
+
+Runs the real hybrid retrieval + Phase A/B gating + ordered_evidence/admission
+pipeline without calling the planner or writer LLM, then scores each case
+against the fixed dataset's expected articles, facts/doses and citations.
+Runs whose metrics or per-stage latency cross the gate thresholds exit with
+CommandError("REGRESSION_GATE_FAILED").
+"""
+from datetime import datetime, timezone
+import json
+import logging
+import re
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+from django.conf import settings
+from django.core.management.base import BaseCommand, CommandError
+
+from apps.ai_lab import evaluation, hybrid_agent as agent, lexical, persian, phase_c
+from apps.ai_lab import question_profile as profiles, telemetry
+from apps.ai_retrieval import regimens, reranker
+from apps.ai_retrieval.models import RetrievalGeneration, RetrievalHead
+from apps.ai_retrieval.retrieval import HybridRetriever
+
+logger = logging.getLogger(__name__)
+
+
+class Command(BaseCommand):
+    help = ("Score the deterministic smart-search pipeline on the Phase C 100-case "
+            "benchmark (facts, doses, citations, completeness, p50/p95 stage latency) "
+            "and fail when the regression gate is violated.")
+
+    def add_arguments(self, parser):
+        parser.add_argument("--dataset", default=str(phase_c.DEFAULT_DATASET))
+        parser.add_argument("--gates", default=str(phase_c.DEFAULT_GATES))
+        parser.add_argument("--limit", type=int, default=0, help="Only the first N cases.")
+        parser.add_argument("--case", action="append", dest="case_ids", help="Repeat to select case IDs.")
+        parser.add_argument("--generation", default="", help="Retrieval generation id; default is the active one.")
+        parser.add_argument("--baseline", default="", help="Previous --json report or summary JSON for comparison.")
+        parser.add_argument("--json", default="", help="Write the full report to this new file.")
+        parser.add_argument("--no-gate", action="store_true", help="Report without failing on gate violations.")
+        parser.add_argument("--ks", nargs="+", type=int, default=[1, 5, 10])
+
+    def handle(self, *args, **options):
+        try:
+            self._run(options)
+        except CommandError:
+            raise
+        except Exception:
+            logger.exception("phase c evaluation failed")
+            raise CommandError("PHASE_C_EVALUATION_FAILED") from None
+
+    def _generation(self, identifier):
+        if identifier:
+            try:
+                return RetrievalGeneration.objects.get(pk=identifier)
+            except (RetrievalGeneration.DoesNotExist, ValueError):
+                raise CommandError("HYBRID_INDEX_NOT_READY") from None
+        head = RetrievalHead.objects.select_related("active").first()
+        if head is None or head.active is None:
+            raise CommandError("HYBRID_INDEX_NOT_READY")
+        return head.active
+
+    def _run(self, options):
+        ks = sorted({k for k in options["ks"] if 1 <= k <= 50}) or [1, 5, 10]
+        dataset_path = Path(options["dataset"])
+        dataset = phase_c.load_benchmark(dataset_path)
+        cases = dataset["cases"]
+        if options["case_ids"]:
+            selected = set(options["case_ids"])
+            if selected - {case["id"] for case in cases}:
+                raise CommandError("UNKNOWN_CASE_ID")
+            by_id = {case["id"]: case for case in cases}
+            cases = [by_id[identifier] for identifier in dict.fromkeys(options["case_ids"])]
+        if options["limit"]:
+            cases = cases[:max(1, int(options["limit"]))]
+        generation = self._generation(options["generation"])
+        request = SimpleNamespace(
+            user=SimpleNamespace(pk="phase-c-eval", is_authenticated=True, is_staff=True))
+        rows = [self._run_case(case, request, generation, ks) for case in cases]
+        summary = phase_c.summarize(rows, ks=ks)
+        issues = []
+        if not options["no_gate"]:
+            gates = phase_c.load_gates(options["gates"])
+            baseline = None
+            if options["baseline"]:
+                previous = json.loads(Path(options["baseline"]).read_text())
+                baseline = previous.get("summary", previous)
+            issues = phase_c.evaluate_gate(summary, gates, baseline=baseline)
+        report = {
+            "schema": 1,
+            "kind": "smart_search_phase_c_evaluation",
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "dataset": str(dataset_path),
+            "dataset_version": dataset.get("version"),
+            "generation": str(generation.pk),
+            "ks": ks,
+            "summary": summary,
+            "gate": {"ok": not issues, "issues": issues},
+            "runs": rows,
+        }
+        self._print(report)
+        if options["json"]:
+            evaluation.write_private_json(options["json"], report)
+            self.stdout.write(f"json: {options['json']}")
+        if issues:
+            raise CommandError("REGRESSION_GATE_FAILED")
+
+    def _run_case(self, case, request, generation, ks):
+        row = {"id": case["id"], "category": case.get("category", "unspecified"),
+               "expect": case.get("expect", "answerable")}
+        started = time.perf_counter()
+        trace = telemetry.Trace()
+        try:
+            question = case["question"]
+            analysis = persian.analyze(question)
+            query = analysis.get("query", "")
+            if not query:
+                row.update(status="skipped", error_code="NO_LEXICON_QUERY")
+                return row
+            raw_profile = persian.analysis_profile(analysis)
+            profile = None
+            if raw_profile:
+                try:
+                    profile = profiles.validate(raw_profile)
+                    profile = profiles.for_question(profile, question)
+                    profile = persian.enrich_profile(
+                        persian.normalize_profile(profile), analysis)
+                except Exception:
+                    profile = None
+            audience = persian.analysis_audience(analysis) or "general"
+            intent = (profile or {}).get("objectives", ["general"])[0]
+            semantic_queries = persian.clinical_queries(query, analysis, profile)
+            retriever = HybridRetriever(request, generation=generation)
+            with trace.activate():
+                passages, audit = retriever.search(
+                    query,
+                    question=persian.retrieval_question(question, analysis),
+                    semantic_query=semantic_queries[0] if semantic_queries else query,
+                    semantic_queries=semantic_queries,
+                    question_profile=profile, intent=intent, lookup_kind="topic",
+                    audience=audience, keywords=[],
+                )
+                vector_scores = audit.get("vector_scores") or {}
+                regimen_drugs = list(dict.fromkeys(
+                    (audit.get("source_context") or {}).get("regimen_drugs", ())
+                    or (profile or {}).get("medications", ())
+                ))
+                roles = (
+                    regimens.regimen_roles(passages, regimen_drugs, profile, query, audience)
+                    if profile and lexical.regimen_evidence(profile) else {}
+                )
+                subtree_scope_ids = (
+                    set(audit.get("subtree_passage_ids") or ())
+                    | set(audit.get("subtree_table_ids") or ())
+                ) or None
+                paragraph_scores = ((audit.get("hierarchy") or {}).get("paragraph_scores") or None)
+                requirements = (
+                    agent._requirements(question, intent, profile) if profile else []
+                )
+                ordered = agent.ordered_evidence(
+                    passages, query, requirements, question,
+                    question_profile=profile, intent=intent, lookup_kind="topic",
+                    audience=audience, keywords=[],
+                    regimen_roles=roles or None,
+                    vector_scores=vector_scores,
+                    subtree_ids=subtree_scope_ids,
+                    paragraph_scores=paragraph_scores,
+                )
+                if getattr(settings, "AI_LAB_RERANK_ENABLED", False) and ordered:
+                    pinned_ids = agent._rerank_pinned_ids(
+                        ordered, roles, regimen_drugs, requirements)
+                    ordered, rerank_audit = reranker.rerank_passages(
+                        question, ordered, profile=profile, requirements=requirements,
+                        intent=intent, pinned_ids=pinned_ids,
+                    )
+                    audit["rerank"] = rerank_audit
+                overhead = (
+                    agent.token_count(agent.AGENT_PROMPT)
+                    + agent.token_count(json.dumps(agent.SEARCH_TOOL, ensure_ascii=False))
+                    + agent.token_count(json.dumps({"question": question, "history": []}, ensure_ascii=False))
+                    + agent.token_count(json.dumps({
+                        "question_profile": profile, "requirements": requirements,
+                    }, ensure_ascii=False))
+                    + 160
+                )
+                evidence_budget = max(1200, settings.AI_LAB_HYBRID_CONTEXT_TOKENS - overhead)
+                admitted, short_ids = {}, {}
+                agent._admit_evidence(
+                    admitted, short_ids, ordered, token_budget=evidence_budget,
+                    protected_ids=subtree_scope_ids or (),
+                )
+                selected = list(admitted.values())
+                metrics = phase_c.evaluate_case(case, selected, ks=ks)
+            snapshot = trace.snapshot()
+            operations = {
+                name: round(float(stats.get("elapsed_ms") or 0.0), 2)
+                for name, stats in (snapshot.get("operations") or {}).items()
+            }
+            row.update(
+                status="complete", **metrics,
+                wall_ms=round((time.perf_counter() - started) * 1000, 1),
+                operations=operations,
+                selected_passages=len(admitted),
+                audit={
+                    "score_mode": audit.get("score_mode"),
+                    "degraded": audit.get("degraded"),
+                    "hierarchy_articles": (audit.get("hierarchy") or {}).get("articles"),
+                    "hierarchy_subtrees": (audit.get("hierarchy") or {}).get("subtrees"),
+                    "evidence_considered": len(ordered),
+                    "rerank": audit.get("rerank"),
+                },
+            )
+            return row
+        except Exception as exc:
+            code = getattr(exc, "code", "PHASE_C_CASE_FAILED")
+            if not isinstance(code, str) or not re.fullmatch(r"[A-Z_]{1,64}", code):
+                code = "PHASE_C_CASE_FAILED"
+            row.update(status="failed", error_code=code,
+                       wall_ms=round((time.perf_counter() - started) * 1000, 1))
+            return row
+
+    def _print(self, report):
+        summary = report["summary"]
+        self.stdout.write(
+            f"cases={summary['cases']} completed={summary['completed']} "
+            f"skipped={summary['skipped']} failed={summary['failed']}")
+        metrics = [
+            f"{key}={summary.get(key)}"
+            for key in ("recall_at_1", "recall_at_5", "recall_at_10", "fact_coverage",
+                        "dose_coverage", "citation_validity", "completeness")
+            if key in summary
+        ]
+        self.stdout.write("metrics: " + ", ".join(metrics))
+        self.stdout.write(
+            f"latency_ms: p50={summary.get('total_wall_p50_ms')} "
+            f"p95={summary.get('total_wall_p95_ms')}")
+        for stage, value in (summary.get("stage_p95_ms") or {}).items():
+            self.stdout.write(f"  stage_p95 {stage}: {value} ms")
+        if report["gate"]["issues"]:
+            self.stdout.write("GATE FAILED:")
+            for issue in report["gate"]["issues"]:
+                self.stdout.write(f"  {issue}")
+        else:
+            self.stdout.write("GATE OK")
+        for row in report["runs"]:
+            if row.get("status") != "complete":
+                self.stdout.write(
+                    f"  {row['id']}: {row.get('status')} {row.get('error_code', '')}")

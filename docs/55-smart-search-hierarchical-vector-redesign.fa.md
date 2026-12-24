@@ -1,7 +1,7 @@
 # بازطراحی سرچ هوشمند فارمنتا: بازیابی سلسله‌مراتبی، بردارمحور و اصلاح دوزینگ
 
 **تاریخ:** ۱۴۰۵/۱۰/۰۱ (`2026-12-22`)  
-**وضعیت:** فازهای ۱–۳ پیاده‌سازی شدند؛ راستی‌آزمایی مستقل ۲۰۲۶-۱۲-۲۲ دو شکست تست و چند مغایرت را ثبت کرد (بخش ۷) و اصلاحات در ۳ فاز بعدی برنامه‌ریزی شدند (بخش ۹). راستی‌آزمایی معماری ۲۰۲۶-۱۲-۲۴ (بخش ۲۸) و فازبندی A–D (بخش ۲۹) ثبت شد و **فاز A + گیت معنایی (بخش‌های ۳۰–۳۱) و فاز B (بخش ۳۲)** اجرا شدند.
+**وضعیت:** فازهای ۱–۳ پیاده‌سازی شدند؛ راستی‌آزمایی مستقل ۲۰۲۶-۱۲-۲۲ دو شکست تست و چند مغایرت را ثبت کرد (بخش ۷) و اصلاحات در ۳ فاز بعدی برنامه‌ریزی شدند (بخش ۹). راستی‌آزمایی معماری ۲۰۲۶-۱۲-۲۴ (بخش ۲۸) و فازبندی A–D (بخش ۲۹) ثبت شد و **فاز A + گیت معنایی (بخش‌های ۳۰–۳۱)، فاز B (بخش ۳۲) و فاز C (بخش ۳۳)** اجرا شدند.
 **آمار کل تغییرات:** ۲۴ فایل تغییر‌یافته/حذف‌شده (`+913 / -1853` خط، خالص `−940` خط) + ۴ فایل جدید (`hierarchy.py` و ۳ مجموعه تست فاز ۱–۳)
 
 ---
@@ -1298,7 +1298,7 @@ cd backend && python manage.py test apps.ai_retrieval.test_p2_regressions apps.a
 4. تضمین قطعی دوز/رژیم داروهای توصیه‌شده + توصیهٔ اصلی + محدودیت‌ها؛
 5. ساخت context کوچک، مرتب و بودجه‌دار برای writer.
 
-### ۲۹.۴ فاز C — ارزیابی و پایش
+### ۲۹.۴ فاز C — ارزیابی و پایش — ✅ انجام‌شده (گزارش در بخش ۳۳)
 
 - بنچمارک ۱۰۰ سؤالی با expected facts/doses؛ معیارهای recall@k، پوشش دوز، اعتبار ارجاع، کامل‌بودن و p50/p95؛ بودجهٔ زمانی هر مرحله و گیت رگرسیون برای هر تغییر.
 
@@ -1409,3 +1409,48 @@ cd backend && python manage.py test apps.ai_retrieval.test_p2_regressions apps.a
 - **`complete_mentioned_drugs`:** هنوز مونوگراف‌های داروهای نام‌برده‌شده در شواهد (مثل Pioglitazone/Rosiglitazone در سؤال بارداری) را می‌آورد؛ این مسیر در فاز B تغییر نکرد و نامزد اصلاح در فاز C/D (یا یک اصلاح هدفمند بعدی) باقی است.
 - **بدون trace عددی جدید:** اعداد زمان/حجم فاز A در §۳۰.۲ معتبر می‌مانند؛ سقف ۸۰ kاندید و rerank فقط عمق استخر را کم/مرتب می‌کنند، ولی عدد نهایی به LLM واقعی و env سرور وابسته است و باید در تست‌های trace بعدی اندازه‌گیری شود.
 - **کامیت:** تغییرات فاز B در کامیت جداگانه‌ای پس از این مستندات ثبت می‌شود.
+
+---
+
+## ۳۳. گزارش اجرای فاز C — بنچمارک ۱۰۰ سؤالی، متریک‌ها و گیت رگرسیون (۲۰۲۶-۱۲-24)
+
+**وضعیت:** ✅ پیاده‌سازی و با تست‌ها تأیید شد؛ اجرای کامل `apps.ai_lab + apps.ai_retrieval + apps.uptodate`: **۷۲۵/۷۲۵ موفق** (`169.1s`). **اجرای کامل ۱۰۰ سؤالی بنچمارک با embedding واقعی انجام نشد** (فقط یک smoke تک‌کیسی اجرا شد؛ صادقانه در §۳۳.۴).
+
+### ۳۳.۱ فایل‌ها و تغییرات
+
+| فایل | توضیح |
+|---|---|
+| `backend/apps/ai_lab/benchmark/phase_c_cases.json` (جدید) | بنچمارک ۱۰۰ سؤالی فاز C (version `phase-c-2026-12-24-v1`) که از ۱۰۰ کیس موجود `cases.json` ساخته شد. هر کیس: `id`, `category`, `expect`, `question`, `expected_sources`, `expected_facts`, `expected_doses`, `dose_required`, `annotation_status`. آمار: **۱۰۰ سؤال** (۹۵ answerable + ۵ abstain)، **۱۵۰ expected fact** (از heading و terms)، **۱۶۱ expected dose** در **۴۶ سؤال دارودرمانی/دوز**؛ همهٔ headingهای مورد انتظار در ایندکس محلی پیدا شدند (`missing_headings=0`)؛ **source-derived** (نه تأیید بالینی انسانی). |
+| `backend/apps/ai_lab/phase_c.py` (جدید) | توابع خالص و بدون مدل: `load_benchmark` (اعتبارسنجی اسکیمای ۱۰۰ کیس)، `load_gates`، `normalize_text`، `recall_at`، `fact_is_covered`، `passage_is_citable`، `evaluate_case`، `percentile`، `summarize`، `evaluate_gate`. |
+| `backend/apps/ai_lab/benchmark/phase_c_gates.json` (جدید) | آستانه‌های اولیهٔ گیت: `recall_at_5 ≥ 0.70`، `fact_coverage ≥ 0.60`، `dose_coverage ≥ 0.40`، `citation_validity ≥ 0.95`، `completeness ≥ 0.50`؛ بودجه‌های تأخیر: `total_wall_p50 ≤ 30s`، `total_wall_p95 ≤ 60s` و سقف stage p95 برای `hierarchy_scope=8s`، `embedding=12s`، `rerank=20s`، `evidence_focus=8s`، `source_link_enrichment=10s`، `drug_fact_completion=8s`، `source_context=8s`؛ `baseline_tolerance` برای مقایسه با baseline (۰٫۰۳ برای متریک‌های نسبت، ۰ برای citation_validity). |
+| `backend/apps/ai_lab/management/commands/evaluate_smart_search.py` (جدید) | فرمان ارزیابی deterministic ۱۰۰ سؤالی (بدون planner/writer LLM): با `persian.analyze` + `persian.analysis_profile` → `validate`/`for_question`/`enrich_profile` → `HybridRetriever.search` (گیت‌های فاز A/معنایی) → `ordered_evidence` → `reranker.rerank_passages` (اگر `AI_LAB_RERANK_ENABLED` روشن باشد) → `_admit_evidence` (همان بودجهٔ writer)؛ سپس متریک‌های هر کیس و زمان هر مرحله از `telemetry.Trace` را جمع و خروجی JSON/گیت می‌سازد. گزینه‌ها: `--dataset --gates --limit --case --generation --baseline --json --no-gate --ks`. در شکست گیت با `CommandError("REGRESSION_GATE_FAILED")` خارج می‌شود. |
+| `backend/apps/ai_lab/test_phase_c_evaluation.py` (جدید) | ۹ تست: اسکیمای ۱۰۰ کیس و facts/doses، متریک‌های recall/fact/dose/citation/completeness، رد citation نامعتبر، abstain، `summarize` و percentile، `evaluate_gate` (حداقل متریک/بودجه تأخیر/رگرسیون نسبت به baseline)، و اتصال فرمان به چاپ/GATE FAILED. |
+| `docs/10-commands.md` | ردیف فرمان `evaluate_smart_search` با گزینه‌ها اضافه شد. |
+
+### ۳۳.۲ تعریف متریک‌ها (صریح و قابل بازتولید)
+
+- **`recall_at_k` (k=1,5,10):** نسبت مقالات مورد انتظار (`expected_sources[].article_id`) که در k مقالهٔ اول شواهد پذیرفته‌شدهٔ نویسنده (به ترتیب اولین ظهور در `evidence_articles`) حاضرند؛ میانگین روی کیس‌های answerable.
+- **`fact_coverage`:** نسبت `expected_facts` پوشش‌داده‌شده؛ یک fact وقتی پوشش یافته که حداقل یک پاراگراف پذیرفته‌شده از همان `article_id` باشد و مسیر heading آن شامل heading مورد انتظار (یا termهای استخراج‌شده) باشد.
+- **`dose_coverage`:** نسبت `expected_doses` که رشتهٔ نرمال‌شدهٔ دوز (مثل `50 mg` یا `0.7 to 1.0 units/kg/day`) در متن شواهد پذیرفته‌شده پیدا شود؛ میانگین روی کیس‌های دارای دوز.
+- **`citation_validity`:** نسبت پاراگراف‌های پذیرفته‌شده با `target` ساختاری معتبر (`screen=uptodateArticle`، `params.id/sectionId/searchAnchor` و `content_hash` ۶۴ کاراکتر hex و متن/مدیا غیرخالی). این اعتبارسنجی **ساختاری** است؛ اعتبارسنجی کامل متن/ارجاع از منبع اصلی در `evaluate_reference_search` (Surface/UpToDate) باقی است.
+- **`completeness`:** کیس کامل است اگر همهٔ مقالات مورد انتظار در شواهد پذیرفته‌شده باشند، `fact_coverage=1`، `dose_coverage=1` (اگر دوز مورد انتظار دارد) و `citation_validity=1`.
+- **تأخیر:** `total_wall_p50_ms`/`total_wall_p95_ms` از زمان کل هر کیس و `stage_p95_ms` برای هر عملیات `telemetry.Trace` (شامل `hierarchy_scope`، `embedding`، `lexical_retrieval`، `evidence_focus`، `source_context`، `source_link_enrichment`، `drug_fact_completion`، و در صورت فعال بودن `rerank`).
+
+### ۳۳.۳ تست‌ها و smoke
+
+- **تست کامل:** `apps.ai_lab + apps.ai_retrieval + apps.uptodate`: **۷۲۵/۷۲۵ موفق** (`169.063s`). تست فاز C: ۹/۹.
+- **smoke تک‌کیسی** (`evaluate_smart_search --case topic-enuresis-treatment --no-gate` روی دیتابیس محلی، embedding واقعی، بدون rerank):
+  - `completed=1`, `recall_at_1=1.0`, `recall_at_5=1.0`, `recall_at_10=1.0`, `fact_coverage=0.6667`, `dose_coverage=0.0`, `citation_validity=1.0`, `completeness=0.0`, `wall=25.8s` (سرد؛ `embedding=7.87s`، `lexical_retrieval=7.75s`، `scope_bind=5.83s`، `source_context=1.58s`، `hierarchy_scope=0.73s`).
+  - این فقط یک کیس و با کش سرد است و نمایندهٔ کل بنچمارک نیست؛ `completeness=0` نشان می‌دهد شواهد این کیس همهٔ دوزهای مورد انتظار را نداشته‌اند (نقطهٔ عیب‌یابی مفید برای گام بعدی).
+
+### ۳۳.۴ محدودیت‌ها و نکات صادقانه
+
+- **اجرای کامل ۱۰۰ کیسی انجام نشد:** به‌دلیل هزینه/زمان embedding و rerank، فقط smoke تک‌کیسی با embedding واقعی اجرا شد. آستانه‌های `phase_c_gates.json` **اولیه** هستند و باید پس از اولین اجرای کامل (`evaluate_smart_search --json baseline.json --no-gate`) روی baseline واقعی کالیبره شوند؛ سپس با `--baseline` به گیت رگرسیون تبدیل می‌شوند.
+- **facts/doses خودکار از منبع استخراج شده‌اند** (headingها + regex دوز)، نه gold استانداردِ تأییدشدهٔ بالینی؛ دقت آن‌ها برای گیت رگرسیون مناسب است اما برای داوری بالینی کافی نیست (داوری بالینی در `evaluate_reference_search` با review انسانی/جدید باقی است).
+- **گیت در حالت deterministic است:** planner و writer واقعی صدا زده نمی‌شوند؛ بنابراین `citation_validity` ساختاری است و «کامل‌بودن» بر پایهٔ شواهد رسیده به نویسنده است، نه کیفیت نهایی متن مدل. برای ارزیابی end-to-end کیفی، `evaluate_reference_search` (با پرداخت API) و بنچمارک انسانی همچنان لازم است.
+- **baseline:** برای استفاده در CI/سرور پس از دیپلوی:
+  ```bash
+  python manage.py evaluate_smart_search --json /tmp/phase-c-baseline.json --no-gate
+  python manage.py evaluate_smart_search --baseline /tmp/phase-c-baseline.json --json /tmp/phase-c-followup.json
+  ```
+  در صورت افت بیش از `baseline_tolerance` یا عبور از بودجهٔ هر مرحله، فرمان با `REGRESSION_GATE_FAILED` خارج می‌شود (exit code غیرصفر). گزارش به‌صورت فایل خصوصی (`0600`) نوشته می‌شود.
