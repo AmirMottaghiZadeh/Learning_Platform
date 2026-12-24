@@ -177,8 +177,7 @@ class Command(BaseCommand):
                     )
                     audit["rerank"] = rerank_audit
                 overhead = (
-                    agent.token_count(agent.AGENT_PROMPT)
-                    + agent.token_count(json.dumps(agent.SEARCH_TOOL, ensure_ascii=False))
+                    agent.fixed_prompt_tokens()
                     + agent.token_count(json.dumps({"question": question, "history": []}, ensure_ascii=False))
                     + agent.token_count(json.dumps({
                         "question_profile": profile, "requirements": requirements,

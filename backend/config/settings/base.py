@@ -816,10 +816,6 @@ AI_LAB_LEXICAL_STATEMENT_TIMEOUT_MS = config("AI_LAB_LEXICAL_STATEMENT_TIMEOUT_M
 # Existing article titles shown to the planner in its single call. The model may
 # select article_ids from this list; no extra provider request is made.
 AI_LAB_PLAN_CANDIDATE_ARTICLES = config("AI_LAB_PLAN_CANDIDATE_ARTICLES", default=32, cast=int)
-# One optional model-chosen supplementary read when the first evidence misses a
-# requested aspect and unread candidate articles remain. Capped at one round.
-AI_LAB_HYBRID_MODEL_ROUND = config("AI_LAB_HYBRID_MODEL_ROUND", default=True, cast=bool)
-AI_LAB_HYBRID_MODEL_ROUND_ARTICLES = config("AI_LAB_HYBRID_MODEL_ROUND_ARTICLES", default=3, cast=int)
 AI_LAB_HYBRID_CONTEXT_TOKENS = config("AI_LAB_HYBRID_CONTEXT_TOKENS", default=16000, cast=int)
 # The writer needs enough room for a complete multi-condition or multi-aspect
 # answer; the evidence budget is separate and still bounded above.

@@ -96,8 +96,6 @@ def prepare(question, alias, sources, history, request):
             inputs["evidence_linked_passages"] = settings.AI_LAB_HYBRID_EVIDENCE_LINKED_PASSAGES
             inputs["plan_candidates"] = settings.AI_LAB_PLAN_CANDIDATE_ARTICLES
             inputs["lexical_timeout_ms"] = settings.AI_LAB_LEXICAL_STATEMENT_TIMEOUT_MS
-            inputs["model_round"] = [settings.AI_LAB_HYBRID_MODEL_ROUND,
-                                     settings.AI_LAB_HYBRID_MODEL_ROUND_ARTICLES]
             inputs["source_context"] = {key:getattr(settings,key) for key in [
                 "AI_LAB_SOURCE_CONTEXT_ENABLED","AI_LAB_SOURCE_CONTEXT_START_ARTICLES",
                 "AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES","AI_LAB_HIERARCHY_ARTICLES",

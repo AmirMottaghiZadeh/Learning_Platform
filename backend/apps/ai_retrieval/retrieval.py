@@ -235,6 +235,7 @@ class HybridRetriever:
         self._article_cache = {}
         self._section_cache = {}
         self._label_cache = {}
+        self._catalog_cache = {}
         # When an exhausted article allowance rejects every candidate, the
         # search must surface the plan limit (402) instead of reporting a
         # fabricated "no evidence" answer.
@@ -810,6 +811,36 @@ class HybridRetriever:
             return {}
 
     def catalog_ids(self, query, audience, intent="general", lookup_kind="topic", question_profile=None):
+        """Memoized per-request wrapper around _catalog_ids_uncached.
+
+        One search asks for the same alias catalog from scope binding, the
+        hierarchy block and lexical_ids; computing it three times spent
+        seconds of pure Python per query.
+        """
+        cache = getattr(self, "_catalog_cache", None)
+        if cache is None:
+            cache = self._catalog_cache = {}
+        key = salted_hmac("catalog-ids", json.dumps([
+            str(self.generation.pk), query, audience, intent, lookup_kind,
+            question_profile or {},
+        ], ensure_ascii=False, sort_keys=True, default=str), algorithm="sha256").hexdigest()
+        cached = cache.get(key)
+        if cached is not None:
+            result, groups, correction = cached
+            self._catalog_groups = [list(group) for group in groups]
+            if correction:
+                self.spell_correction = correction
+            return list(result)
+        result = self._catalog_ids_uncached(
+            query, audience, intent, lookup_kind, question_profile)
+        cache[key] = (
+            list(result),
+            [list(group) for group in (self._catalog_groups or ())],
+            getattr(self, "spell_correction", ""),
+        )
+        return result
+
+    def _catalog_ids_uncached(self, query, audience, intent="general", lookup_kind="topic", question_profile=None):
         # The topic list of each alias-matched concept, in match order. Root
         # selection reads it so every named entity keeps a root of its own.
         self._catalog_groups = []
