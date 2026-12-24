@@ -146,8 +146,6 @@ def _cached_plan(key):
 def _requirements(question, intent, profile=None):
     if profile is not None:
         result = question_profile.requirements(profile)
-        if lexical.treatment_selection_without_regimen(question) and not set(profile["objectives"]) & {"contraindications", "monitoring"}:
-            result = [requirement for requirement in result if requirement not in {"drug_regimen", "important_restrictions"}]
         from apps.ai_retrieval.media import requested
         if requested(question) and not set(profile["objectives"]) & {"drug_therapy","dose","renal_dose"}:
             result.append("requested_media")
@@ -369,10 +367,65 @@ def _is_background_or_xref(passage):
     return False
 
 
+def recommended_drugs(passages, drug_names, limit=2):
+    """Drug names promoted by affirmative recommendation sentences.
+
+    Phase 1: the dose guarantee follows the source's recommended drugs (the
+    names that appear most often in affirmative recommendation sentences),
+    not an arbitrary source-context order (for example quetiapine/lurasidone
+    before first-line SSRIs). Dosing rows and negative/avoid sentences are
+    ignored as recommendation sources.
+    """
+    names = []
+    for name in drug_names or ():
+        normalized = normalize(str(name or ""))
+        if normalized and normalized not in names:
+            names.append(normalized)
+    if not names:
+        return []
+    scores = {}
+    for order, passage in enumerate(passages or ()):
+        text = passage.text or ""
+        if not retrieval_evidence.RECOMMENDATION.search(text):
+            continue
+        path = " > ".join(str(part) for part in (passage.heading_path or (passage.section,)) if part)
+        if re.search(lexical.REGIMEN_HEADING, path, re.I):
+            continue
+        for sentence in re.split(r"(?<=[.!?])\s+|\n", text):
+            if not sentence or not retrieval_evidence.RECOMMENDATION.search(sentence):
+                continue
+            if regimens.EXCLUDED.search(sentence):
+                continue
+            padded = " " + normalize(sentence) + " "
+            for name in names:
+                if name in scores and scores[name][0] >= 0:
+                    indexes = [
+                        padded.find(" " + alias + " ")
+                        for alias in regimens.drug_aliases(name)
+                    ]
+                    indexes = [index for index in indexes if index >= 0]
+                    if indexes:
+                        count, first_order, first_index = scores[name]
+                        scores[name] = (count + 1, first_order,
+                                        min(first_index, min(indexes)))
+                else:
+                    indexes = [
+                        padded.find(" " + alias + " ")
+                        for alias in regimens.drug_aliases(name)
+                    ]
+                    indexes = [index for index in indexes if index >= 0]
+                    if indexes:
+                        scores[name] = (1, order, min(indexes))
+    # Most frequently recommended first, then earliest recommendation passage
+    # and earliest mention inside that passage.
+    ranked = sorted(scores, key=lambda name: (-scores[name][0], scores[name][1], scores[name][2], name))
+    return ranked[:max(1, int(limit or 1))]
+
+
 def ordered_evidence(passages, query, requirements, question="", *, question_profile=None,
                      intent="general", lookup_kind="topic", audience="general", keywords=(),
                      regimen_roles=None, vector_scores=None, subtree_ids=None,
-                     paragraph_scores=None):
+                     paragraph_scores=None, regimen_drugs=()):
     """Order retrieved passages inside the vector-driven pipeline (Phase 5).
 
     1. Structural 2-layer sort: non-background/non-xref passages precede
@@ -421,7 +474,15 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
                 for drug, part in (regimen_roles.get(passage.id) or ()):
                     if part == "amount":
                         by_drug.setdefault(drug, []).append(passage)
-            for drug in list(by_drug.keys())[:dose_cap]:
+            ordered_drugs = recommended_drugs(
+                [passage for _idx, passage in foreground],
+                list(dict.fromkeys([*(regimen_drugs or ()), *by_drug.keys()])),
+            )
+            ordered_drugs = [
+                drug for drug in ordered_drugs if drug in by_drug
+            ]
+            ordered_drugs += [drug for drug in by_drug if drug not in ordered_drugs]
+            for drug in ordered_drugs[:dose_cap]:
                 # Best dose_line rows first, then highest cosine similarity.
                 candidates_for_drug = sorted(
                     by_drug[drug],
@@ -598,16 +659,35 @@ def _rerank_pinned_ids(ordered, roles, regimen_drugs, requirements):
             seen.add(passage.id)
             pinned.append(passage.id)
 
-    top_drugs = []
-    for name in (regimen_drugs or ())[:2]:
-        normalized = normalize(str(name or ""))
-        if normalized and normalized not in top_drugs:
-            top_drugs.append(normalized)
+    top_drugs = recommended_drugs(ordered, regimen_drugs, limit=2)
+    if not top_drugs:
+        # No recommendation sentence was found in the evidence; keep the old
+        # bounded fallback order instead of hiding the dose rows entirely.
+        for name in regimen_drugs or ():
+            if len(top_drugs) >= 2:
+                break
+            normalized = normalize(str(name or ""))
+            if normalized and normalized not in top_drugs:
+                top_drugs.append(normalized)
     for drug in top_drugs:
+        matched = False
         for passage in ordered:
             parts = (roles or {}).get(passage.id) or ()
             if any(normalize(str(part_name)) == drug and part == "amount"
                    for part_name, part in parts):
+                add(passage)
+                matched = True
+                break
+        if matched:
+            continue
+        # Role extraction may not have reached a monograph row; fall back to
+        # a real dose line that names the recommended drug.
+        aliases = regimens.drug_aliases(drug)
+        for passage in ordered:
+            if not dose_line(passage.text or ""):
+                continue
+            padded = " " + normalize(passage.text or "") + " "
+            if any(" " + alias + " " in padded for alias in aliases):
                 add(passage)
                 break
     needed = set(requirements or ())
@@ -939,6 +1019,7 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                     vector_scores=vector_scores,
                     subtree_ids=subtree_scope_ids,
                     paragraph_scores=paragraph_scores,
+                    regimen_drugs=regimen_drugs,
                 )
                 rerank_audit = {"enabled": False}
                 if getattr(settings, "AI_LAB_RERANK_ENABLED", False) and ordered:

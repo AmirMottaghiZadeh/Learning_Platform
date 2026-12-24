@@ -155,9 +155,12 @@ def requirements(profile):
         result.append("entity_relationship")
     if goals & {"treatment", "drug_therapy"}:
         result.append("treatment_selection")
-    if profile["regimen_requested"]:
+    # Phase 1: a first-line/later-line drug-therapy question still gathers and
+    # reports the documented starting regimen (regimen_evidence=True) even when
+    # a missing dose must not mark the whole answer partial (dose_required).
+    if profile["regimen_requested"] or profile.get("regimen_evidence"):
         result.append("drug_regimen")
-    if profile["regimen_requested"] or goals & {"treatment", "drug_therapy"}:
+    if profile["regimen_requested"] or profile.get("regimen_evidence") or goals & {"treatment", "drug_therapy"}:
         result.append("important_restrictions")
     return result
 

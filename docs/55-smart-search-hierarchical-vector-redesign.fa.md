@@ -1,7 +1,7 @@
 # بازطراحی سرچ هوشمند فارمنتا: بازیابی سلسله‌مراتبی، بردارمحور و اصلاح دوزینگ
 
 **تاریخ:** ۱۴۰۵/۱۰/۰۱ (`2026-12-22`)  
-**وضعیت:** فازهای ۱–۳ پیاده‌سازی شدند؛ راستی‌آزمایی مستقل ۲۰۲۶-۱۲-۲۲ دو شکست تست و چند مغایرت را ثبت کرد (بخش ۷) و اصلاحات در ۳ فاز بعدی برنامه‌ریزی شدند (بخش ۹). راستی‌آزمایی معماری ۲۰۲۶-۱۲-۲۴ (بخش ۲۸) و فازبندی A–D (بخش ۲۹) ثبت شد و **فاز A + گیت معنایی (بخش‌های ۳۰–۳۱)، فاز B (بخش ۳۲)، فاز C (بخش ۳۳) و فاز D (بخش ۳۴)** اجرا شدند. تحلیل نمونهٔ واقعی پروداکشن دربارهٔ کوتاهی/ناقص‌بودن پاسخ و کندی (بخش ۳۵) ثبت شد؛ اصلاحات پیشنهادی آن هنوز اعمال نشده‌اند. مقایسهٔ خواندنی با UpToGPT (uptogpt.ir) و فناوری‌های جاافتاده (بخش ۳۶) و فازبندی کم‌ریسک تغییرات (بخش ۳۷) نیز ثبت شد؛ **فاز ۰ (فلگ‌های خاموش و ابزار baseline) در بخش ۳۸ اجرا و ثبت شد** (رفتار تولیدی عوض نشده).
+**وضعیت:** فازهای ۱–۳ پیاده‌سازی شدند؛ راستی‌آزمایی مستقل ۲۰۲۶-۱۲-۲۲ دو شکست تست و چند مغایرت را ثبت کرد (بخش ۷) و اصلاحات در ۳ فاز بعدی برنامه‌ریزی شدند (بخش ۹). راستی‌آزمایی معماری ۲۰۲۶-۱۲-۲۴ (بخش ۲۸) و فازبندی A–D (بخش ۲۹) ثبت شد و **فاز A + گیت معنایی (بخش‌های ۳۰–۳۱)، فاز B (بخش ۳۲)، فاز C (بخش ۳۳) و فاز D (بخش ۳۴)** اجرا شدند. تحلیل نمونهٔ واقعی پروداکشن دربارهٔ کوتاهی/ناقص‌بودن پاسخ و کندی (بخش ۳۵) ثبت شد؛ اصلاحات پیشنهادی آن هنوز اعمال نشده‌اند. مقایسهٔ خواندنی با UpToGPT (uptogpt.ir) و فناوری‌های جاافتاده (بخش ۳۶) و فازبندی کم‌ریسک تغییرات (بخش ۳۷) نیز ثبت شد؛ **فاز ۰ (فلگ‌های خاموش و ابزار baseline) در بخش ۳۸ اجرا و ثبت شد** و **فاز ۱ (دوز مستند در الزامات/رتبه‌بندی بدون تغییر وضعیت partial) در بخش ۳۹ اجرا و ثبت شد**.
 **آمار کل تغییرات:** ۲۴ فایل تغییر‌یافته/حذف‌شده (`+913 / -1853` خط، خالص `−940` خط) + ۴ فایل جدید (`hierarchy.py` و ۳ مجموعه تست فاز ۱–۳)
 
 ---
@@ -1687,11 +1687,12 @@ cd backend && python manage.py test apps.ai_retrieval.test_p2_regressions apps.a
 ### ۳۸.۲ baseline و اعداد
 
 - **probe سه‌کیسی** (`/tmp/phase0-baseline-probe.json`): `recall_at_1=0.3333`، `recall_at_5=1.0`، `recall_at_10=1.0`، `fact_coverage=0.5556`، `dose_coverage=0.7`، `citation_validity=0.9679`، `completeness=0.0`؛ `total_wall_p50_ms=9388.6`، `total_wall_p95_ms=38194.63`؛ سنگین‌ترین stageها در p95: `embedding≈21.4s`، `lexical_retrieval≈6.8s`، `hierarchy_scope≈6.7s`، `scope_bind≈5.4s`.
-- **اجرای کامل ۱۰۰ کیسی** با فرمان زیر در پس‌زمینه آغاز شد و خروجی خصوصی آن در `.private/phase0-baseline.json` ذخیره می‌شود:
-  ```bash
-  python manage.py evaluate_smart_search --json /path/to/.private/phase0-baseline.json --no-gate --settings=config.settings.local
-  ```
-  (نتیجه پس از پایان در همین بخش به‌روزرسانی/ثبت می‌شود.)
+- **اجرای کامل ۱۰۰ کیسی** با موفقیت پایان یافت و خروجی خصوصی آن در `.private/phase0-baseline.json` ذخیره شد:
+  - پوشش: `cases=100`، `answerable=95`، `abstain=5`، `completed=95`، `skipped=4`، `failed=0`، `fact_cases=95`، `dose_cases=46`.
+  - متریک‌ها: `recall_at_1=0.30`، `recall_at_5=0.6632`، `recall_at_10=0.6737`، `fact_coverage=0.507`، `dose_coverage=0.4334`، `citation_validity=0.9427`، `completeness=0.0316`.
+  - تأخیر (deterministic، بدون planner/writer و با کش embedding): `total_wall_p50_ms=6428.1`، `total_wall_p95_ms=16661.54`.
+  - **نکتهٔ صادقانه:** آستانه‌های اولیهٔ `phase_c_gates.json` در این baseline برقرار نیستند (`recall_at_5` ۰٫۶۶۳ < ۰٫۷۰؛ `fact_coverage` ۰٫۵۰۷ < ۰٫۶۰؛ `citation_validity` ۰٫۹۴۳ < ۰٫۹۵؛ `completeness` ۰٫۰۳۲ < ۰٫۵۰)؛ این اجرا عمداً با `--no-gate` به‌عنوان baseline ثبت شد و آستانه‌ها باید در فاز ارزیابی نهایی از baseline کالیبره/بازنگری شوند.
+  - فرمان: `python manage.py evaluate_smart_search --json /path/.private/phase0-baseline.json --no-gate --settings=config.settings.local`.
 
 ### ۳۸.۳ محدودیت‌ها و نکات صادقانه
 
@@ -1699,3 +1700,35 @@ cd backend && python manage.py test apps.ai_retrieval.test_p2_regressions apps.a
 2. `quote_validity` تا فاز ۳ محاسبه نمی‌شود؛ گیت آن در فایل ثبت شده اما روی خروجی فعلی `None` است و نادیده گرفته می‌شود.
 3. اجرای کامل baseline به embedding واقعی provider وابسته است و ممکن است ۱۵–۳۰ دقیقه طول بکشد؛ در صورت نیاز می‌توان با `--baseline` در فازهای بعد مقایسه کرد.
 4. هیچ تغییری در frontend، env سرور یا کش نیاز نیست؛ اضافه‌کردن کلیدهای جدید به env سرور اختیاری است و مقدار پیش‌فرض در کد امن است.
+
+---
+
+## ۳۹. گزارش اجرای فاز ۱ — جلو بردن دوزهای مستند در الزامات پاسخ و رتبه‌بندی بدون شکستن وضعیت partial (۲۰۲۶-۱۲-۲۴)
+
+**وضعیت:** ✅ پیاده‌سازی و تست شد. تست کامل `apps.ai_lab + apps.ai_retrieval + apps.uptodate`: **۷۴۴/۷۴۴ موفق** (`157.5s`).
+
+### ۳۹.۱ تغییرات
+
+| فایل | تغییر |
+|---|---|
+| `backend/apps/ai_lab/question_profile.py` | `requirements(profile)`: برای پروفایل‌های دارای `regimen_evidence` (سؤال‌های دارودرمانی خط اول/بعدی که کلمهٔ «دوز» ندارند) حالا `drug_regimen` و `important_restrictions` در `answer_requirements` وارد می‌شوند. `dose_required` و شرط `partial` دست‌نخورده‌اند؛ نبود دوز برای این سؤال‌ها همچنان پاسخ را partial نمی‌کند. |
+| `backend/apps/ai_lab/hybrid_agent.py` — `_requirements` | حذف بلوک حذف‌کنندهٔ `drug_regimen`/`important_restrictions` برای `treatment_selection_without_regimen` تا الزام پاسخ به writer/rerank/ordered_evidence برسد. |
+| `backend/apps/ai_lab/hybrid_agent.py` — `recommended_drugs` (جدید) | انتخاب داروهای توصیه‌شده از جملات توصیهٔ مثبت (`RECOMMENDATION` بدون `EXCLUDED/avoid`) با نادیده‌گرفتن سرفصل‌های `Dosing/Regimen`؛ شمارش تعداد جملات توصیه و ترتیب ظهور. خروجی: تا ۲ داروی اصلی. |
+| `backend/apps/ai_lab/hybrid_agent.py` — `ordered_evidence` | پارامتر جدید `regimen_drugs=()`؛ تضمین حداقلی دوز اکنون داروهای `recommended_drugs` را قبل از سایر داروهای `by_drug` می‌آورد و سپس بقیه را (بدون حذف آن‌ها) اضافه می‌کند. |
+| `backend/apps/ai_lab/hybrid_agent.py` — `_rerank_pinned_ids` | سنجاق‌کردن دوز بر اساس `recommended_drugs` (با fallback به دو قلم اول `regimen_drugs` فقط وقتی هیچ جملهٔ توصیه‌ای پیدا نشود)؛ در نبود نقش `amount` برای داروی توصیه‌شده، جست‌وجوی خط دوز واقعی حاوی نام/الیاس همان دارو. |
+| `backend/apps/ai_lab/hybrid_agent.py` و `backend/apps/ai_lab/management/commands/evaluate_smart_search.py` | پاس‌دادن `regimen_drugs` به `ordered_evidence` در مسیر agent و ارزیابی. |
+| `backend/apps/ai_lab/test_phase1_dosing.py` (جدید) | ۷ تست: الزام `drug_regimen`/`important_restrictions` برای درمان خط اول و خط دوم با `dose_required=False`؛ نبود دوز در `missing_facets`؛ سؤال صریح دوز همچنان سخت‌گیر؛ ترتیب `recommended_drugs` بر اساس جملهٔ توصیه؛ pinned شدن دوز اس‌سیتالوپرام/سرترالین به‌جای کویتیاپین؛ ترتیب `ordered_evidence`؛ تحمل داروی توصیه‌شدهٔ بدون ردیف نقش. |
+| `backend/apps/ai_lab/test_question_profile.py` | به‌روزرسانی دو تست `for_question` برای انتظار حضور `drug_regimen` در requirements (بدون تغییر `dose_required=False`). |
+
+### ۳۹.۲ اندازه‌گیری و اثر
+
+- **سؤال واقعی افسردگی (شبیه‌سازی محلی با همان پروفایل):** `agent._requirements` اکنون `['requested_aspects', 'treatment_selection', 'drug_regimen', 'important_restrictions']` و `dose_required=False` است؛ `recommended_drugs` روی شواهد واقعی `venlafaxine`/`duloxetine` (از جملات توصیه) را برگرداند و `pinned` شامل دوز ونلافاکسین + نقل‌قول توصیه/محدودیت است (قبلاً دوز quetiapine/lurasidone سنجاق می‌شد)؛ `ordered` شامل ۲۳ خط دوز است.
+- **probe سه‌کیسی فاز C بعد از فاز ۱:** متریک‌های deterministic همان `recall_at_5=1.0`، `fact_coverage=0.5556`، `dose_coverage=0.7`، `citation_validity=0.9679`، `completeness=0.0` ماندند؛ طبیعی است چون این متریک‌ها فقط «حضور شواهد در مجموعهٔ پذیرفته‌شده» را می‌سنجند و فاز ۱ ترتیب/سنجاق/الزامات ورودی نویسنده را تغییر می‌دهد، نه وجود شاهد را. benchmark کامل دوزدار در این فاز اجرا نشد.
+- **تست‌ها:** ۷۴۴/۷۴۴ سبز؛ هیچ تغییر env/frontend/کش لازم نیست.
+
+### ۳۹.۳ محدودیت‌ها و نکات صادقانه
+
+1. **اثر واقعی روی پاسخ نهایی هنوز end-to-end سنجیده نشده:** `AI_LAB_RERANK_ENABLED` در محیط محلی خاموش است و rerank واقعی provider (که سنجاق‌کردن دوز در آن اثر دارد) در این محیط قابل اجرا نبود؛ باید در پروداکشن/با credential واقعی trace شود.
+2. **`recommended_drugs` ابتکاری و جمله‌محور است:** ممکن است در برخی سؤال‌ها داروی شاخهٔ شدید (مثل venlafaxine) را جلوتر از SSRI بیاورد؛ خروجی هنوز از منبع و جملهٔ توصیه گرفته می‌شود و در فازهای بعد با نقل‌قول/اعتبارسنجی و ارزیابی ۱۰۰ کیسی کالیبره می‌شود.
+3. **`dose_required` عمداً تغییر نکرد:** پاسخ برای سؤال «دارودرمانی اولیه…» با وجود الزام `drug_regimen` در prompt، اگر دوز در شواهد نبود همچنان `partial` نمی‌شود؛ این تصمیم فاز ۳ (نقل‌قول/پوشش دوز) است.
+4. **کامیت:** تغییرات فاز ۱ به‌همراه همین بخش مستندات در کامیت بعدی ثبت می‌شود.

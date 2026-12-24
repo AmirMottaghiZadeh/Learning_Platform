@@ -174,6 +174,7 @@ class Command(BaseCommand):
                     vector_scores=vector_scores,
                     subtree_ids=subtree_scope_ids,
                     paragraph_scores=paragraph_scores,
+                    regimen_drugs=regimen_drugs,
                 )
                 if getattr(settings, "AI_LAB_RERANK_ENABLED", False) and ordered:
                     pinned_ids = agent._rerank_pinned_ids(

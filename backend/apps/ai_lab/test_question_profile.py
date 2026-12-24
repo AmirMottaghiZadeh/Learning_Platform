@@ -156,8 +156,13 @@ class ProfileValidationTests(SimpleTestCase):
         self.assertFalse(adjusted["regimen_requested"])
         self.assertTrue(lexical.regimen_evidence(adjusted))
         self.assertFalse(profiles.dose_required(adjusted, question="دارودرمانی اولیهٔ افسردگی اساسی"))
-        self.assertNotIn("drug_regimen", profiles.requirements(adjusted))
+        # Phase 1: the answer requirements still ask for the documented
+        # regimen even though a missing dose does not make the answer partial.
+        self.assertIn("drug_regimen", profiles.requirements(adjusted))
+        self.assertIn("important_restrictions", profiles.requirements(adjusted))
         self.assertIn("treatment_selection", profiles.requirements(adjusted))
+        self.assertIn("drug_regimen",
+                      agent._requirements("دارودرمانی اولیهٔ افسردگی اساسی", "drug_therapy", adjusted))
         # The retriever re-validates the profile it receives; the internal flag
         # must survive that round-trip instead of rejecting the search.
         again = profiles.validate(adjusted)
@@ -173,7 +178,7 @@ class ProfileValidationTests(SimpleTestCase):
         self.assertFalse(adjusted["regimen_requested"])
         self.assertTrue(lexical.regimen_evidence(adjusted))
         self.assertFalse(profiles.dose_required(adjusted, question="دارودرمانی خط دوم افسردگی اساسی"))
-        self.assertNotIn("drug_regimen", profiles.requirements(adjusted))
+        self.assertIn("drug_regimen", profiles.requirements(adjusted))
         self.assertIn("treatment_selection", profiles.requirements(adjusted))
         again = profiles.validate(adjusted)
         self.assertTrue(lexical.regimen_evidence(again))
