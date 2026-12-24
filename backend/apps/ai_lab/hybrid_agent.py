@@ -1,5 +1,6 @@
 """Source-only tool loop with a cited writer response."""
 import json
+import logging
 import re
 from dataclasses import replace
 from functools import lru_cache
@@ -11,12 +12,14 @@ from . import lexical, monographs, persian, question_profile, telemetry
 from .provider import ProviderError
 from .transport_pool import pooled
 from .streaming import stream_chat
-from apps.ai_retrieval import evidence as retrieval_evidence, media, regimens, reranker
+from apps.ai_retrieval import evidence as retrieval_evidence, fast_retrieval, media, regimens, reranker
 from apps.ai_retrieval.chunking import token_count
 from apps.ai_retrieval.retrieval import HybridRetriever
 from apps.ai_retrieval.evidence import retain_with_context
 from apps.ai_retrieval.query_terms import question_key
 from apps.uptodate.search_catalog import normalize
+
+logger = logging.getLogger(__name__)
 
 SEARCH_TOOL = {"type":"function","function":{"name":"search_references",
     "description":"Search ONLY indexed UpToDate paragraphs and, for media requests, tables/figure captions. Returns original source IDs and text. Use a focused English medical query.",
@@ -1064,8 +1067,27 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                     **({"question_profile": profile} if profile else {}),
                     **arguments,
                 }
-                with telemetry.operation("retrieval"):
-                    passages,audit=retriever.search(query, **search_kwargs)
+                use_fast = bool(getattr(settings, "AI_LAB_FAST_PATH_ENABLED", False)) and not explicit_media
+                if use_fast:
+                    try:
+                        with telemetry.operation("retrieval"):
+                            passages, audit = fast_retrieval.search_fast(
+                                retriever, [query],
+                                question=persian.retrieval_question(original, analysis),
+                                audience=audience, intent=intent, lookup_kind=kind,
+                                question_profile=profile,
+                            )
+                        if not passages:
+                            logger.warning("fast_path_empty_fallback_to_legacy query=%s", query)
+                            with telemetry.operation("retrieval"):
+                                passages, audit = retriever.search(query, **search_kwargs)
+                    except Exception:
+                        logger.warning("fast_path_failed_fallback_to_legacy query=%s", query, exc_info=True)
+                        with telemetry.operation("retrieval"):
+                            passages, audit = retriever.search(query, **search_kwargs)
+                else:
+                    with telemetry.operation("retrieval"):
+                        passages,audit=retriever.search(query, **search_kwargs)
                 searches.append(audit)
                 if explicit_media:
                     media_passages.extend(passage for passage in passages if passage.media)
@@ -1098,7 +1120,11 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                     regimen_drugs=regimen_drugs,
                 )
                 rerank_audit = {"enabled": False}
-                if getattr(settings, "AI_LAB_RERANK_ENABLED", False) and ordered:
+                if audit.get("fast_path"):
+                    # Phase 4: the fast path relies on hybrid RRF ranking; the
+                    # LLM rerank (9s in the production trace) stays off.
+                    rerank_audit = {"enabled": False, "reason": "fast_path"}
+                elif getattr(settings, "AI_LAB_RERANK_ENABLED", False) and ordered:
                     pinned_ids = _rerank_pinned_ids(
                         ordered, roles, regimen_drugs, requirements_now)
                     ordered, rerank_audit = reranker.rerank_passages(

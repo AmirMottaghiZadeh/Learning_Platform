@@ -53,6 +53,13 @@ def rollout_inputs():
     return {
         "fast_path": bool(getattr(settings, "AI_LAB_FAST_PATH_ENABLED", False)),
         "fast_top_k": int(getattr(settings, "AI_LAB_FAST_TOP_K", 10) or 10),
+        "fast": [
+            int(getattr(settings, "AI_LAB_FAST_CANDIDATES", 40) or 40),
+            int(getattr(settings, "AI_LAB_FAST_LEXICAL_CANDIDATES", 50) or 50),
+            int(getattr(settings, "AI_LAB_FAST_LEXICAL_TIMEOUT_MS", 2500) or 2500),
+            int(getattr(settings, "AI_LAB_FAST_WIDEN_NEIGHBORS", 1) or 0),
+            int(getattr(settings, "AI_LAB_FAST_MAX_CHUNKS", 24) or 24),
+        ],
         "decompose": [bool(getattr(settings, "AI_LAB_DECOMPOSE_QUERIES", False)),
                       int(getattr(settings, "AI_LAB_DECOMPOSE_MAX_QUERIES", 4) or 4)],
         "quote_grounding": bool(getattr(settings, "AI_LAB_QUOTE_GROUNDING", False)),

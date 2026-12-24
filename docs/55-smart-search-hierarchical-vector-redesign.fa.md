@@ -1,7 +1,7 @@
 # بازطراحی سرچ هوشمند فارمنتا: بازیابی سلسله‌مراتبی، بردارمحور و اصلاح دوزینگ
 
 **تاریخ:** ۱۴۰۵/۱۰/۰۱ (`2026-12-22`)  
-**وضعیت:** فازهای ۱–۳ پیاده‌سازی شدند؛ راستی‌آزمایی مستقل ۲۰۲۶-۱۲-۲۲ دو شکست تست و چند مغایرت را ثبت کرد (بخش ۷) و اصلاحات در ۳ فاز بعدی برنامه‌ریزی شدند (بخش ۹). راستی‌آزمایی معماری ۲۰۲۶-۱۲-۲۴ (بخش ۲۸) و فازبندی A–D (بخش ۲۹) ثبت شد و **فاز A + گیت معنایی (بخش‌های ۳۰–۳۱)، فاز B (بخش ۳۲)، فاز C (بخش ۳۳) و فاز D (بخش ۳۴)** اجرا شدند. تحلیل نمونهٔ واقعی پروداکشن دربارهٔ کوتاهی/ناقص‌بودن پاسخ و کندی (بخش ۳۵) ثبت شد؛ اصلاحات پیشنهادی آن هنوز اعمال نشده‌اند. مقایسهٔ خواندنی با UpToGPT (uptogpt.ir) و فناوری‌های جاافتاده (بخش ۳۶) و فازبندی کم‌ریسک تغییرات (بخش ۳۷) نیز ثبت شد؛ **فاز ۰ (فلگ‌های خاموش و ابزار baseline) در بخش ۳۸ اجرا و ثبت شد** و **فاز ۱ (دوز مستند در الزامات/رتبه‌بندی بدون تغییر وضعیت partial) در بخش ۳۹ اجرا و ثبت شد** و **فاز ۲ (بازگرداندن کامل‌نویسی به پرامپت فشرده) در بخش ۴۰ اجرا و ثبت شد** و **فاز ۳ (پاسخ نقل‌قول‌محور با اعتبارسنجی substring و نمایش در UI) در بخش ۴۱ اجرا و ثبت شد**.
+**وضعیت:** فازهای ۱–۳ پیاده‌سازی شدند؛ راستی‌آزمایی مستقل ۲۰۲۶-۱۲-۲۲ دو شکست تست و چند مغایرت را ثبت کرد (بخش ۷) و اصلاحات در ۳ فاز بعدی برنامه‌ریزی شدند (بخش ۹). راستی‌آزمایی معماری ۲۰۲۶-۱۲-۲۴ (بخش ۲۸) و فازبندی A–D (بخش ۲۹) ثبت شد و **فاز A + گیت معنایی (بخش‌های ۳۰–۳۱)، فاز B (بخش ۳۲)، فاز C (بخش ۳۳) و فاز D (بخش ۳۴)** اجرا شدند. تحلیل نمونهٔ واقعی پروداکشن دربارهٔ کوتاهی/ناقص‌بودن پاسخ و کندی (بخش ۳۵) ثبت شد؛ اصلاحات پیشنهادی آن هنوز اعمال نشده‌اند. مقایسهٔ خواندنی با UpToGPT (uptogpt.ir) و فناوری‌های جاافتاده (بخش ۳۶) و فازبندی کم‌ریسک تغییرات (بخش ۳۷) نیز ثبت شد؛ **فاز ۰ (فلگ‌های خاموش و ابزار baseline) در بخش ۳۸ اجرا و ثبت شد** و **فاز ۱ (دوز مستند در الزامات/رتبه‌بندی بدون تغییر وضعیت partial) در بخش ۳۹ اجرا و ثبت شد** و **فاز ۲ (بازگرداندن کامل‌نویسی به پرامپت فشرده) در بخش ۴۰ اجرا و ثبت شد** و **فاز ۳ (پاسخ نقل‌قول‌محور با اعتبارسنجی substring و نمایش در UI) در بخش ۴۱ اجرا و ثبت شد** و **فاز ۴ (مسیر سریع chunk-level hybrid؛ recall@5 0.805، completeness 0.547، p50 2.2s) در بخش ۴۲ اجرا و ثبت شد**.
 **آمار کل تغییرات:** ۲۴ فایل تغییر‌یافته/حذف‌شده (`+913 / -1853` خط، خالص `−940` خط) + ۴ فایل جدید (`hierarchy.py` و ۳ مجموعه تست فاز ۱–۳)
 
 ---
@@ -1788,3 +1788,48 @@ cd backend && python manage.py test apps.ai_retrieval.test_p2_regressions apps.a
 3. **استریم میانی:** در حالت فلگ روشن، متن draft پیش از `answer_reset` ممکن است `{{...}}` را به‌صورت خام نشان دهد؛ پاسخ نهایی (answer_blocks) پاک و با بلوک نقل‌قول نمایش داده می‌شود. اگر لازم شد می‌توان براکت‌ها را از draft هم حذف کرد.
 4. **اعتبارسنجی سخت‌گیرانه نیست:** نقل‌قول نامعتبر فقط حذف می‌شود و ادعا بدون نقل‌قول باقی می‌ماند؛ برای «الزام پوشش دوز» باید در فاز ۶/۷ از آمار `quote_grounding` و گیت‌های کیفیت استفاده شود.
 5. **مستندات/کامیت:** تغییرات فاز ۳ به‌همراه همین بخش در کامیت بعدی ثبت می‌شوند.
+
+---
+
+## ۴۲. گزارش اجرای فاز ۴ — مسیر سریع chunk-level hybrid (flag-gated) (۲۰۲۶-۱۲-۲۴)
+
+**وضعیت:** ✅ پیاده‌سازی و تست شد؛ با `AI_LAB_FAST_PATH_ENABLED=False` رفتار پیش‌فرض قدیمی است. تست کامل بک‌اند: **۷۵۹/۷۵۹ موفق** (`163.2s`).
+
+### ۴۲.۱ تغییرات
+
+| فایل | تغییر |
+|---|---|
+| `backend/apps/ai_retrieval/fast_retrieval.py` (جدید) | `search_fast(retriever, queries, …)`: (۱) embedding دسته‌ای همهٔ queryها با `_embed_queries_batched` (یک فراخوانی provider برای چند query)؛ (۲) جست‌وجوی موازی pgvector (`vectors.search_scored`) و FTS روی `SearchChunk` با `SearchRank` ساده (بدون cover-dense و با `statement_timeout` پیش‌فرض ۲۵۰۰ms)؛ (۳) ادغام RRF دو کانال به‌ازای هر query، انتخاب `AI_LAB_FAST_TOP_K` chunk به‌ازای query و سقف کل `AI_LAB_FAST_MAX_CHUNKS`؛ (۴) widen محدود به همسایه‌های مجاور در همان section (`AI_LAB_FAST_WIDEN_NEIGHBORS=1`)؛ (۵) entitlement/permitted و ساخت `passages` با `retriever.passages` و `validate`؛ (۶) استخراج `regimen_drugs` از passages برای حفظ قواعد دوز فاز ۱؛ audit سازگار (`engine=hybrid_fast`, `fast_path`, `vector_scores`, `hierarchy.paragraph_scores`, `subtree_passage_ids`, `source_context.regimen_drugs`, `fast.*`). هر خطا/نتیجهٔ خالی ⇒ `[]` و fallback به مسیر قدیمی توسط فراخوان. |
+| `backend/apps/ai_lab/hybrid_agent.py` | در `_answer_agent_loop` وقتی flag روشن است و درخواست مدیا نیست، `fast_retrieval.search_fast` صدا زده می‌شود؛ در صورت خطا/خالی بودن به `retriever.search` برمی‌گردد. در مسیر fast، rerank LLM اجرا نمی‌شود (`rerank.reason=fast_path`). مدیا همیشه مسیر قدیمی را می‌گیرد. |
+| `backend/apps/ai_lab/management/commands/evaluate_smart_search.py` | `--mode legacy|fast|both` واقعی شد: `fast` مسیر سریع را با fallback به legacy ارزیابی می‌کند؛ `both` هر دو را اجرا و `summaries`/`runs_legacy`/`runs_fast` را در گزارش می‌گذارد؛ audit هر ردیف شامل `engine/fast_path/queries` است؛ در fast rerank رد می‌شود. |
+| `backend/apps/ai_lab/telemetry.py` | افزودن stageهای `fast_embed`, `fast_vector`, `fast_keyword`, `fast_widen`. |
+| `backend/config/settings/base.py`، `.env.example`، `response_cache.py` | افزودن/ثبت تنظیمات جدید fast: `AI_LAB_FAST_CANDIDATES=40`، `AI_LAB_FAST_LEXICAL_CANDIDATES=50`، `AI_LAB_FAST_LEXICAL_TIMEOUT_MS=2500`، `AI_LAB_FAST_WIDEN_NEIGHBORS=1`، `AI_LAB_FAST_MAX_CHUNKS=24` در `rollout_inputs()` (کش جدید با تغییر تنظیمات). |
+| `backend/apps/ai_lab/test_phase4_fast_path.py` (جدید) | ۵ تست: RRF و audit، سقف top-k/max-chunks، خروجی خالی برای fallback، خاموش‌بودن پیش‌فرض، و تست یکپارچگی agent (fast صدا زده می‌شود، legacy نه، rerank نه). `test_phase0_rollout` نیز برای حالت‌های `fast/both` و کلیدهای جدید به‌روز شد. |
+
+### ۴۲.۲ نتایج کامل ۱۰۰ کیسی (deterministic، بدون planner/writer) — legacy vs fast
+
+| متریک | legacy (`.private/phase0-baseline.json`) | fast (`.private/phase4-fast-baseline.json`) | تغییر |
+|---|---|---|---|
+| recall@1 | 0.3000 | **0.5000** | +0.2000 |
+| recall@5 | 0.6632 | **0.8053** | +0.1421 |
+| recall@10 | 0.6737 | **0.8158** | +0.1421 |
+| fact_coverage | 0.5070 | **0.6982** | +0.1912 |
+| dose_coverage | 0.4334 | **0.6355** | +0.2021 |
+| citation_validity | 0.9427 | **1.0000** | +0.0573 |
+| completeness | 0.0316 | **0.5474** | +0.5158 |
+| total_wall_p50_ms | 6428.1 | **2235.7** | ‎−65٪ |
+| total_wall_p95_ms | 16661.5 | **6134.0** | ‎−63٪ |
+| stage p95 | embedding 7045ms، hierarchy_scope 6031ms، scope_bind 2408ms | fast_embed 5207ms، fast_keyword 352ms، fast_vector 337ms، fast_widen 80ms، retrieval 5407ms | — |
+
+- مقایسهٔ کیس‌به‌کیس (۹۵ کیس answerable کامل): `fact_coverage` در ۳۳ کیس بهتر و ۱۵ کیس بدتر؛ `dose_coverage` در ۲۱ بهتر و ۷ بدتر؛ `recall_at_5` در ۲۴ بهتر و ۱۱ بدتر؛ `completeness` در ۴۹ کیس بهتر و در **۰ کیس بدتر**.
+- probe سه‌کیسی (پس از رفع ثبت stageهای تلِمتری): `fact=0.833`، `dose=1.0`، `citation=1.0`، `completeness=0.667`، `p50=3.5s` (قبلی legacy: `0.556/0.7/0.968/0.0` و `9.4s`).
+- در اجرای اول probe، `telemetry.operation("fast_embed")` به‌خاطر نبودن stage در `STAGES` خطا داد و fallback به legacy اجرا شد؛ پس از افزودن چهار stage، مسیر fast واقعی اجرا و اعداد بالا ثبت شد.
+
+### ۴۲.۳ محدودیت‌ها و نکات صادقانه
+
+1. **هدف بازیابی ≤۴s در p95 کامل محقق نشد:** `retrieval` p95 برابر ۵٫۴s است که تقریباً همهٔ آن `fast_embed` (۵٫۲s، تأخیر provider) است؛ بخش DB (`fast_keyword`+`fast_vector`+`fast_widen`) مجموعاً زیر ۰٫۸s p95 است. با cache گرم/embedding سریع‌تر یا batch چند query در فاز ۵ بهتر می‌شود؛ فعلاً هدف ۴s را «نزدیک/کمی بالاتر» گزارش می‌کنیم.
+2. **برخی کیس‌ها پس‌رفت کرده‌اند:** ۱۵ کیس fact و ۷ کیس dose پایین‌تر از legacy؛ چون مسیر fast گراف source_context/link enrichment/مدیا و dose sweep مونوگراف را ندارد. این انتظار می‌رود و فاز ۵ (تجزیهٔ query) و فاز ۶ (مسیریابی شرطی + غنی‌سازی) باید این افت‌ها را جبران کنند.
+3. **مسیر fast فعلاً تک‌query است:** تجزیهٔ چند query در فاز ۵ اضافه می‌شود؛ `search_fast` از ابتدا لیست query را می‌پذیرد.
+4. **بدون اجرای LLM end-to-end با fast:** اعداد بالا deterministic و بدون planner/writer هستند؛ latency واقعی باید ‎~۴s writer را هم اضافه کند (تخمین ~۷–۱۰s p50) و باید بعد از فعال‌سازی flag در پروداکشن trace شود.
+5. **فعال‌سازی:** با `AI_LAB_FAST_PATH_ENABLED=True` در env (و اختیاری `AI_LAB_FAST_*`). هیچ تغییر frontend/DB migration لازم نیست. توصیه: ابتدا روی چند سؤال واقعی در سرور با flag روشن تست شود؛ rollback = خاموش‌کردن flag.
+6. **کامیت:** تغییرات فاز ۴ به‌همراه همین بخش در کامیت بعدی ثبت می‌شوند.

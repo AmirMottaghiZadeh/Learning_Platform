@@ -19,7 +19,7 @@ from django.core.management.base import BaseCommand, CommandError
 
 from apps.ai_lab import evaluation, hybrid_agent as agent, lexical, persian, phase_c
 from apps.ai_lab import question_profile as profiles, telemetry
-from apps.ai_retrieval import regimens, reranker
+from apps.ai_retrieval import fast_retrieval, regimens, reranker
 from apps.ai_retrieval.models import RetrievalGeneration, RetrievalHead
 from apps.ai_retrieval.retrieval import HybridRetriever
 
@@ -66,9 +66,6 @@ class Command(BaseCommand):
 
     def _run(self, options):
         mode = options.get("mode") or "legacy"
-        if mode != "legacy":
-            # Phase 0 keeps the flags dark until the fast path exists (Phase 4).
-            raise CommandError("FAST_PATH_NOT_AVAILABLE")
         ks = sorted({k for k in options["ks"] if 1 <= k <= 50}) or [1, 5, 10]
         dataset_path = Path(options["dataset"])
         dataset = phase_c.load_benchmark(dataset_path)
@@ -84,8 +81,17 @@ class Command(BaseCommand):
         generation = self._generation(options["generation"])
         request = SimpleNamespace(
             user=SimpleNamespace(pk="phase-c-eval", is_authenticated=True, is_staff=True))
-        rows = [self._run_case(case, request, generation, ks) for case in cases]
-        summary = phase_c.summarize(rows, ks=ks)
+        modes = ["legacy", "fast"] if mode == "both" else [mode]
+        rows_by_mode, summaries = {}, {}
+        for current in modes:
+            rows = [self._run_case(case, request, generation, ks, mode=current)
+                    for case in cases]
+            if current == "fast":
+                rows = [{**row, "mode": "fast"} for row in rows]
+            else:
+                rows = [{**row, "mode": "legacy"} for row in rows]
+            rows_by_mode[current] = rows
+            summaries[current] = phase_c.summarize(rows, ks=ks)
         issues = []
         if not options["no_gate"]:
             gates = phase_c.load_gates(options["gates"])
@@ -93,7 +99,12 @@ class Command(BaseCommand):
             if options["baseline"]:
                 previous = json.loads(Path(options["baseline"]).read_text())
                 baseline = previous.get("summary", previous)
-            issues = phase_c.evaluate_gate(summary, gates, baseline=baseline)
+            for current in modes:
+                found = phase_c.evaluate_gate(summaries[current], gates, baseline=baseline)
+                if mode == "both":
+                    issues.extend({**issue, "mode": current} for issue in found)
+                else:
+                    issues.extend(found)
         report = {
             "schema": 1,
             "kind": "smart_search_phase_c_evaluation",
@@ -103,10 +114,14 @@ class Command(BaseCommand):
             "mode": mode,
             "generation": str(generation.pk),
             "ks": ks,
-            "summary": summary,
+            "summary": summaries["fast"] if mode == "fast" else summaries["legacy"],
             "gate": {"ok": not issues, "issues": issues},
-            "runs": rows,
+            "runs": rows_by_mode["fast"] if mode == "fast" else rows_by_mode["legacy"],
         }
+        if mode == "both":
+            report["summaries"] = summaries
+            report["runs_legacy"] = rows_by_mode["legacy"]
+            report["runs_fast"] = rows_by_mode["fast"]
         self._print(report)
         if options["json"]:
             evaluation.write_private_json(options["json"], report)
@@ -114,7 +129,7 @@ class Command(BaseCommand):
         if issues:
             raise CommandError("REGRESSION_GATE_FAILED")
 
-    def _run_case(self, case, request, generation, ks):
+    def _run_case(self, case, request, generation, ks, mode="legacy"):
         row = {"id": case["id"], "category": case.get("category", "unspecified"),
                "expect": case.get("expect", "answerable")}
         started = time.perf_counter()
@@ -141,14 +156,35 @@ class Command(BaseCommand):
             semantic_queries = persian.clinical_queries(query, analysis, profile)
             retriever = HybridRetriever(request, generation=generation)
             with trace.activate():
-                passages, audit = retriever.search(
-                    query,
-                    question=persian.retrieval_question(question, analysis),
-                    semantic_query=semantic_queries[0] if semantic_queries else query,
-                    semantic_queries=semantic_queries,
-                    question_profile=profile, intent=intent, lookup_kind="topic",
-                    audience=audience, keywords=[],
-                )
+                search_question = persian.retrieval_question(question, analysis)
+
+                def legacy_search():
+                    return retriever.search(
+                        query, question=search_question,
+                        semantic_query=semantic_queries[0] if semantic_queries else query,
+                        semantic_queries=semantic_queries,
+                        question_profile=profile, intent=intent, lookup_kind="topic",
+                        audience=audience, keywords=[],
+                    )
+
+                if mode == "fast":
+                    try:
+                        with telemetry.operation("retrieval"):
+                            passages, audit = fast_retrieval.search_fast(
+                                retriever, [query], question=search_question,
+                                audience=audience, intent=intent, lookup_kind="topic",
+                                question_profile=profile,
+                            )
+                        if not passages:
+                            with telemetry.operation("retrieval"):
+                                passages, audit = legacy_search()
+                    except Exception:
+                        logger.warning("phase_c_fast_path_fallback", exc_info=True)
+                        with telemetry.operation("retrieval"):
+                            passages, audit = legacy_search()
+                else:
+                    with telemetry.operation("retrieval"):
+                        passages, audit = legacy_search()
                 vector_scores = audit.get("vector_scores") or {}
                 regimen_drugs = list(dict.fromkeys(
                     (audit.get("source_context") or {}).get("regimen_drugs", ())
@@ -176,7 +212,9 @@ class Command(BaseCommand):
                     paragraph_scores=paragraph_scores,
                     regimen_drugs=regimen_drugs,
                 )
-                if getattr(settings, "AI_LAB_RERANK_ENABLED", False) and ordered:
+                if audit.get("fast_path"):
+                    audit["rerank"] = {"enabled": False, "reason": "fast_path"}
+                elif getattr(settings, "AI_LAB_RERANK_ENABLED", False) and ordered:
                     pinned_ids = agent._rerank_pinned_ids(
                         ordered, roles, regimen_drugs, requirements)
                     ordered, rerank_audit = reranker.rerank_passages(
@@ -211,6 +249,9 @@ class Command(BaseCommand):
                 operations=operations,
                 selected_passages=len(admitted),
                 audit={
+                    "engine": audit.get("engine"),
+                    "fast_path": bool(audit.get("fast_path")),
+                    "queries": (audit.get("fast") or {}).get("queries"),
                     "score_mode": audit.get("score_mode"),
                     "degraded": audit.get("degraded"),
                     "hierarchy_articles": (audit.get("hierarchy") or {}).get("articles"),
@@ -229,7 +270,25 @@ class Command(BaseCommand):
             return row
 
     def _print(self, report):
-        summary = report["summary"]
+        summaries = report.get("summaries")
+        if summaries:
+            for name in ("legacy", "fast"):
+                self.stdout.write(f"mode={name}")
+                self._print_summary(summaries[name])
+        else:
+            self._print_summary(report["summary"])
+        if report["gate"]["issues"]:
+            self.stdout.write("GATE FAILED:")
+            for issue in report["gate"]["issues"]:
+                self.stdout.write(f"  {issue}")
+        else:
+            self.stdout.write("GATE OK")
+        for row in report["runs"]:
+            if row.get("status") != "complete":
+                self.stdout.write(
+                    f"  {row['id']}: {row.get('status')} {row.get('error_code', '')}")
+
+    def _print_summary(self, summary):
         self.stdout.write(
             f"cases={summary['cases']} completed={summary['completed']} "
             f"skipped={summary['skipped']} failed={summary['failed']}")
@@ -245,13 +304,3 @@ class Command(BaseCommand):
             f"p95={summary.get('total_wall_p95_ms')}")
         for stage, value in (summary.get("stage_p95_ms") or {}).items():
             self.stdout.write(f"  stage_p95 {stage}: {value} ms")
-        if report["gate"]["issues"]:
-            self.stdout.write("GATE FAILED:")
-            for issue in report["gate"]["issues"]:
-                self.stdout.write(f"  {issue}")
-        else:
-            self.stdout.write("GATE OK")
-        for row in report["runs"]:
-            if row.get("status") != "complete":
-                self.stdout.write(
-                    f"  {row['id']}: {row.get('status')} {row.get('error_code', '')}")

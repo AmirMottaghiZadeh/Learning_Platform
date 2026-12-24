@@ -17,7 +17,9 @@ STAGES = frozenset({"planning", "article_selection", "search_repair", "retrieval
                     # Source-context expansion, one stage per phase. One coarse
                     # "source_context" total hid which phase spent the seconds.
                     "source_context_seeds", "source_context_scan", "source_context_targets", "source_context_sweep",
-                    "source_context_follow", "source_context_regimens", "source_context_query", "source_context_passages"})
+                    "source_context_follow", "source_context_regimens", "source_context_query", "source_context_passages",
+                    # Phase 4 fast chunk-level path.
+                    "fast_embed", "fast_vector", "fast_keyword", "fast_widen"})
 TOKEN_FIELDS = ("prompt_tokens", "completion_tokens", "total_tokens")
 
 

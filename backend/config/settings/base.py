@@ -868,6 +868,11 @@ AI_LAB_RERANK_CACHE_TTL_SECONDS = config("AI_LAB_RERANK_CACHE_TTL_SECONDS", defa
 # benchmark gate passes; switching a flag off restores the legacy path.
 AI_LAB_FAST_PATH_ENABLED = config("AI_LAB_FAST_PATH_ENABLED", default=False, cast=bool)
 AI_LAB_FAST_TOP_K = config("AI_LAB_FAST_TOP_K", default=10, cast=int)
+AI_LAB_FAST_CANDIDATES = config("AI_LAB_FAST_CANDIDATES", default=40, cast=int)
+AI_LAB_FAST_LEXICAL_CANDIDATES = config("AI_LAB_FAST_LEXICAL_CANDIDATES", default=50, cast=int)
+AI_LAB_FAST_LEXICAL_TIMEOUT_MS = config("AI_LAB_FAST_LEXICAL_TIMEOUT_MS", default=2500, cast=int)
+AI_LAB_FAST_WIDEN_NEIGHBORS = config("AI_LAB_FAST_WIDEN_NEIGHBORS", default=1, cast=int)
+AI_LAB_FAST_MAX_CHUNKS = config("AI_LAB_FAST_MAX_CHUNKS", default=24, cast=int)
 AI_LAB_DECOMPOSE_QUERIES = config("AI_LAB_DECOMPOSE_QUERIES", default=False, cast=bool)
 AI_LAB_DECOMPOSE_MAX_QUERIES = config("AI_LAB_DECOMPOSE_MAX_QUERIES", default=4, cast=int)
 AI_LAB_QUOTE_GROUNDING = config("AI_LAB_QUOTE_GROUNDING", default=False, cast=bool)

@@ -28,6 +28,11 @@ class Phase0FlagTests(SimpleTestCase):
         for line in (
             "AI_LAB_FAST_PATH_ENABLED=False",
             "AI_LAB_FAST_TOP_K=10",
+            "AI_LAB_FAST_CANDIDATES=40",
+            "AI_LAB_FAST_LEXICAL_CANDIDATES=50",
+            "AI_LAB_FAST_LEXICAL_TIMEOUT_MS=2500",
+            "AI_LAB_FAST_WIDEN_NEIGHBORS=1",
+            "AI_LAB_FAST_MAX_CHUNKS=24",
             "AI_LAB_DECOMPOSE_QUERIES=False",
             "AI_LAB_DECOMPOSE_MAX_QUERIES=4",
             "AI_LAB_QUOTE_GROUNDING=False",
@@ -39,7 +44,7 @@ class Phase0FlagTests(SimpleTestCase):
     def test_rollout_inputs_reflect_settings_and_change_cache_key_material(self):
         base = response_cache.rollout_inputs()
         self.assertEqual(set(base), {
-            "fast_path", "fast_top_k", "decompose", "quote_grounding",
+            "fast_path", "fast_top_k", "fast", "decompose", "quote_grounding",
             "rerank_mode", "enrichment_mode",
         })
         with override_settings(AI_LAB_FAST_PATH_ENABLED=True,
@@ -94,12 +99,24 @@ class Phase0QuoteGateTests(SimpleTestCase):
 
 
 class Phase0CommandModeTests(SimpleTestCase):
-    def test_fast_and_both_modes_are_explicitly_unavailable_in_phase0(self):
+    def test_fast_and_both_modes_are_accepted_once_phase4_lands(self):
+        row = {"id": "topic-enuresis-treatment", "expect": "answerable", "status": "complete",
+               "complete": False, "recall_at_1": 0.0, "recall_at_5": 0.0, "recall_at_10": 0.0,
+               "fact_coverage": 0.0, "dose_coverage": 0.0, "citation_validity": 0.0,
+               "wall_ms": 10.0, "operations": {}}
         for mode in ("fast", "both"):
-            with self.assertRaises(CommandError) as caught:
-                call_command("evaluate_smart_search", mode=mode, no_gate=True,
-                             stdout=StringIO())
-            self.assertEqual(str(caught.exception), "FAST_PATH_NOT_AVAILABLE")
+            out = StringIO()
+            with patch.object(Command, "_generation",
+                              return_value=SimpleNamespace(pk="gen-phase-c")), \
+                    patch.object(Command, "_run_case", return_value=row) as runner:
+                call_command("evaluate_smart_search", case=["topic-enuresis-treatment"],
+                             mode=mode, no_gate=True, stdout=out)
+            self.assertIn("GATE OK", out.getvalue())
+            modes = [call.kwargs.get("mode") for call in runner.call_args_list]
+            if mode == "fast":
+                self.assertEqual(modes, ["fast"])
+            else:
+                self.assertEqual(set(modes), {"legacy", "fast"})
 
     def test_legacy_mode_is_recorded_in_report(self):
         row = {"id": "topic-enuresis-treatment", "expect": "answerable", "status": "complete",
