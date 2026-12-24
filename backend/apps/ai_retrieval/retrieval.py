@@ -1365,6 +1365,13 @@ class HybridRetriever:
             top_score = max(scores.values(), default=0.0)
             if top_score:
                 scores = {identifier: value / top_score for identifier, value in scores.items()}
+        candidate_pool = int(getattr(settings, "AI_LAB_HYBRID_CANDIDATE_POOL", 0) or 0)
+        if candidate_pool > 0 and len(scores) > candidate_pool:
+            # Phase B: bound the fused candidate pool (80 by default) so later
+            # work never touches thousands of low-ranked chunks.
+            scores = dict(sorted(
+                scores.items(), key=lambda item: (-item[1], str(item[0]))
+            )[:candidate_pool])
         with telemetry.operation("candidate_fetch"):
             candidates = list(SearchChunk.objects.filter(pk__in=list(scores), generation=self.generation))
         if lookup_kind == "drug" and intent in {"dose", "renal_dose"}:
@@ -1905,6 +1912,7 @@ class HybridRetriever:
         self.validate()
         return passages, {"engine":"hybrid" if semantic else "lexical", "supplement":supplement, "lexical_candidates":len(lexical_ids),
             "semantic_candidates":len(semantic), "tagging_candidates":len(curated), "selected_chunks":len(chosen),
+            "fused_candidates":len(scores),
             "selected_passages":len(passages), "context_tokens":sum(token_count(p.text) for p in passages),
             "chunk_context_tokens":total_tokens,"evidence_focus":focus,
             "section_expansion":section_audit,

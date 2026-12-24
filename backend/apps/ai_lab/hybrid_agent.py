@@ -10,7 +10,7 @@ from . import lexical, monographs, persian, question_profile, telemetry
 from .provider import ProviderError
 from .transport_pool import pooled
 from .streaming import stream_chat
-from apps.ai_retrieval import evidence as retrieval_evidence, media, regimens
+from apps.ai_retrieval import evidence as retrieval_evidence, media, regimens, reranker
 from apps.ai_retrieval.chunking import token_count
 from apps.ai_retrieval.retrieval import HybridRetriever
 from apps.ai_retrieval.evidence import retain_with_context
@@ -630,6 +630,46 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
     return [passage for _, passage in sorted(enumerate(passages), key=fallback_key)]
 
 
+def _rerank_pinned_ids(ordered, roles, regimen_drugs, requirements):
+    """Passages that stay at the front of the writer input after rerank.
+
+    One dose row for each of the first two recommended drugs, the first
+    recommendation witness and the first restriction witness. This keeps the
+    Phase 5/6 guarantee independent of the reranker's ordering.
+    """
+    pinned, seen = [], set()
+
+    def add(passage):
+        if passage.id not in seen:
+            seen.add(passage.id)
+            pinned.append(passage.id)
+
+    top_drugs = []
+    for name in (regimen_drugs or ())[:2]:
+        normalized = normalize(str(name or ""))
+        if normalized and normalized not in top_drugs:
+            top_drugs.append(normalized)
+    for drug in top_drugs:
+        for passage in ordered:
+            parts = (roles or {}).get(passage.id) or ()
+            if any(normalize(str(part_name)) == drug and part == "amount"
+                   for part_name, part in parts):
+                add(passage)
+                break
+    needed = set(requirements or ())
+    if "treatment_selection" in needed:
+        for passage in ordered:
+            if retrieval_evidence.RECOMMENDATION.search(passage.text or ""):
+                add(passage)
+                break
+    if "important_restrictions" in needed:
+        for passage in ordered:
+            if retrieval_evidence.QUALIFIER.search(passage.text or ""):
+                add(passage)
+                break
+    return pinned
+
+
 def clarification(sufficient, blocks, passages, missing=(), unsupported=0):
     if sufficient:
         return ""
@@ -935,8 +975,9 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                                      | set(audit.get("subtree_table_ids") or ())) or None
                 paragraph_scores = ((audit.get("hierarchy") or {}).get("paragraph_scores")
                                     or None)
+                requirements_now = _requirements(original, intent, profile)
                 ordered = ordered_evidence(
-                    passages, query, _requirements(original, intent, profile),
+                    passages, query, requirements_now,
                     original, question_profile=profile, intent=intent,
                     lookup_kind=kind, audience=audience,
                     keywords=arguments.get("keywords", ()),
@@ -945,10 +986,18 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                     subtree_ids=subtree_scope_ids,
                     paragraph_scores=paragraph_scores,
                 )
+                rerank_audit = {"enabled": False}
+                if getattr(settings, "AI_LAB_RERANK_ENABLED", False) and ordered:
+                    pinned_ids = _rerank_pinned_ids(
+                        ordered, roles, regimen_drugs, requirements_now)
+                    ordered, rerank_audit = reranker.rerank_passages(
+                        original, ordered, profile=profile,
+                        requirements=requirements_now, intent=intent,
+                        pinned_ids=pinned_ids,
+                    )
                 # Subtract the fixed writer input overhead: system prompt,
                 # the search tool schema (sent on every call), the actual
                 # initial user message, and profile/requirements metadata.
-                requirements_now = _requirements(original, intent, profile)
                 overhead = (
                     token_count(AGENT_PROMPT)
                     + token_count(json.dumps(SEARCH_TOOL, ensure_ascii=False))
@@ -972,6 +1021,7 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                 audit["evidence_considered"] = len(ordered)
                 audit["evidence_admitted"] = len(evidence)
                 audit["evidence_skipped"] = max(0, len(ordered) - len(fresh))
+                audit["rerank"] = rerank_audit
                 if fresh:
                     titles=list({p.article_id:{"id":p.article_id,"title":p.title} for p in evidence.values()}.values())
                     observe({"type":"titles","part_index":part_index,"question_fa":original,"query":query,"articles":titles})

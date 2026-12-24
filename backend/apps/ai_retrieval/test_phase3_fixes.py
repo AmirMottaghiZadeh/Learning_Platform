@@ -25,8 +25,10 @@ class Phase3UnitTests(SimpleTestCase):
         self.assertFalse((root / "apps" / "ai_retrieval" / "test_rerank.py").exists())
         self.assertFalse((root / "apps" / "ai_lab" / "structured_agent.py").exists())
         self.assertFalse((root / "apps" / "ai_lab" / "test_structured_agent.py").exists())
-        self.assertFalse(hasattr(settings, "AI_LAB_RERANK_ENABLED"))
-        self.assertFalse(hasattr(settings, "AI_LAB_RERANK_CANDIDATES"))
+        # Phase B reintroduced a bounded LLM reranker under a new module/settings.
+        self.assertTrue((root / "apps" / "ai_retrieval" / "reranker.py").exists())
+        self.assertTrue(hasattr(settings, "AI_LAB_RERANK_ENABLED"))
+        self.assertTrue(hasattr(settings, "AI_LAB_RERANK_CANDIDATES"))
 
     def test_dose_regex_distinguishes_real_doses_from_lab_targets_and_concentrations(self):
         # Lab values, glucose targets, renal thresholds, concentrations and % MUST be False.

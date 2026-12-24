@@ -90,6 +90,9 @@ def prepare(question, alias, sources, history, request):
             inputs["evidence_focus"] = settings.AI_LAB_HYBRID_EVIDENCE_FOCUS
             inputs["drop_uncited_text"] = settings.AI_LAB_DROP_UNCITED_TEXT
             inputs["evidence_max_passages"] = settings.AI_LAB_HYBRID_EVIDENCE_MAX_PASSAGES
+            inputs["candidate_pool"] = settings.AI_LAB_HYBRID_CANDIDATE_POOL
+            inputs["rerank"] = [settings.AI_LAB_RERANK_ENABLED, settings.AI_LAB_RERANK_CANDIDATES,
+                                settings.AI_LAB_RERANK_TOP_K, settings.AI_LAB_RERANK_SNIPPET_CHARS]
             inputs["evidence_linked_passages"] = settings.AI_LAB_HYBRID_EVIDENCE_LINKED_PASSAGES
             inputs["plan_candidates"] = settings.AI_LAB_PLAN_CANDIDATE_ARTICLES
             inputs["lexical_timeout_ms"] = settings.AI_LAB_LEXICAL_STATEMENT_TIMEOUT_MS

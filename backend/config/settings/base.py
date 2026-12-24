@@ -807,6 +807,9 @@ AI_LAB_HYBRID_CANDIDATES = config("AI_LAB_HYBRID_CANDIDATES", default=0, cast=in
 AI_LAB_HYBRID_MIN_SIMILARITY = config("AI_LAB_HYBRID_MIN_SIMILARITY", default=0.25, cast=float)
 # Score-driven selection replaces artificial per-article chunk caps (0 = disabled).
 AI_LAB_HYBRID_MAX_CHUNKS_PER_ARTICLE = config("AI_LAB_HYBRID_MAX_CHUNKS_PER_ARTICLE", default=0, cast=int)
+# Phase B: keep only the top fused candidates (semantic + lexical + curated)
+# for downstream work; 0 disables the cap (legacy behaviour).
+AI_LAB_HYBRID_CANDIDATE_POOL = config("AI_LAB_HYBRID_CANDIDATE_POOL", default=80, cast=int)
 # A single FTS rank must never consume the search deadline. On timeout the
 # lexical channel keeps its exact matches and semantic/curated fill the rest.
 AI_LAB_LEXICAL_STATEMENT_TIMEOUT_MS = config("AI_LAB_LEXICAL_STATEMENT_TIMEOUT_MS", default=8000, cast=int)
@@ -857,6 +860,14 @@ AI_LAB_HIERARCHY_SEMANTIC_GATE = config("AI_LAB_HIERARCHY_SEMANTIC_GATE", defaul
 AI_LAB_HIERARCHY_MIN_SEMANTIC_SCORE = config("AI_LAB_HIERARCHY_MIN_SEMANTIC_SCORE", default=0.20, cast=float)
 AI_LAB_HIERARCHY_SEMANTIC_RATIO = config("AI_LAB_HIERARCHY_SEMANTIC_RATIO", default=0.70, cast=float)
 AI_LAB_HIERARCHY_SEMANTIC_CANDIDATES = config("AI_LAB_HIERARCHY_SEMANTIC_CANDIDATES", default=64, cast=int)
+# Phase B: one bounded LLM rerank over the top candidate passages. Disabled in
+# the local test environment by default; production opts in (or sets the .env
+# value explicitly). Any failure falls back to the deterministic order.
+AI_LAB_RERANK_ENABLED = config("AI_LAB_RERANK_ENABLED", default=ENVIRONMENT != "local", cast=bool)
+AI_LAB_RERANK_CANDIDATES = config("AI_LAB_RERANK_CANDIDATES", default=30, cast=int)
+AI_LAB_RERANK_TOP_K = config("AI_LAB_RERANK_TOP_K", default=20, cast=int)
+AI_LAB_RERANK_SNIPPET_CHARS = config("AI_LAB_RERANK_SNIPPET_CHARS", default=700, cast=int)
+AI_LAB_RERANK_CACHE_TTL_SECONDS = config("AI_LAB_RERANK_CACHE_TTL_SECONDS", default=3600, cast=int)
 # How many of the best-ranked articles get neighbour and link expansion. It is
 # larger than the old three roots so a correct article ranked fourth still has
 # its own dose paragraph read.

@@ -143,5 +143,9 @@ class Phase4InfraTests(SimpleTestCase):
             "AI_LAB_WRITER_MAX_TOKENS=4096",
         ]:
             self.assertIn(expected, text)
-        self.assertNotIn("AI_LAB_RERANK_ENABLED=", text)
-        self.assertNotIn("AI_LAB_RERANK_CANDIDATES=", text)
+        # Phase B re-introduced the bounded rerank: the .env.example carries
+        # the new keys and no legacy AI_LAB_RERANK_* values.
+        self.assertIn("AI_LAB_RERANK_ENABLED=True", text)
+        self.assertIn("AI_LAB_RERANK_CANDIDATES=30", text)
+        self.assertIn("AI_LAB_RERANK_TOP_K=20", text)
+        self.assertIn("AI_LAB_HYBRID_CANDIDATE_POOL=80", text)

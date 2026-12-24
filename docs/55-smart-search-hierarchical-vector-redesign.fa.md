@@ -1,7 +1,7 @@
 # بازطراحی سرچ هوشمند فارمنتا: بازیابی سلسله‌مراتبی، بردارمحور و اصلاح دوزینگ
 
 **تاریخ:** ۱۴۰۵/۱۰/۰۱ (`2026-12-22`)  
-**وضعیت:** فازهای ۱–۳ پیاده‌سازی شدند؛ راستی‌آزمایی مستقل ۲۰۲۶-۱۲-۲۲ دو شکست تست و چند مغایرت را ثبت کرد (بخش ۷) و اصلاحات در ۳ فاز بعدی برنامه‌ریزی شدند (بخش ۹). راستی‌آزمایی معماری ۲۰۲۶-۱۲-۲۴ (بخش ۲۸) و فازبندی A–D (بخش ۲۹) ثبت شد و **فاز A اجرا شد (بخش ۳۰)**.
+**وضعیت:** فازهای ۱–۳ پیاده‌سازی شدند؛ راستی‌آزمایی مستقل ۲۰۲۶-۱۲-۲۲ دو شکست تست و چند مغایرت را ثبت کرد (بخش ۷) و اصلاحات در ۳ فاز بعدی برنامه‌ریزی شدند (بخش ۹). راستی‌آزمایی معماری ۲۰۲۶-۱۲-۲۴ (بخش ۲۸) و فازبندی A–D (بخش ۲۹) ثبت شد و **فاز A + گیت معنایی (بخش‌های ۳۰–۳۱) و فاز B (بخش ۳۲)** اجرا شدند.
 **آمار کل تغییرات:** ۲۴ فایل تغییر‌یافته/حذف‌شده (`+913 / -1853` خط، خالص `−940` خط) + ۴ فایل جدید (`hierarchy.py` و ۳ مجموعه تست فاز ۱–۳)
 
 ---
@@ -1290,7 +1290,7 @@ cd backend && python manage.py test apps.ai_retrieval.test_p2_regressions apps.a
 | بودجه و regex | `AI_LAB_HYBRID_CONTEXT_TOKENS` پیش‌فرض واقع‌بینانه (۱۶٬۰۰۰) و هم‌راستایی `.env.example`؛ اصلاح `PEDIATRIC_TITLE` برای `childhood`؛ اصلاح synonym شرط (`focal seizures` ↔ `epilepsy`) از طریق کاتالوگ شرط. |
 | تست و پذیرش | تست‌های واحد/رگرسیون به‌روزرسانی‌شده و جدید؛ اجرای کامل مجموعهٔ تست‌ها؛ trace محلی ۳ مثال با معیار: ≤۸ مقالهٔ مرتبط، ≤۲۴ زیردرخت، ورودی نویسنده بدون مقالهٔ نامرتبط، `_admit_evidence` در حد میلی‌ثانیه/ثانیه، و حفظ دوزهای درست. |
 
-### ۲۹.۳ فاز B — معماری هدف (دوسطحی استاندارد)
+### ۲۹.۳ فاز B — معماری هدف (دوسطحی استاندارد) — ✅ انجام‌شده (گزارش در بخش ۳۲)
 
 1. بازیابی اولیهٔ هیبرید (BM25 + برداری با multi-query) با سقف کاندید ۵۰–۸۰ chunk؛
 2. تجمیع در سطح سند + سلسله‌مراتب فقط به‌عنوان prior/محدودکننده؛
@@ -1372,3 +1372,40 @@ cd backend && python manage.py test apps.ai_retrieval.test_p2_regressions apps.a
 ### ۳۱.۳ نکتهٔ صادقانه باقی‌مانده
 
 گیت معنایی مسئلهٔ تطابق لغوی/کاتالوگ (دوقطبی در برابر افسردگی اساسی) را حل کرد، اما دو مقالهٔ دارای هم‌پوشانی معنایی بالا (febrile seizures برای focal seizures و VNS) هنوز از گیت رد می‌شوند؛ چون embedding معنایی «تشنج/صرع» را نزدیک می‌بیند. همچنین مونوگراف‌های Pioglitazone/Rosiglitazone در سؤال بارداری از مسیر `complete_mentioned_drugs` می‌آیند نه گیت مقاله. این موارد در **فاز B** با rerank واقعی (cross-encoder/LLM) و بازبینی `complete_mentioned_drugs` هدف‌گذاری می‌شوند.
+
+---
+
+## ۳۲. گزارش اجرای فاز B — معماری دوسطحی، سقف نامزدها و rerank واقعی (۲۰۲۶-۱۲-۲۴)
+
+**وضعیت:** ✅ پیاده‌سازی و تست شد؛ اجرای کامل تست‌ها: **۷۱۶/۷۱۶ موفق** (`149.5s`). این بخش پس از کامیت `0602ac6` (فاز A + گیت معنایی) انجام شد. **هیچ trace/فراخوانی واقعی LLM در این مرحله اجرا نشد** (طبق تصمیم کاربر تست‌های trace بعداً انجام می‌شوند)؛ صحت rerank با تست‌های واحد/ماک و مسیر loadtest تأیید شد.
+
+### ۳۲.۱ تغییرات
+
+| فایل | تغییر |
+|---|---|
+| `config/settings/base.py` | افزودن `AI_LAB_HYBRID_CANDIDATE_POOL=80` (سقف استخر نامزدهای fused؛ ۰=خاموش)، `AI_LAB_RERANK_ENABLED` (پیش‌فرض `ENVIRONMENT != "local"`؛ در Production روشن، در تست/لوکال خاموش)، `AI_LAB_RERANK_CANDIDATES=30`، `AI_LAB_RERANK_TOP_K=20`، `AI_LAB_RERANK_SNIPPET_CHARS=700`، `AI_LAB_RERANK_CACHE_TTL_SECONDS=3600`. |
+| `.env.example` | افزودن پنج متغیر Phase B (`AI_LAB_HYBRID_CANDIDATE_POOL=80`، `AI_LAB_RERANK_ENABLED=True`، `AI_LAB_RERANK_CANDIDATES=30`، `AI_LAB_RERANK_TOP_K=20`، `AI_LAB_RERANK_SNIPPET_CHARS=700`). |
+| `apps/ai_retrieval/retrieval.py` | پس از ساخت امتیازهای fused (بردار + لغوی + curated)، اگر `AI_LAB_HYBRID_CANDIDATE_POOL>0` فقط top-۸۰ نامزد برای همهٔ مراحل بعدی نگه داشته می‌شود؛ `fused_candidates` در audit ثبت می‌شود. |
+| `apps/ai_retrieval/reranker.py` (جدید) | `rerank_passages(question, passages, *, profile, requirements, intent, pinned_ids)`: یک فراخوانی فشردهٔ LLM (`provider.chat("luna", PROMPT, payload, ...)` با `retries=0`) روی حداکثر ۳۰ کاندید برتر (عنوان + مسیر سرفصل + ۷۰۰ کاراکتر متن، برچسب‌های `c1..cN`) که JSON `{"order":[...]}` را برمی‌گرداند؛ خروجی به `AI_LAB_RERANK_TOP_K` (پیش‌فرض ۲۰) برش داده می‌شود. `pinned_ids` (دوز داروهای خط‌اول + توصیهٔ اصلی + محدودیت) همیشه در ابتدای خروجی می‌مانند. پاسخ نامعتبر یا خطای provider (`ProviderError`) ⇒ بازگشت به ترتیب قطعی ورودی بدون شکست جست‌وجو. کش JSON بر اساس هش سؤال/پروفایل/الزامات/نامزدها (`hybrid-rerank:v3`، TTL ۳۶۰۰ثانیه)؛ در حالت loadtest کش خوانده/نوشته نمی‌شود. |
+| `apps/ai_lab/hybrid_agent.py` | افزودن `_rerank_pinned_ids(ordered, roles, regimen_drugs, requirements)`: یک ردیف دوز برای هر یک از دو داروی اول `regimen_drugs` (نقش `amount`) + نخستین پاراگراف `RECOMMENDATION` (اگر `treatment_selection` خواسته شده) + نخستین پاراگراف `QUALIFIER` (اگر `important_restrictions` خواسته شده). در `_answer_agent_loop` پس از `ordered_evidence` و پیش از `_admit_evidence`، اگر `AI_LAB_RERANK_ENABLED` روشن باشد `reranker.rerank_passages(...)` صدا زده می‌شود؛ `audit["rerank"]` در جست‌وجو ثبت می‌شود. `requirements_now` یک‌بار محاسبه و در rerank و سربار بودجه استفاده می‌شود. |
+| `apps/ai_lab/loadtest.py` | `_kind` پرامپت جدید reranker را می‌شناسد و `chat_reply` برای `kind=="rerank"` همان ترتیب نامزدها را برمی‌گرداند (تا loadtest با rerank روشن نشکند). |
+| `apps/ai_lab/response_cache.py` | افزودن `candidate_pool` و آرایهٔ `rerank` به ورودی‌های کلید کش پاسخ. |
+| `apps/ai_lab/management/commands/diagnose_smart_search.py` | افزودن `candidate_pool`، `rerank_enabled`، `rerank_candidates`، `rerank_top_k` به گزارش `runtime`. |
+| تست‌ها | فایل جدید `backend/apps/ai_retrieval/test_phase_b_rerank.py` (۷ تست: ترتیب مجدد/برش top_k/حفظ pinned؛ fallback روی خروجی نامعتبر و ProviderError؛ کش و صرفه‌جویی فراخوانی دوم؛ `_rerank_pinned_ids` برای دوز/توصیه/محدودیت؛ اتصال rerank در `answer_hybrid` و audit؛ سقف `AI_LAB_HYBRID_CANDIDATE_POOL`؛ گزارش runtime). `test_phase3_fixes.py` انتظار قدیمی حذف `AI_LAB_RERANK_*` به وضعیت فاز B به‌روزرسانی شد (فایل `rerank.py` قدیمی هنوز حذف است؛ ماژول جدید `reranker.py` است). `test_phase4_infra.py` انتظار `AI_LAB_RERANK_ENABLED` در `.env.example` به‌روزرسانی شد. |
+
+### ۳۲.۲ نگاشت به بندهای فاز B
+
+1. **بازیابی اولیهٔ هیبرید با سقف کاندید:** `AI_LAB_HYBRID_CANDIDATE_POOL=80` روی امتیازهای fused پس از RRF/cosine اعمال می‌شود.
+2. **تجمیع سند + سلسله‌مراتب به‌عنوان prior:** در فاز A انجام شده بود (گیت مقاله/کاتالوگ/معنایی، سقف ۸ مقاله، ۳ سرفصل/مقاله، ۲۴ کل)؛ فاز B rerank را روی شواهد همان اسکوپ سوار کرد.
+3. **rerank واقعی ۳۰→۲۰:** ماژول `reranker.py` با LLM واقعی (`provider.chat`، مدل `luna`)؛ در نبود/خطای مدل ترتیب قبلی حفظ می‌شود.
+4. **تضمین قطعی دوز/رژیم/توصیه/محدودیت:** `_rerank_pinned_ids` و `ordered_evidence` هر دو تضمین می‌کنند این شواهد حتی بعد از جابه‌جایی مدل در ابتدای ورودی نویسنده بمانند.
+5. **context کوچک/مرتب/بودجه‌دار:** خروجی rerank به ۲۰ پاراگراف برش می‌خورد؛ سقف نرم focus دست‌نخورده ماند (تصمیم کاربر)؛ بودجهٔ writer همان `AI_LAB_HYBRID_CONTEXT_TOKENS` است.
+
+### ۳۲.۳ نکات صادقانه و کارهای باقی‌مانده
+
+- **rerank با LLM واقعی در trace اجرا نشد:** در این محیط فقط تست‌های ماک/واحد و مسیر loadtest اجرا شدند؛ کیفیت واقعی rerank روی سه مثال مرجع پس از دیپلوی/فعال‌سازی `AI_LAB_RERANK_ENABLED=True` باید سنجیده شود (به‌ویژه دو مقالهٔ `Febrile seizures` و `VNS` در سؤال تشنج فوکال که گیت معنایی حذفشان نکرد).
+- **پیش‌فرض لوکال:** در `ENVIRONMENT=local` مقدار `AI_LAB_RERANK_ENABLED` پیش‌فرض `False` است تا تست‌ها/توسعهٔ محلی بدون LLM بمانند؛ در Production پیش‌فرض `True` است و `.env.example` مقدار `True` را نشان می‌دهد. اگر روی سرور `ENVIRONMENT=local` نیست ولی مقدار قبلی `False` در `.env` هست، باید به `True` تغییر کند.
+- **هزینه/تأخیر rerank:** یک فراخوانی اضافهٔ LLM (ورودی ≈ ۳۰×~۲۰۰ توکن ≈ ۶k توکن، خروجی ≤۶۰۰ توکن) به هر جست‌وجو اضافه می‌کند؛ در ازای کیفیت بالا. کش ۳۶۰۰ثانیه‌ای تکرار سؤال یکسان را رایگان می‌کند. اگر p95 از ۳۰ ثانیه عبور کرد، `AI_LAB_RERANK_CANDIDATES` را به ۲۰ و `AI_LAB_RERANK_TOP_K` را به ۱۲ کاهش دهید یا `AI_LAB_RERANK_ENABLED=False` کنید (fallback کامل به ترتیب قبلی).
+- **`complete_mentioned_drugs`:** هنوز مونوگراف‌های داروهای نام‌برده‌شده در شواهد (مثل Pioglitazone/Rosiglitazone در سؤال بارداری) را می‌آورد؛ این مسیر در فاز B تغییر نکرد و نامزد اصلاح در فاز C/D (یا یک اصلاح هدفمند بعدی) باقی است.
+- **بدون trace عددی جدید:** اعداد زمان/حجم فاز A در §۳۰.۲ معتبر می‌مانند؛ سقف ۸۰ kاندید و rerank فقط عمق استخر را کم/مرتب می‌کنند، ولی عدد نهایی به LLM واقعی و env سرور وابسته است و باید در تست‌های trace بعدی اندازه‌گیری شود.
+- **کامیت:** تغییرات فاز B در کامیت جداگانه‌ای پس از این مستندات ثبت می‌شود.
