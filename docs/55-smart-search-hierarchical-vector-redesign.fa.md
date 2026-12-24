@@ -1,7 +1,7 @@
 # بازطراحی سرچ هوشمند فارمنتا: بازیابی سلسله‌مراتبی، بردارمحور و اصلاح دوزینگ
 
 **تاریخ:** ۱۴۰۵/۱۰/۰۱ (`2026-12-22`)  
-**وضعیت:** فازهای ۱–۳ پیاده‌سازی شدند؛ راستی‌آزمایی مستقل ۲۰۲۶-۱۲-۲۲ دو شکست تست و چند مغایرت را ثبت کرد (بخش ۷) و اصلاحات در ۳ فاز بعدی برنامه‌ریزی شدند (بخش ۹). راستی‌آزمایی معماری ۲۰۲۶-۱۲-۲۴ (بخش ۲۸) و فازبندی A–D (بخش ۲۹) ثبت شد و **فاز A + گیت معنایی (بخش‌های ۳۰–۳۱)، فاز B (بخش ۳۲)، فاز C (بخش ۳۳) و فاز D (بخش ۳۴)** اجرا شدند.
+**وضعیت:** فازهای ۱–۳ پیاده‌سازی شدند؛ راستی‌آزمایی مستقل ۲۰۲۶-۱۲-۲۲ دو شکست تست و چند مغایرت را ثبت کرد (بخش ۷) و اصلاحات در ۳ فاز بعدی برنامه‌ریزی شدند (بخش ۹). راستی‌آزمایی معماری ۲۰۲۶-۱۲-۲۴ (بخش ۲۸) و فازبندی A–D (بخش ۲۹) ثبت شد و **فاز A + گیت معنایی (بخش‌های ۳۰–۳۱)، فاز B (بخش ۳۲)، فاز C (بخش ۳۳) و فاز D (بخش ۳۴)** اجرا شدند. تحلیل نمونهٔ واقعی پروداکشن دربارهٔ کوتاهی/ناقص‌بودن پاسخ و کندی (بخش ۳۵) ثبت شد؛ اصلاحات پیشنهادی آن هنوز اعمال نشده‌اند.
 **آمار کل تغییرات:** ۲۴ فایل تغییر‌یافته/حذف‌شده (`+913 / -1853` خط، خالص `−940` خط) + ۴ فایل جدید (`hierarchy.py` و ۳ مجموعه تست فاز ۱–۳)
 
 ---
@@ -1484,3 +1484,48 @@ cd backend && python manage.py test apps.ai_retrieval.test_p2_regressions apps.a
 3. **تنظیم هم‌زمانی worker:** در کد/env تغییری اعمال نشد؛ همان تنظیمات `AI_LAB_EXECUTOR=celery`، `AI_LAB_WORKER_CONCURRENCY=2`، `AI_LAB_MAX_CONCURRENT_JOBS/SLOTS=2` معتبرند. صرفه‌جویی توکن پرامپت دامنهٔ evidence را بیشتر می‌کند بدون افزایش زمان worker. دو متغیر قدیمی `AI_LAB_HYBRID_MODEL_ROUND` و `AI_LAB_HYBRID_MODEL_ROUND_ARTICLES` در env سرور (در صورت وجود) دیگر خوانده نمی‌شوند و می‌توانند حذف شوند.
 4. **انتقال محاسبات به SQL/پیش‌محاسبه:** در این فاز فقط کش درون‌درخواستی `catalog_ids` و کش process-level `fixed_prompt_tokens` اضافه شد؛ مراحل سنگین باقی‌مانده در smoke (`embedding` ~۷٫۹s، `lexical_retrieval` (FTS) ~۷٫۸s، `scope_bind` ~۵٫۸s) نیازمند بهینه‌سازی‌های SQL/پیش‌محاسبه در گام‌های بعدی هستند.
 5. **کامیت:** تغییرات فاز D (به‌علاوهٔ مستندات) در کامیت جداگانهٔ بعدی ثبت می‌شود.
+
+---
+
+## ۳۵. تحلیل نمونهٔ واقعی پروداکشن: چرا پاسخ «دارودرمانی اولیه افسردگی اساسی» کوتاه/ناقص و کند بود (۲۰۲۶-۱۲-۲۴)
+
+**وضعیت:** تحلیل و مستندسازی شد؛ در این گام هیچ تغییر کدی اعمال نشد.
+
+### ۳۵.۱ داده‌های واقعی نمونه
+
+- سؤال: «دارودرمانی اولیه افسردگی اساسی»؛ پاسخ نهایی فقط **۳ بلوک** (نتیجهٔ کلی، افسردگی شدید، نکتهٔ افسردگی متوسط) با **۶ ارجاع** از **۲ مقاله** («Initial treatment with antidepressants» و «Approach to initial management»)؛ بدون دوز/مسیر/دفعات و بدون پوشش کامل گزینه‌های دارویی.
+- تلِمتری worker: `worker_elapsed_ms=47564`، `first_titles_ms=43851`، `first_citation_ms=47924`، `provider_requests=5`، `prompt_tokens=11043`، `completion_tokens=699`.
+- شکست زمانی: `planning 4628ms`، `retrieval 28627ms` (شامل `embedding 10992ms` با ۱۴ کوئری، `hierarchy_scope 9871ms`، `source_context 1896ms`، `source_links 1773ms`، `media_search 1163ms`، `source_link_enrichment 765ms`، `scope_bind 808ms`، `evidence_focus 468ms`، `lexical_retrieval 340ms`)، `rerank 9300ms`، `answering 4044ms`. فقط **۱ جست‌وجو** (`retrieval count=1`) انجام شد.
+- لاگ `reference_db`: ده‌ها `ERROR: canceling statement due to statement timeout` روی کوئری FTS سراسری (`search_document @@ websearch_to_tsquery('english', ...)` + `ORDER BY ts_rank_cd(...) LIMIT 200`) برای سؤال‌های عمومی دیگر (پسوریازیس، فشار خون، آسم، هیپوتیروئید، میگرن، GERD، H. pylori، فیبریلاسیون دهلیزی). در همین جست‌وجوی افسردگی، `lexical_retrieval` موفق و ۳۴۰ms بود.
+- نکته: `SET LOCAL can only be used in transaction blocks` هر ۱۵ ثانیه مربوط به اسکرپ Prometheus (`apps/core/prometheus.py`) است نه مسیر جست‌وجو.
+
+### ۳۵.۲ اندازه‌گیری محلی روی همان دیتابیس (بدون LLM نویسنده)
+
+با پروفایل هم‌ارز تولید (`kind=disease_question`، `objectives=[drug_therapy]`، `conditions=[major depressive disorder]`) و تنظیمات محلی `EVIDENCE_MAX_PASSAGES=12` / `CONTEXT_TOKENS=8000`:
+
+- `hierarchy`: ۸ مقاله، ۲۴ زیردرخت، ۲۷۶ پاراگراف؛ `focus`: ۲۴ از ۳۹۴؛ `search` نهایی: **۶۶ پاراگراف** (۸۰ نامزد fused، ۵۱۷ معنایی، ۲۰۰ لغوی).
+- `regimen_drugs` از source context ترتیب `quetiapine, lurasidone, bupropion, venlafaxine, citalopram, ...` بود (نه SSRIهای خط اول) و `pinned` فقط ۲ شناسه را نگه می‌داشت.
+- `agent._requirements(...)` برای این سؤال **فقط** `['requested_aspects', 'treatment_selection']` برمی‌گرداند: `regimen_requested=False` (به‌خاطر `treatment_selection_without_regimen`) و `_requirements` هم `drug_regimen` و `important_restrictions` را حذف می‌کند؛ `regimen_evidence=True` فقط باعث جمع‌آوری شواهد دوز در بازیابی می‌شود و به نویسنده/rerank گفته نمی‌شود دوز لازم است.
+- `ordered_evidence`: ۶۶ پاراگراف؛ `_admit_evidence` با بودجهٔ ۵۵۰۰: **۳۹ پاراگراف** شامل **۱۳ ردیف دوز** (سرترالین، ونلافاکسین، بوپروپیون، دولوکستین، ...). یعنی شواهد دوز در بازیابی وجود داشت.
+
+### ۳۵.۳ علت‌های قطع محتوا (به ترتیب اثر)
+
+1. **پرامپت فاز D (احتمال اصلی برای کوتاهی متن):** نسخهٔ قبل از `c7494d4` صریحاً می‌گفت «Write each branch out rather than listing only general statements … Cover all relevant branches in the supplied batch, not just one»، «Name every recommended drug or drug class … include its documented dose, route and schedule» و «Use as many cited points as needed …». نسخهٔ فشردهٔ فعلی با «Write ONE concise but clinically sufficient Persian answer» شروع می‌شود و این تأکیدها را به یک جملهٔ کوتاه کاهش داده است؛ خروجی مدل هم دقیقاً همان ۳ بلوک کوتاه شد. `completion_tokens` کل فقط ۶۹۹ بود ⇒ متن توسط `_claims` یا سقف توکن برش نخورده؛ خود مدل کوتاه نوشته است.
+2. **سقف سخت `AI_LAB_RERANK_TOP_K=20` (فاز B):** شواهد قابل‌قبول (۳۹ پاراگراف/۱۳ دوز در شبیه‌سازی) پس از rerank به حداکثر **۲۰ پاراگراف** برش می‌خورد؛ `AI_LAB_RERANK_CANDIDATES=30` هم فقط ۳۰ نامزد اول را به reranker می‌دهد. این سقف را خودم در فاز B اضافه کردم و مستقیماً تنوع/عمق پاسخ را کم می‌کند.
+3. **الزامات سؤال، دوز را از نویسنده پنهان می‌کند:** برای سؤال‌های «انتخاب/دارودرمانی خط اول» بدون کلمهٔ دوز، `treatment_selection_without_regimen` باعث می‌شود `regimen_requested=False` و `_requirements` هم `drug_regimen` و `important_restrictions` را حذف کند؛ در نتیجه `answer_requirements` ارسالی به نویسنده فقط `requested_aspects` و `treatment_selection` است و مدل دلیلی برای نوشتن دوز نمی‌بیند. علاوه بر این `_rerank_pinned_ids` دوز دو داروی اول `regimen_drugs` را سنجاق می‌کند که در این سؤال quetiapine/lurasidone بودند، نه SSRIهای توصیه‌شده.
+4. **یک دور جست‌وجو (`AI_LAB_HYBRID_MAX_SEARCH_ROUNDS=1`):** در لاگ فقط یک `retrieval` اجرا شد؛ نویسنده فرصت جست‌وجوی تکمیلی برای دوز/محدودیت‌ها (یا شاخه‌های دیگر) را ندارد و بعد از همان یک نتیجه مجبور به پاسخ نهایی می‌شود.
+5. **سقف‌های فاز A (`HIERARCHY_ARTICLES=8`, `MAX_SUBTREES_PER_ARTICLE=3`, `MAX_TOTAL_SUBTREES=24`):** در این سؤال ۸ مقاله/۲۴ بخش/۲۷۶ پاراگراف باقی ماند و ۱۳ دوز در شواهد بود؛ پس برای همین سؤال عامل اصلی نیست، اما برای سؤال‌های چندشاخه‌ای ۳ بخش در هر مقاله می‌تواند بخش‌های مهم (جدول دوز، شاخه‌های شدت/جمعیت خاص) را حذف کند و ورودی‌های نامرتبط (palliative/bipolar) به‌خاطر گیت معنایی ضعیف‌تر وارد می‌شوند.
+6. **آنچه کاربر می‌بیند فقط ارجاعات writer است:** UI فقط `answer_blocks` و منابع مورد ارجاع (۶ پاراگراف/۲ مقاله) را نشان می‌دهد؛ شواهد دیگر حتی اگر در ورودی مدل بوده باشند در «منابع اصلی» دیده نمی‌شوند. پس کوتاهی متن مستقیماً به کوتاهی فهرست منابع تبدیل می‌شود.
+7. **چرا کند بود:** ۲۷٫۵ ثانیه تا پایان بازیابی + ۹٫۳ ثانیه rerank + ۴٫۶ ثانیه planning + ۴ ثانیه writer ≈ ۴۷٫۵ ثانیه؛ `first_titles_ms=43.8s` یعنی تا بعد از rerank و admission هیچ عنوان/منبعی به کاربر نمی‌رسد. هزینهٔ اصلی `embedding` (۱۱s)، `hierarchy_scope` (۹٫۹s) و خود `rerank` (۹٫۳s) است. علاوه بر این در لاگ `reference_db` برای سؤال‌های عام، FTS سراسری به `statement_timeout` می‌خورد (حداکثر ۸s با کد فعلی هدر می‌رود و کانال لغوی خالی برمی‌گردد).
+8. **ساختار `_claims`/نهایی‌سازی:** با `AI_LAB_DROP_UNCITED_TEXT=False` (پیش‌فرض) متن بی‌ارجاع حذف نمی‌شود؛ اگر روی سرور `True` باشد پاراگراف‌های بدون `[P#]` معتبر حذف می‌شوند و کوتاهی را تشدید می‌کند (مقدار سرور باید کنترل شود).
+
+### ۳۵.۴ اصلاحات پیشنهادی (اعمال‌نشده تا تصمیم کاربر)
+
+1. **بازگرداندن تأکیدهای کامل‌نویسی به پرامپت (P0):** برگرداندن صریح «هر شاخه را بنویس نه فقط جمع‌بندی»، «همهٔ داروها/کلاس‌های توصیه‌شده با دوز/مسیر/دفعات مستند»، «هر تعداد نقطهٔ ارجاع‌دار که لازم است» و حذف framing «ONE concise»؛ حفظ سقف توکن پرامپت با فشرده‌سازی بقیهٔ بخش‌ها.
+2. **جدا کردن الزام پاسخ از الزام وضعیت `partial` (P0):** برای پروفایل‌های با `regimen_requested` یا `regimen_evidence`، `drug_regimen` و `important_restrictions` باید در `answer_requirements`/rerank/ordered_evidence باشند؛ اما `dose_required` (ناقص‌شدن پاسخ به‌خاطر نبود دوز) همچنان فقط به `regimen_requested`/درخواست صریح دوز وابسته بماند (هم‌راستا با `broad_general_therapy`).
+3. **سقف rerank را بودجه‌محور/بزرگ‌تر کنید (P0):** `RERANK_TOP_K=20` → ۳۰–۳۲ (یا حذف برش سخت و اجازه به `_admit_evidence` با بودجهٔ ۱۶۰۰۰)؛ در صورت نیاز `RERANK_CANDIDATES=40`. این کار بدون تغییر latency خود rerank، ۱۰–۱۲ پاراگراف بیشتر (از جمله دوز) به نویسنده می‌دهد.
+4. **سنجاق‌کردن دوز داروهای توصیه‌شدهٔ خط اول (P1):** در `_rerank_pinned_ids` به‌جای دو قلم اول `source_context.regimen_drugs` (که می‌توانند quetiapine/lurasidone باشند)، داروهای خط اول/توصیه‌شده از `regimen_roles` و جملهٔ توصیه را مبنا بگیرید.
+5. **اختیار جست‌وجوی تکمیلی (P1):** برای سؤال‌های درمان عمومی که پس از جست‌وجوی اول دوز/محدودیت پیدا نشد (یا `broad_general_therapy`) یک دور تکمیلی هدفمند مجاز شود؛ یا با غنی‌سازی همان یک جست‌وجو (source_context/dose sweep) جبران شود.
+6. **سقف فاز A برای سؤال‌های عمومی (P1):** بررسی افزایش `MAX_SUBTREES_PER_ARTICLE` به ۵ و `MAX_TOTAL_SUBTREES` به ۳۲ برای intentهای درمان عمومی و تقویت گیت معنایی (ورودی‌های palliative/bipolar باید حذف شوند).
+7. **سرعت (P1):** انتشار زودتر عنوان‌ها پیش از rerank (اگر admission/titles مستقل است)، کاهش هزینهٔ `embedding`/`hierarchy_scope` (کش/پیش‌محاسبه یا یک فراخوانی دسته‌ای)، و محدودکردن FTS سراسری در سؤال‌های عام به shortlist یا کاهش `LIMIT` تا statement timeoutهای `reference_db` حذف شوند.
+8. **کنترل env سرور (P0):** مقادیر مؤثر `AI_LAB_RERANK_TOP_K`، `AI_LAB_RERANK_CANDIDATES`، `AI_LAB_HYBRID_EVIDENCE_MAX_PASSAGES`، `AI_LAB_HYBRID_CONTEXT_TOKENS`، `AI_LAB_HYBRID_MAX_SEARCH_ROUNDS`، `AI_LAB_DROP_UNCITED_TEXT` و `AI_LAB_HIERARCHY_*` با `python manage.py diagnose_smart_search --check-config` و `answer.retrieval.searches[0]` (فیلدهای `evidence_considered/admitted`، `rerank.top_k`، `evidence_budget_tokens`) تأیید شوند.
