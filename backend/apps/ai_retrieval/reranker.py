@@ -41,9 +41,11 @@ def rerank_mode():
 def should_rerank(audit=None, ordered=(), question_profile=None):
     """Return ``(decision, details)`` for the Phase 6 rerank policy.
 
-    ``conditional`` reranks only when the hybrid evidence looks weak: the best
-    normalized score is below ``AI_LAB_RERANK_CONDITIONAL_MIN_SCORE``, FTS
-    timed out, or fewer than two candidates exist. ``on``/``off`` are explicit.
+    ``conditional`` reranks only when the best confidence is below
+    ``AI_LAB_RERANK_CONDITIONAL_MIN_SCORE`` or fewer than two candidates
+    exist. On the fast path the real cosine similarity is used (the normalized
+    RRF paragraph scores always top out at 1.0 and cannot express confidence).
+    ``on``/``off`` are explicit.
     """
     mode = rerank_mode()
     ordered = list(ordered or ())
@@ -65,14 +67,15 @@ def should_rerank(audit=None, ordered=(), question_profile=None):
     scores = []
     for passage in ordered:
         identifier = getattr(passage, "id", None)
-        score = paragraph_scores.get(identifier, vector_scores.get(identifier, 0.0))
+        if audit.get("fast_path") and vector_scores:
+            score = vector_scores.get(identifier, 0.0)
+        else:
+            score = paragraph_scores.get(identifier, vector_scores.get(identifier, 0.0))
         scores.append(float(score or 0.0))
     top = max(scores) if scores else 0.0
     threshold = float(getattr(settings, "AI_LAB_RERANK_CONDITIONAL_MIN_SCORE", 0.30) or 0.30)
     if top < threshold:
         return True, {"mode": mode, "reason": "low_confidence", "top_score": round(top, 4)}
-    if audit.get("lexical_timeout"):
-        return True, {"mode": mode, "reason": "lexical_timeout", "top_score": round(top, 4)}
     if len(ordered) < 2:
         return True, {"mode": mode, "reason": "single_candidate", "top_score": round(top, 4)}
     return False, {"mode": mode, "reason": "confident", "top_score": round(top, 4)}

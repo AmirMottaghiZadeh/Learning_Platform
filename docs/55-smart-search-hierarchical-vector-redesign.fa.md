@@ -1958,3 +1958,28 @@ cd backend && python manage.py test apps.ai_retrieval.test_p2_regressions apps.a
 3. **گیت‌ها روی مسیر fast کالیبره شده‌اند:** مسیر legacy عمداً از آستانه‌های جدید (fact/dose/completeness) پایین‌تر است؛ اجرای گیت روی `--mode legacy` شکست می‌دهد و این مورد انتظار است.
 4. **`quote_validity` گیت تا وقتی `AI_LAB_QUOTE_GROUNDING` فعال نشود داده ندارد و در گیت نادیده گرفته می‌شود.**
 5. **وضعیت کل پروژه:** فازهای ۰–۷ کامل شدند؛ قدم بعدی طبق تصمیم کاربر، استفاده از فایل Excel 500 سؤالی با gold answer برای ارزیابی end-to-end و کالیبراسیون بیشتر است.
+
+---
+
+## ۴۶. اولین تست end-to-end پروداکشن (سؤال افسردگی) و اصلاحات после از آن (۲۰۲۶-۱۲-۲۴)
+
+**وضعیت:** تست واقعی روی `pharmenta-backend` انجام شد؛ مسیر fast و quote grounding/dose audit فعال بودند؛ سه مشکل واقعی پیدا و در همین سند/کد اصلاح شدند.
+
+### ۴۶.۱ نتیجهٔ تست
+
+- مسیر: `engine=hybrid_fast`, `fast_path=True`, `routing=fast_simple`؛ سه query از decomposition: «Initial medication treatment…»، «Initial pharmacotherapy options…»، «major depressive disorder drug dose dosing regimen».
+- پاسخ: `status=answered`، شامل گزینه‌های دارویی، دوز escitalopram (۱۰–۲۰mg، حداکثر ۳۰mg) و محدودیت‌ها؛ ۸ منبع/بخش؛ `quote_grounding`: `total=1, valid=1, validity=1.0`؛ `requirements` شامل `drug_regimen` و `important_restrictions` (فاز ۱).
+- تأخیر/مراحل: `planning 2.39s`، `fast_embed 1.24s`، `fast_keyword 4.45s` (با `lexical_timeout`)، `fast_widen 0.53s`، `retrieval 6.45s`، `rerank 3.44s` (به‌دلیل trigger شدن روی lexical_timeout)، `answering 4.90s`؛ `elapsed_ms` کل 51.7s در `manage.py shell`.
+- علت ۵۱٫۷ ثانیه: اجرای `manage.py shell` یک پروسهٔ سرد است و ~۳۰ ثانیه قبل از اولین فراخوانی provider (بارگذاری lexicon) طول می‌کشد؛ جمع عملیات داخل `answer` حدود ~۱۹s است. `first_titles_ms=42.3s` نیز انتظار می‌رود اگر کد فاز ۷ (انتشار زودهنگام) روی سرور مستقر نبوده باشد؛ باید بعد از دیپلوی `4f851a3` دوباره تست شود.
+- نکتهٔ `answer_audit`: `dose_expected=False` بود چون `_regimen_drug_names` در مسیر fast نام داروهای مونوگراف را کامل استخراج نمی‌کرد (در شواهد Escitalopram/Sertraline مونوگراف بود اما `regimen_drugs` آن را نداشت).
+
+### ۴۶.۲ اصلاحات اعمال‌شده
+
+1. **FTS مسیر fast به shortlist محدود شد:** `_lexical_rankings(..., source_ids)` و `search_fast(..., source_ids)`؛ در agent از `candidates` پلنر و در فراخوان‌های دیگر از `retriever.article_candidates` (حداکثر ۶۰ مقاله) استفاده می‌شود. جست‌وجوی FTS دیگر روی کل generation اجرا نمی‌شود و timeout/تریگر rerank را حذف می‌کند. `lexical_scoped` در audit ثبت می‌شود.
+2. **rerank شرطی درست شد:** در مسیر fast به‌جای `paragraph_scores` نرمال‌شده (که همیشه top=1.0 دارد و آستانه را بی‌معنا می‌کرد) از `vector_scores` (کساینوس واقعی) استفاده می‌شود؛ `lexical_timeout` به‌تنهایی دیگر trigger rerank نیست (فقط top_score پایین یا تک‌نامزد). این باعث می‌شود در بیشتر سؤال‌های با اطمینان بالا، rerank ۳–۹s اجرا نشود.
+3. **استخراج نام داروها در fast:** `_regimen_drug_names` اکنون نام ریشهٔ مونوگراف‌های `Drug information` موجود در شواهد را هم اضافه می‌کند و سقف ۴۰ نام دارد تا `recommended_drugs`/`dose_answer_audit` داروهای واقعاً حاضر (مثل escitalopram/sertraline) را ببیند.
+4. تست‌ها: ۷۷۹/۷۷۹ سبز (`148.0s`).
+
+### ۴۶.۳ قدم بعدی
+
+- کامیت جدید را روی سرور دیپلوی/ری‌استارت کن (`git pull` + restart)، سپس همان تست ۲ را دوباره اجرا کن؛ انتظار: `fast_keyword` دیگر ۴٫۴s/تایم‌اوت نباشد، `rerank` اجرا نشود (یا فقط در صورت confidence پایین)، و `first_titles_ms` با کد فاز ۷ قبل از writer بیاید. سپس یک‌بار هم از داخل اپ سؤال را بزن و لاگ `reference_search_metrics` سرویس را بررسی می‌کنیم.

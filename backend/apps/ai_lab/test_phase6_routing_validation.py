@@ -95,8 +95,15 @@ class Phase6RerankPolicyTests(SimpleTestCase):
 
         timed_out = {**confident, "lexical_timeout": True}
         should, details = reranker.should_rerank(timed_out, self._ordered())
+        self.assertFalse(should)
+        self.assertEqual(details["reason"], "confident")
+
+        normalized_fast = {"fast_path": True,
+                           "hierarchy": {"paragraph_scores": {"P1": 1.0, "P2": 0.9}},
+                           "vector_scores": {"P1": 0.1, "P2": 0.2}}
+        should, details = reranker.should_rerank(normalized_fast, self._ordered())
         self.assertTrue(should)
-        self.assertEqual(details["reason"], "lexical_timeout")
+        self.assertEqual(details["reason"], "low_confidence")
 
         should, details = reranker.should_rerank(confident, self._ordered()[:1])
         self.assertTrue(should)

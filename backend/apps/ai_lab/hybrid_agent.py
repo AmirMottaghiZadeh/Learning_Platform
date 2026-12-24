@@ -1208,6 +1208,8 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                                 question=persian.retrieval_question(original, analysis),
                                 audience=audience, intent=intent, lookup_kind=kind,
                                 question_profile=profile,
+                                source_ids=[str(row["id"]) for row in candidates
+                                            if isinstance(row, dict) and row.get("id")],
                             )
                         if not passages:
                             logger.warning("fast_path_empty_fallback_to_legacy query=%s", query)

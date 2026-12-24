@@ -176,7 +176,7 @@ def _vector_rankings(retriever, queries, vectors_by_query, limit, audience, min_
     return rankings, scored
 
 
-def _lexical_rankings(generation, queries, audience, limit, timeout_ms):
+def _lexical_rankings(generation, queries, audience, limit, timeout_ms, source_ids=None):
     base = (SearchChunk.objects.filter(generation=generation)
             .annotate(brand_path=Cast("heading_path", TextField()))
             .exclude(Q(heading__iregex=BRAND_DB_PATTERN) | Q(brand_path__iregex=BRAND_DB_PATTERN)))
@@ -184,6 +184,11 @@ def _lexical_rankings(generation, queries, audience, limit, timeout_ms):
         base = base.exclude(audience="adult")
     elif audience == "adult":
         base = base.exclude(audience="pediatric")
+    if source_ids:
+        # A scoped FTS query stays on the article shortlist instead of ranking
+        # the whole generation (which timed out on the production database).
+        base = base.filter(source_id__in=list(dict.fromkeys(
+            str(identifier) for identifier in source_ids if identifier))[:60])
     rankings, timed_out = {}, False
     for text in queries:
         expression = SearchQuery(text, config="english", search_type="websearch")
@@ -247,16 +252,28 @@ def _regimen_drug_names(generation, passages, question_profile):
         from . import regimens
         from .retrieval import drug_name_catalog
         from .source_context import CLASS_FOLLOW
+        from apps.uptodate.search_catalog import normalize
         catalog = drug_name_catalog(generation.source_generation)
         names = []
+
+        def add(name):
+            cleaned = " ".join(str(name or "").split()).lower()
+            if cleaned and cleaned not in names:
+                names.append(cleaned)
+
         for passage in passages:
-            if passage.media or "drug information" in passage.title.lower():
+            title = str(getattr(passage, "title", "") or "")
+            if passage.media:
+                continue
+            if "drug information" in title.lower():
+                root = normalize(title.split(":", 1)[0].split("(", 1)[0])
+                add(root)
+                if len(names) >= 40:
+                    return names
                 continue
             for key in regimens.treatment_drugs(passage, catalog, CLASS_FOLLOW):
-                name = " ".join(key)
-                if name and name not in names:
-                    names.append(name)
-                if len(names) >= 12:
+                add(" ".join(key))
+                if len(names) >= 40:
                     return names
         return names
     except Exception:
@@ -265,7 +282,7 @@ def _regimen_drug_names(generation, passages, question_profile):
 
 
 def search_fast(retriever, queries, *, question="", audience="general", intent="general",
-                lookup_kind="topic", question_profile=None):
+                lookup_kind="topic", question_profile=None, source_ids=()):
     """Chunk-level hybrid search for the Phase 4 fast path.
 
     Returns ``(passages, audit)``; an empty passage list means the caller
@@ -291,6 +308,20 @@ def search_fast(retriever, queries, *, question="", audience="general", intent="
         vectors_by_query, total_requests, cache_hits = retriever._embed_queries_batched(
             queries, configuration)
 
+    scoped_sources = [str(identifier) for identifier in (source_ids or ()) if identifier]
+    if not scoped_sources:
+        try:
+            rows = retriever.article_candidates(
+                queries[0], audience=audience, intent=intent, lookup_kind=lookup_kind,
+                profile=question_profile,
+                limit=int(getattr(settings, "AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES", 16) or 16),
+            )
+            scoped_sources = [
+                str(row["id"]) for row in rows
+                if isinstance(row, dict) and row.get("id")
+            ]
+        except Exception:
+            scoped_sources = []
     vector_rankings, vector_scores = {}, {}
     lexical_rankings, lexical_timeout = {}, False
     with ThreadPoolExecutor(max_workers=1, thread_name_prefix="fast-vector") as pool:
@@ -300,7 +331,8 @@ def search_fast(retriever, queries, *, question="", audience="general", intent="
         )
         with telemetry.operation("fast_keyword"):
             lexical_rankings, lexical_timeout = _lexical_rankings(
-                retriever.generation, queries, audience, lexical_candidates, timeout_ms)
+                retriever.generation, queries, audience, lexical_candidates, timeout_ms,
+                scoped_sources or None)
         with telemetry.operation("fast_vector"):
             vector_rankings, vector_scores = future.result()
 
@@ -401,7 +433,7 @@ def search_fast(retriever, queries, *, question="", audience="general", intent="
         },
         "fast": {
             "queries": queries, "top_k": top_k, "max_chunks": max_chunks,
-            "widen_neighbors": neighbors,
+            "widen_neighbors": neighbors, "lexical_scoped": len(scoped_sources),
             "vector_hits": {text: len(ranking) for text, ranking in vector_rankings.items()},
             "lexical_hits": {text: len(ranking) for text, ranking in lexical_rankings.items()},
             "selected_chunk_ids": [str(identifier) for identifier in chosen_ids],
