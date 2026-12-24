@@ -5,6 +5,7 @@
     "recall_at_5": {"min": 0.70},
     "fact_coverage": {"min": 0.60},
     "dose_coverage": {"min": 0.40},
+    "quote_validity": {"min": 0.90},
     "citation_validity": {"min": 0.95},
     "completeness": {"min": 0.50}
   },
@@ -27,6 +28,7 @@
     "recall_at_10": 0.03,
     "fact_coverage": 0.03,
     "dose_coverage": 0.03,
+    "quote_validity": 0.0,
     "citation_validity": 0.0,
     "completeness": 0.03
   }

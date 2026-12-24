@@ -40,6 +40,8 @@ class Command(BaseCommand):
         parser.add_argument("--baseline", default="", help="Previous --json report or summary JSON for comparison.")
         parser.add_argument("--json", default="", help="Write the full report to this new file.")
         parser.add_argument("--no-gate", action="store_true", help="Report without failing on gate violations.")
+        parser.add_argument("--mode", choices=["legacy", "fast", "both"], default="legacy",
+                            help="Retrieval path to evaluate; fast/both arrive in Phase 4.")
         parser.add_argument("--ks", nargs="+", type=int, default=[1, 5, 10])
 
     def handle(self, *args, **options):
@@ -63,6 +65,10 @@ class Command(BaseCommand):
         return head.active
 
     def _run(self, options):
+        mode = options.get("mode") or "legacy"
+        if mode != "legacy":
+            # Phase 0 keeps the flags dark until the fast path exists (Phase 4).
+            raise CommandError("FAST_PATH_NOT_AVAILABLE")
         ks = sorted({k for k in options["ks"] if 1 <= k <= 50}) or [1, 5, 10]
         dataset_path = Path(options["dataset"])
         dataset = phase_c.load_benchmark(dataset_path)
@@ -94,6 +100,7 @@ class Command(BaseCommand):
             "generated_at": datetime.now(timezone.utc).isoformat(),
             "dataset": str(dataset_path),
             "dataset_version": dataset.get("version"),
+            "mode": mode,
             "generation": str(generation.pk),
             "ks": ks,
             "summary": summary,
@@ -228,7 +235,7 @@ class Command(BaseCommand):
         metrics = [
             f"{key}={summary.get(key)}"
             for key in ("recall_at_1", "recall_at_5", "recall_at_10", "fact_coverage",
-                        "dose_coverage", "citation_validity", "completeness")
+                        "dose_coverage", "citation_validity", "quote_validity", "completeness")
             if key in summary
         ]
         self.stdout.write("metrics: " + ", ".join(metrics))

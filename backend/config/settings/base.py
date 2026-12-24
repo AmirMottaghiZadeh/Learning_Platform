@@ -864,6 +864,19 @@ AI_LAB_RERANK_CANDIDATES = config("AI_LAB_RERANK_CANDIDATES", default=30, cast=i
 AI_LAB_RERANK_TOP_K = config("AI_LAB_RERANK_TOP_K", default=20, cast=int)
 AI_LAB_RERANK_SNIPPET_CHARS = config("AI_LAB_RERANK_SNIPPET_CHARS", default=700, cast=int)
 AI_LAB_RERANK_CACHE_TTL_SECONDS = config("AI_LAB_RERANK_CACHE_TTL_SECONDS", default=3600, cast=int)
+# Phase 0 rollout flags (docs/55 §37). Every new path stays off until its
+# benchmark gate passes; switching a flag off restores the legacy path.
+AI_LAB_FAST_PATH_ENABLED = config("AI_LAB_FAST_PATH_ENABLED", default=False, cast=bool)
+AI_LAB_FAST_TOP_K = config("AI_LAB_FAST_TOP_K", default=10, cast=int)
+AI_LAB_DECOMPOSE_QUERIES = config("AI_LAB_DECOMPOSE_QUERIES", default=False, cast=bool)
+AI_LAB_DECOMPOSE_MAX_QUERIES = config("AI_LAB_DECOMPOSE_MAX_QUERIES", default=4, cast=int)
+AI_LAB_QUOTE_GROUNDING = config("AI_LAB_QUOTE_GROUNDING", default=False, cast=bool)
+AI_LAB_RERANK_MODE = config("AI_LAB_RERANK_MODE", default="on" if AI_LAB_RERANK_ENABLED else "off").strip().lower()
+AI_LAB_ENRICHMENT_MODE = config("AI_LAB_ENRICHMENT_MODE", default="legacy").strip().lower()
+if AI_LAB_RERANK_MODE not in {"off", "conditional", "on"}:
+    AI_LAB_RERANK_MODE = "off"
+if AI_LAB_ENRICHMENT_MODE not in {"legacy", "conditional", "off"}:
+    AI_LAB_ENRICHMENT_MODE = "legacy"
 # How many of the best-ranked articles get neighbour and link expansion. It is
 # larger than the old three roots so a correct article ranked fourth still has
 # its own dose paragraph read.

@@ -1,7 +1,7 @@
 # بازطراحی سرچ هوشمند فارمنتا: بازیابی سلسله‌مراتبی، بردارمحور و اصلاح دوزینگ
 
 **تاریخ:** ۱۴۰۵/۱۰/۰۱ (`2026-12-22`)  
-**وضعیت:** فازهای ۱–۳ پیاده‌سازی شدند؛ راستی‌آزمایی مستقل ۲۰۲۶-۱۲-۲۲ دو شکست تست و چند مغایرت را ثبت کرد (بخش ۷) و اصلاحات در ۳ فاز بعدی برنامه‌ریزی شدند (بخش ۹). راستی‌آزمایی معماری ۲۰۲۶-۱۲-۲۴ (بخش ۲۸) و فازبندی A–D (بخش ۲۹) ثبت شد و **فاز A + گیت معنایی (بخش‌های ۳۰–۳۱)، فاز B (بخش ۳۲)، فاز C (بخش ۳۳) و فاز D (بخش ۳۴)** اجرا شدند. تحلیل نمونهٔ واقعی پروداکشن دربارهٔ کوتاهی/ناقص‌بودن پاسخ و کندی (بخش ۳۵) ثبت شد؛ اصلاحات پیشنهادی آن هنوز اعمال نشده‌اند. مقایسهٔ خواندنی با UpToGPT (uptogpt.ir) و فناوری‌های جاافتاده (بخش ۳۶) و فازبندی کم‌ریسک تغییرات (بخش ۳۷) نیز ثبت شد؛ هیچ تغییر کدی در این گام‌ها اعمال نشد.
+**وضعیت:** فازهای ۱–۳ پیاده‌سازی شدند؛ راستی‌آزمایی مستقل ۲۰۲۶-۱۲-۲۲ دو شکست تست و چند مغایرت را ثبت کرد (بخش ۷) و اصلاحات در ۳ فاز بعدی برنامه‌ریزی شدند (بخش ۹). راستی‌آزمایی معماری ۲۰۲۶-۱۲-۲۴ (بخش ۲۸) و فازبندی A–D (بخش ۲۹) ثبت شد و **فاز A + گیت معنایی (بخش‌های ۳۰–۳۱)، فاز B (بخش ۳۲)، فاز C (بخش ۳۳) و فاز D (بخش ۳۴)** اجرا شدند. تحلیل نمونهٔ واقعی پروداکشن دربارهٔ کوتاهی/ناقص‌بودن پاسخ و کندی (بخش ۳۵) ثبت شد؛ اصلاحات پیشنهادی آن هنوز اعمال نشده‌اند. مقایسهٔ خواندنی با UpToGPT (uptogpt.ir) و فناوری‌های جاافتاده (بخش ۳۶) و فازبندی کم‌ریسک تغییرات (بخش ۳۷) نیز ثبت شد؛ **فاز ۰ (فلگ‌های خاموش و ابزار baseline) در بخش ۳۸ اجرا و ثبت شد** (رفتار تولیدی عوض نشده).
 **آمار کل تغییرات:** ۲۴ فایل تغییر‌یافته/حذف‌شده (`+913 / -1853` خط، خالص `−940` خط) + ۴ فایل جدید (`hierarchy.py` و ۳ مجموعه تست فاز ۱–۳)
 
 ---
@@ -1664,3 +1664,38 @@ cd backend && python manage.py test apps.ai_retrieval.test_p2_regressions apps.a
 - فاز ۴ و ۵ قلب تغییر سرعت‌اند و فقط بعد از سبز بودن فاز ۱/۲/۳ و بنچمارک baseline اجرا شوند.
 - فاز ۶ و ۷ بعد از اعداد فاز ۴/۵ و با رأی شما فعال می‌شوند.
 - در پایان هر فاز گزارش صادقانه (تغییرات، تست‌ها، اعداد قبل/بعد، محدودیت‌ها) در همین سند ثبت و کامیت جداگانه انجام می‌شود.
+
+---
+
+## ۳۸. گزارش اجرای فاز ۰ — فلگ‌های خاموش، ورودی کش و آماده‌سازی گیت‌ها (۲۰۲۶-۱۲-۲۴)
+
+**وضعیت:** ✅ پیاده‌سازی و تست شد؛ **هیچ مسیر تولیدی عوض نشده** (همهٔ فلگ‌ها خاموش/legacy). تست کامل `apps.ai_lab + apps.ai_retrieval + apps.uptodate`: **۷۳۷/۷۳۷ موفق** (`174.3s`).
+
+### ۳۸.۱ تغییرات
+
+| فایل | تغییر |
+|---|---|
+| `backend/config/settings/base.py` | افزودن تنظیمات فاز ۰ با پیش‌فرض خاموش: `AI_LAB_FAST_PATH_ENABLED=False`، `AI_LAB_FAST_TOP_K=10`، `AI_LAB_DECOMPOSE_QUERIES=False`، `AI_LAB_DECOMPOSE_MAX_QUERIES=4`، `AI_LAB_QUOTE_GROUNDING=False`، `AI_LAB_RERANK_MODE` (پیش‌فرض از روی `AI_LAB_RERANK_ENABLED`: در پروداکشن `on` و در لوکال `off`؛ مقادیر معتبر `off|conditional|on`)، `AI_LAB_ENRICHMENT_MODE=legacy` (`legacy|conditional|off`). ورودی نامعتبر به حالت امن (`off`/`legacy`) برمی‌گردد. |
+| `backend/.env.example` | افزودن همان کلیدها با مقادیر فاز ۰ (`FAST_PATH_ENABLED=False`، `DECOMPOSE_QUERIES=False`، `QUOTE_GROUNDING=False`، `RERANK_MODE=on` مطابق `RERANK_ENABLED=True` فعلی، `ENRICHMENT_MODE=legacy`). |
+| `backend/apps/ai_lab/response_cache.py` | تابع `rollout_inputs()` و افزودن `inputs["rollout"]` به کلید کش: تغییر هر فلگ فوراً کش پاسخ را جدا می‌کند. `code_signature` هم به‌خاطر تغییر `response_cache.py` عوض شده و کش قدیمی یک‌بار سرد می‌شود. |
+| `backend/apps/ai_lab/phase_c.py` | افزودن `quote_is_valid` و `evaluate_quote_grounding` (نقل‌قول معتبر = substring نرمال‌شده در یکی از passages پذیرفته‌شده)؛ افزودن `quote_validity` به `summarize` (فقط وقتی داده باشد) و به معیارهای مقایسه با baseline در `evaluate_gate`. |
+| `backend/apps/ai_lab/benchmark/phase_c_gates.json` | افزودن گیت `quote_validity` (حداقل ۰٫۹۰، tolerance=0.0) برای فاز ۳؛ تا وقتی فیلد در خلاصه نیامده در گیت نادیده گرفته می‌شود. |
+| `backend/apps/ai_lab/management/commands/evaluate_smart_search.py` | افزودن `--mode legacy|fast|both` (پیش‌فرض legacy)؛ `fast`/`both` در فاز ۰ صریحاً `FAST_PATH_NOT_AVAILABLE` می‌دهند؛ ثبت `"mode"` در گزارش؛ چاپ `quote_validity` در صورت وجود. |
+| `backend/apps/ai_lab/management/commands/diagnose_smart_search.py` | گزارش runtime فلگ‌های فاز ۰ (`fast_path_enabled`، `fast_top_k`، `decompose_queries`، `decompose_max_queries`، `quote_grounding`، `rerank_mode`، `enrichment_mode`). |
+| `backend/apps/ai_lab/test_phase0_rollout.py` (جدید) | ۷ تست: پیش‌فرض خاموش/legacy، مستندسازی `.env.example`، `rollout_inputs` و تغییر با override، اعتبار نقل‌قول substring، متریک/گیت `quote_validity`، حضور گیت دوز و نقل‌قول در فایل گیت‌ها، `FAST_PATH_NOT_AVAILABLE` برای حالت‌های fast/both، و ثبت `mode=legacy`. |
+
+### ۳۸.۲ baseline و اعداد
+
+- **probe سه‌کیسی** (`/tmp/phase0-baseline-probe.json`): `recall_at_1=0.3333`، `recall_at_5=1.0`، `recall_at_10=1.0`، `fact_coverage=0.5556`، `dose_coverage=0.7`، `citation_validity=0.9679`، `completeness=0.0`؛ `total_wall_p50_ms=9388.6`، `total_wall_p95_ms=38194.63`؛ سنگین‌ترین stageها در p95: `embedding≈21.4s`، `lexical_retrieval≈6.8s`، `hierarchy_scope≈6.7s`، `scope_bind≈5.4s`.
+- **اجرای کامل ۱۰۰ کیسی** با فرمان زیر در پس‌زمینه آغاز شد و خروجی خصوصی آن در `.private/phase0-baseline.json` ذخیره می‌شود:
+  ```bash
+  python manage.py evaluate_smart_search --json /path/to/.private/phase0-baseline.json --no-gate --settings=config.settings.local
+  ```
+  (نتیجه پس از پایان در همین بخش به‌روزرسانی/ثبت می‌شود.)
+
+### ۳۸.۳ محدودیت‌ها و نکات صادقانه
+
+1. فلگ‌ها هنوز در هیچ مسیری خوانده نمی‌شوند (طبق برنامه فقط فازهای ۴–۶ مصرف‌کننده دارند)؛ بنابراین رفتار جست‌وجوی فعلی دقیقاً همان قبل است.
+2. `quote_validity` تا فاز ۳ محاسبه نمی‌شود؛ گیت آن در فایل ثبت شده اما روی خروجی فعلی `None` است و نادیده گرفته می‌شود.
+3. اجرای کامل baseline به embedding واقعی provider وابسته است و ممکن است ۱۵–۳۰ دقیقه طول بکشد؛ در صورت نیاز می‌توان با `--baseline` در فازهای بعد مقایسه کرد.
+4. هیچ تغییری در frontend، env سرور یا کش نیاز نیست؛ اضافه‌کردن کلیدهای جدید به env سرور اختیاری است و مقدار پیش‌فرض در کد امن است.

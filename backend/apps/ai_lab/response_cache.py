@@ -48,6 +48,19 @@ class Lookup:
     generation: object
 
 
+def rollout_inputs():
+    """Phase 0 rollout flags: every path change invalidates cached answers."""
+    return {
+        "fast_path": bool(getattr(settings, "AI_LAB_FAST_PATH_ENABLED", False)),
+        "fast_top_k": int(getattr(settings, "AI_LAB_FAST_TOP_K", 10) or 10),
+        "decompose": [bool(getattr(settings, "AI_LAB_DECOMPOSE_QUERIES", False)),
+                      int(getattr(settings, "AI_LAB_DECOMPOSE_MAX_QUERIES", 4) or 4)],
+        "quote_grounding": bool(getattr(settings, "AI_LAB_QUOTE_GROUNDING", False)),
+        "rerank_mode": getattr(settings, "AI_LAB_RERANK_MODE", "off"),
+        "enrichment_mode": getattr(settings, "AI_LAB_ENRICHMENT_MODE", "legacy"),
+    }
+
+
 def prepare(question, alias, sources, history, request):
     if not settings.AI_LAB_RESPONSE_CACHE_ENABLED:
         state("disabled")
@@ -76,6 +89,7 @@ def prepare(question, alias, sources, history, request):
             "generation": str(generation), "code": code_signature(), "lexical": settings.AI_LAB_LEXICAL_ENABLED,
             "preprocessed": settings.AI_LAB_PREPROCESSED_MODE, "selection": selection.enabled(),
             "lexical_version": lexical.LEXICAL_VERSION, "selection_version": selection.SELECTION_VERSION}
+        inputs["rollout"] = rollout_inputs()
         inputs["engine"] = settings.AI_LAB_SEARCH_ENGINE
         if settings.AI_LAB_SEARCH_ENGINE == "hybrid":
             from apps.ai_retrieval.retrieval import HybridRetriever

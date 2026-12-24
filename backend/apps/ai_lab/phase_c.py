@@ -113,6 +113,46 @@ def passage_is_citable(passage):
     return bool(getattr(passage, "text", None) or getattr(passage, "media", None))
 
 
+def quote_is_valid(quote, passages):
+    """A source quote is grounded when its normalized text occurs in one passage."""
+    needle = normalize_text(quote)
+    if not needle:
+        return False
+    return any(
+        needle in normalize_text(getattr(passage, "text", ""))
+        for passage in (passages or ())
+    )
+
+
+def evaluate_quote_grounding(blocks, passages):
+    """Deterministic quote-grounding metrics for writer answer blocks.
+
+    Each block may carry a ``quotes`` list. A quote is valid only when it is a
+    substring of an admitted passage; blocks without quotes are not penalized
+    here (coverage of doses/numbers is Phase C's separate report).
+    """
+    quotes_total = quotes_valid = blocks_with_quote = 0
+    for block in blocks or ():
+        if not isinstance(block, dict):
+            continue
+        quotes = block.get("quotes") or ()
+        if not isinstance(quotes, (list, tuple)):
+            quotes = (quotes,)
+        quotes = [quote for quote in quotes if isinstance(quote, str) and normalize_text(quote)]
+        if quotes:
+            blocks_with_quote += 1
+        for quote in quotes:
+            quotes_total += 1
+            if quote_is_valid(quote, passages):
+                quotes_valid += 1
+    return {
+        "quotes_total": quotes_total,
+        "quotes_valid": quotes_valid,
+        "blocks_with_quote": blocks_with_quote,
+        "quote_validity": (quotes_valid / quotes_total) if quotes_total else None,
+    }
+
+
 def evaluate_case(case, passages, *, ks=(1, 5, 10)):
     """Deterministic per-case metrics for what reached the writer."""
     passages = list(passages or ())
@@ -202,6 +242,8 @@ def summarize(rows, *, ks=(1, 5, 10)):
     summary["fact_coverage"] = _mean(row.get("fact_coverage") for row in completed)
     summary["dose_coverage"] = _mean(row.get("dose_coverage") for row in completed)
     summary["citation_validity"] = _mean(row.get("citation_validity") for row in completed)
+    if any(row.get("quote_validity") is not None for row in completed):
+        summary["quote_validity"] = _mean(row.get("quote_validity") for row in completed)
     summary["completeness"] = (
         round(sum(1 for row in answerable if row.get("complete")) / len(answerable), 4)
         if answerable else None
@@ -255,7 +297,7 @@ def evaluate_gate(summary, gates, baseline=None):
     if baseline is not None:
         tolerances = gates.get("baseline_tolerance") or {}
         for metric in ("recall_at_1", "recall_at_5", "recall_at_10", "fact_coverage",
-                       "dose_coverage", "citation_validity", "completeness"):
+                       "dose_coverage", "citation_validity", "quote_validity", "completeness"):
             if metric not in baseline or metric not in summary:
                 continue
             before, current = baseline.get(metric), summary.get(metric)
