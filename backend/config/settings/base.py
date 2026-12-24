@@ -817,7 +817,7 @@ AI_LAB_PLAN_CANDIDATE_ARTICLES = config("AI_LAB_PLAN_CANDIDATE_ARTICLES", defaul
 # requested aspect and unread candidate articles remain. Capped at one round.
 AI_LAB_HYBRID_MODEL_ROUND = config("AI_LAB_HYBRID_MODEL_ROUND", default=True, cast=bool)
 AI_LAB_HYBRID_MODEL_ROUND_ARTICLES = config("AI_LAB_HYBRID_MODEL_ROUND_ARTICLES", default=3, cast=int)
-AI_LAB_HYBRID_CONTEXT_TOKENS = config("AI_LAB_HYBRID_CONTEXT_TOKENS", default=64000, cast=int)
+AI_LAB_HYBRID_CONTEXT_TOKENS = config("AI_LAB_HYBRID_CONTEXT_TOKENS", default=16000, cast=int)
 # The writer needs enough room for a complete multi-condition or multi-aspect
 # answer; the evidence budget is separate and still bounded above.
 AI_LAB_WRITER_MAX_TOKENS = config("AI_LAB_WRITER_MAX_TOKENS", default=4096, cast=int)
@@ -842,10 +842,21 @@ AI_LAB_SOURCE_CONTEXT_START_ARTICLES = config("AI_LAB_SOURCE_CONTEXT_START_ARTIC
 # hits and title matches. Scope is a ranking prior and the expansion start
 # point, never a hard filter on the first search.
 AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES = config("AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES", default=16, cast=int)
-# P0: the union of articles fed to the hierarchical subtree selector. The
-# correct article may not be in the literal shortlist, so title scoring sees
-# a wider set (scope roots + top candidate chunks + chosen articles).
-AI_LAB_HIERARCHY_ARTICLES = config("AI_LAB_HIERARCHY_ARTICLES", default=48, cast=int)
+# Phase A: only the top title-ranked articles enter the hierarchical selector.
+# An article must be anchored to the asked condition (title match or the
+# condition's curated alias/topic catalog); among anchored articles, those at
+# or above AI_LAB_HIERARCHY_MIN_TITLE_SCORE are accepted and the list is capped
+# at AI_LAB_HIERARCHY_ARTICLES. Section selection is capped per article/total.
+AI_LAB_HIERARCHY_ARTICLES = config("AI_LAB_HIERARCHY_ARTICLES", default=8, cast=int)
+AI_LAB_HIERARCHY_MIN_TITLE_SCORE = config("AI_LAB_HIERARCHY_MIN_TITLE_SCORE", default=50.0, cast=float)
+AI_LAB_HIERARCHY_MAX_SUBTREES_PER_ARTICLE = config("AI_LAB_HIERARCHY_MAX_SUBTREES_PER_ARTICLE", default=3, cast=int)
+AI_LAB_HIERARCHY_MAX_TOTAL_SUBTREES = config("AI_LAB_HIERARCHY_MAX_TOTAL_SUBTREES", default=24, cast=int)
+# Semantic condition gate: article head-title embedding cosine to both the
+# condition and the query; candidates below max(floor, best*ratio) are dropped.
+AI_LAB_HIERARCHY_SEMANTIC_GATE = config("AI_LAB_HIERARCHY_SEMANTIC_GATE", default=True, cast=bool)
+AI_LAB_HIERARCHY_MIN_SEMANTIC_SCORE = config("AI_LAB_HIERARCHY_MIN_SEMANTIC_SCORE", default=0.20, cast=float)
+AI_LAB_HIERARCHY_SEMANTIC_RATIO = config("AI_LAB_HIERARCHY_SEMANTIC_RATIO", default=0.70, cast=float)
+AI_LAB_HIERARCHY_SEMANTIC_CANDIDATES = config("AI_LAB_HIERARCHY_SEMANTIC_CANDIDATES", default=64, cast=int)
 # How many of the best-ranked articles get neighbour and link expansion. It is
 # larger than the old three roots so a correct article ranked fourth still has
 # its own dose paragraph read.

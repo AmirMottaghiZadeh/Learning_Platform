@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, patch
 import uuid
 
 from django.db import connection
+from django.conf import settings
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 
@@ -197,11 +198,18 @@ class P1HeadingFirstScoreTests(SimpleTestCase):
         )
         self.assertEqual([row.source_id for row in ranked], ["4201", "4202"])
 
-    def test_default_subtree_caps_are_unlimited(self):
+    def test_default_subtree_caps_come_from_phase_a_settings(self):
         import inspect
         params = inspect.signature(hierarchy.select_section_subtrees).parameters
-        self.assertEqual(params["max_subtrees_per_article"].default, 0)
-        self.assertEqual(params["max_total_subtrees"].default, 0)
+        # Defaults are resolved from settings (None sentinel) and enforce the
+        # Phase A per-article/total caps; an explicit 0 stays unlimited.
+        self.assertIsNone(params["max_subtrees_per_article"].default)
+        self.assertIsNone(params["max_total_subtrees"].default)
+        self.assertIsNone(params["max_articles"].default)
+        self.assertEqual(settings.AI_LAB_HIERARCHY_ARTICLES, 8)
+        self.assertEqual(settings.AI_LAB_HIERARCHY_MIN_TITLE_SCORE, 50.0)
+        self.assertEqual(settings.AI_LAB_HIERARCHY_MAX_SUBTREES_PER_ARTICLE, 3)
+        self.assertEqual(settings.AI_LAB_HIERARCHY_MAX_TOTAL_SUBTREES, 24)
 
 
 class _SubtreeFixture(TestCase):
@@ -307,16 +315,45 @@ class P1SubtreeGuaranteeAndCapTests(_SubtreeFixture):
             self.generation.pk, articles, query,
             context=context, chunks=chunks, chunk_scores=chunk_scores,
             profile=profile, intent="drug_therapy",
+            max_subtrees_per_article=0, max_total_subtrees=0, max_articles=0,
+            min_title_score=0,
         )
         per_article = {}
         for item in audit["selected"]:
             per_article[item["article_id"]] = per_article.get(item["article_id"], 0) + 1
-        # No implicit per-article (old 6) or total (old 24) cap: every matching
-        # heading of every title-ranked article stays selected.
+        # Explicit 0 keeps the legacy unlimited behaviour (Phase A defaults
+        # come from settings and cap the selection).
         self.assertEqual(set(per_article), {article.source_id for article in articles})
         self.assertTrue(all(count >= len(headings) for count in per_article.values()),
                         per_article)
         self.assertGreaterEqual(audit["subtrees"], len(headings) * len(articles))
+
+    def test_default_caps_limit_articles_sections_and_score_floor(self):
+        query = "focal seizure treatment"
+        profile = self._profile()
+        context = lexical.search_context(
+            query, [query], intent="drug_therapy", question_profile=profile,
+        )
+        headings = [
+            "Initial therapy", "Dosing", "Monotherapy", "First-line therapy",
+            "Selection", "Antiseizure medications", "Dosing regimen", "Initial selection",
+        ]
+        articles = [
+            self._article(f"433{idx}", f"Focal seizures: Treatment option {idx}", headings)
+            for idx in range(11)
+        ]
+        rows, audit = hierarchy.select_section_subtrees(
+            self.generation.pk, articles, query,
+            context=context, profile=profile, intent="drug_therapy",
+        )
+        per_article = {}
+        for item in audit["selected"]:
+            per_article[item["article_id"]] = per_article.get(item["article_id"], 0) + 1
+        self.assertLessEqual(audit["articles"], settings.AI_LAB_HIERARCHY_ARTICLES)
+        self.assertLessEqual(len(per_article), settings.AI_LAB_HIERARCHY_ARTICLES)
+        self.assertTrue(all(count <= settings.AI_LAB_HIERARCHY_MAX_SUBTREES_PER_ARTICLE
+                            for count in per_article.values()), per_article)
+        self.assertLessEqual(audit["subtrees"], settings.AI_LAB_HIERARCHY_MAX_TOTAL_SUBTREES)
 
     def test_nested_sub_headings_and_every_paragraph_enter_scope(self):
         article = self._article("4321", "Focal seizures: Treatment", [])
@@ -761,10 +798,10 @@ class P1HierarchyPerformanceTests(_SubtreeFixture):
         )
         return profile, context
 
-    def test_max_articles_defaults_to_unlimited_and_caps_scored_articles(self):
+    def test_max_articles_defaults_to_settings_and_caps_scored_articles(self):
         import inspect
         params = inspect.signature(hierarchy.select_section_subtrees).parameters
-        self.assertEqual(params["max_articles"].default, 0)
+        self.assertIsNone(params["max_articles"].default)
 
         query = "focal seizure treatment"
         profile, context = self._context_and_profile(query)

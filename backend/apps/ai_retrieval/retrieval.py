@@ -667,6 +667,148 @@ class HybridRetriever:
         best = get_close_matches(phrase, [row.alias for row in rows], n=limit, cutoff=0.82)
         return [row for name in best for row in rows if row.alias == name][:limit]
 
+    def condition_catalog_ids(self, conditions, audience="general"):
+        """Curated topic-list articles for the asked condition names.
+
+        Only the condition phrase itself (never the generic question words) is
+        matched against the alias catalog. An exact alias returns its four
+        ordered topic lists; when no exact alias exists, the longest matching
+        aliases for that phrase are used. This is the deterministic
+        condition-anchor signal for the Phase A article gate, independent of
+        generic "treatment/pharmacotherapy" words in the question.
+        """
+        result = []
+        for condition in conditions:
+            phrase = normalize(condition or "")
+            if not phrase:
+                continue
+            cache_key = "condition-topic-ids:v1:" + salted_hmac("condition-topic-ids", json.dumps([
+                str(self.generation.pk), phrase], ensure_ascii=False)).hexdigest()
+            try:
+                saved = caches["ai_lab"].get(cache_key)
+            except Exception:
+                saved = None
+            if isinstance(saved, list) and all(isinstance(item, str) for item in saved):
+                result.extend(saved)
+                continue
+            words = phrase.split()[:16]
+            phrases = [" ".join(words[start:start + size]) for size in range(1, len(words) + 1)
+                       for start in range(len(words) - size + 1)]
+            rows = list(SearchAlias.objects.filter(
+                generation=self.generation, alias=phrase).select_related("concept"))
+            if not rows:
+                rows = list(SearchAlias.objects.filter(
+                    generation=self.generation, alias__in=phrases
+                ).select_related("concept").order_by("-weight")[:4])
+            identifiers = []
+            for row in rows:
+                for content in row.concept.topic_lists:
+                    identifiers.extend(part.strip() for part in str(content).split(",") if part.strip())
+            identifiers = list(dict.fromkeys(identifiers))
+            try:
+                caches["ai_lab"].set(cache_key, identifiers, 86400)
+            except Exception:
+                pass
+            result.extend(identifiers)
+        return list(dict.fromkeys(result))
+
+    def article_semantic_scores(self, articles_by_id, conditions, query):
+        """Head-title embedding similarity to the condition and query.
+
+        Returns ``{source_id: min(best condition cosine, query cosine)}``.
+        Only the head part before the colon is embedded ("Major depressive
+        disorder in adults" rather than the treatment subtitle), so a bipolar
+        chapter whose subtitle mentions "major depression" no longer matches a
+        major-depressive-disorder question. Vectors are cached per embedding
+        profile + text; any provider/cache failure returns ``{}`` so the
+        lexical condition gate still works.
+        """
+        if not articles_by_id or not self.generation.embedding_ready:
+            return {}
+        try:
+            configuration = embeddings.profile()
+            stored = self.generation.embedding_profile
+            if stored and stored != configuration:
+                if embeddings.vector_space(stored) != embeddings.vector_space(configuration):
+                    raise ProviderError("EMBEDDING_PROFILE_CHANGED")
+                configuration = stored
+            dimensions = configuration["dimensions"]
+            from apps.ai_lab import loadtest
+            cache_ok = not loadtest.active()
+            cache = caches["ai_lab"]
+
+            def cache_key(text):
+                return "article-gate-embedding:v1:" + salted_hmac(
+                    "article-gate-embedding",
+                    json.dumps([configuration["id"], text], ensure_ascii=False),
+                    algorithm="sha256",
+                ).hexdigest()
+
+            def head_title(title):
+                head = re.split(r"[:–—]", str(title or "").strip(), maxsplit=1)[0].strip()
+                return head or str(title or "").strip()
+
+            condition_texts = [str(item).strip() for item in (conditions or ()) if str(item).strip()]
+            query_text = str(query or "").strip()
+            heads = {
+                source_id: head_title(title) for source_id, title in articles_by_id.items()
+            }
+            texts = list(dict.fromkeys([
+                *condition_texts, *([query_text] if query_text else ()), *heads.values(),
+            ]))
+            vectors, missing = {}, []
+            for text in texts:
+                if not text:
+                    continue
+                cached = None
+                if cache_ok:
+                    try:
+                        cached = cache.get(cache_key(text))
+                    except Exception:
+                        cached = None
+                if isinstance(cached, list) and len(cached) == dimensions:
+                    try:
+                        vectors[text] = embeddings.validate_vector(cached, dimensions)
+                        continue
+                    except ProviderError:
+                        pass
+                missing.append(text)
+            if missing:
+                rows, _details = embeddings.embed(
+                    missing, purpose="query", check_cancelled=self.check_cancelled)
+                if len(rows) != len(missing):
+                    raise ProviderError("INVALID_EMBEDDING_RESPONSE")
+                for text, raw in zip(missing, rows):
+                    vector = embeddings.validate_vector(raw, dimensions)
+                    vectors[text] = vector
+                    if cache_ok:
+                        try:
+                            cache.set(cache_key(text), vector,
+                                      settings.AI_LAB_EMBEDDING_CACHE_TTL_SECONDS)
+                        except Exception:
+                            pass
+
+            def cosine(first, second):
+                return max(-1.0, min(1.0, sum(a * b for a, b in zip(first, second))))
+
+            query_vector = vectors.get(query_text)
+            condition_vectors = [vectors[text] for text in condition_texts if text in vectors]
+            scores = {}
+            for source_id, head in heads.items():
+                vector = vectors.get(head)
+                if vector is None:
+                    continue
+                query_similarity = cosine(vector, query_vector) if query_vector is not None else 0.0
+                condition_similarity = max(
+                    (cosine(vector, item) for item in condition_vectors), default=0.0)
+                scores[source_id] = (
+                    min(query_similarity, condition_similarity)
+                    if condition_vectors else query_similarity
+                )
+            return scores
+        except ProviderError:
+            return {}
+
     def catalog_ids(self, query, audience, intent="general", lookup_kind="topic", question_profile=None):
         # The topic list of each alias-matched concept, in match order. Root
         # selection reads it so every named entity keeps a root of its own.
@@ -1135,7 +1277,7 @@ class HybridRetriever:
             q.strip() for q in (semantic_queries or ([semantic_query] if semantic_query else [query]))
             if isinstance(q, str) and q.strip()
         ))
-        cache_key = "hybrid-ranking:v13:" + salted_hmac("hybrid-ranking", json.dumps([
+        cache_key = "hybrid-ranking:v14:" + salted_hmac("hybrid-ranking", json.dumps([
             str(getattr(getattr(self.request, "user", None), "pk", "diagnostic")), str(self.generation.pk),
             self.generation.embedding_profile, self.generation.embedding_ready, query, used_semantic_queries,
             lookup_kind, audience, intent,
@@ -1258,11 +1400,26 @@ class HybridRetriever:
         subtree_rows = []
         if lookup_kind == "topic" and not supplement:
             hierarchy_limit = max(1, int(
-                getattr(settings, "AI_LAB_HIERARCHY_ARTICLES", 48)
+                getattr(settings, "AI_LAB_HIERARCHY_ARTICLES", 8)
                 or settings.AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES))
-            catalog = self.catalog_ids(query, audience, intent, lookup_kind, question_profile)
-            shortlist = self.article_shortlist(
-                catalog, query, audience, intent, lookup_kind, question_profile)
+            condition_catalog = []
+            if followup:
+                # A follow-up refinement keeps the roots chosen by the first
+                # search: it must not reselect the catalog or reinterpret scope.
+                shortlist = list(self.scope.ids) if settings.AI_LAB_TAG_SCOPED_SEARCH else []
+            else:
+                catalog = self.catalog_ids(query, audience, intent, lookup_kind, question_profile)
+                condition_catalog = self.condition_catalog_ids(
+                    [
+                        str(row.get("name", "") if isinstance(row, dict) else row)
+                        for row in ((question_profile or {}).get("conditions") or ())
+                        if not (isinstance(row, dict) and row.get("status") == "excluded")
+                        and str(row.get("name", "") if isinstance(row, dict) else row).strip()
+                    ],
+                    audience=audience,
+                )
+                shortlist = self.article_shortlist(
+                    catalog, query, audience, intent, lookup_kind, question_profile)
             # Article discovery is title/catalog driven: alias and tag roots,
             # condition-title matching, and the planner's picks. Chunk hits
             # never decide which articles enter the hierarchy (chunks belong to
@@ -1296,9 +1453,24 @@ class HybridRetriever:
                             profile=question_profile, audience=audience,
                             lookup_kind=lookup_kind, intent=intent,
                             max_articles=hierarchy_limit,
+                            min_title_score=getattr(
+                                settings, "AI_LAB_HIERARCHY_MIN_TITLE_SCORE", 50.0),
+                            max_subtrees_per_article=getattr(
+                                settings, "AI_LAB_HIERARCHY_MAX_SUBTREES_PER_ARTICLE", 3),
+                            max_total_subtrees=getattr(
+                                settings, "AI_LAB_HIERARCHY_MAX_TOTAL_SUBTREES", 24),
+                            condition_catalog_ids=condition_catalog,
+                            semantic_score_fn=(
+                                self.article_semantic_scores
+                                if getattr(settings, "AI_LAB_HIERARCHY_SEMANTIC_GATE", True)
+                                else None
+                            ),
                         )
                     hierarchy_audit["catalog_articles"] = len(shortlist)
                     hierarchy_audit["candidate_articles"] = len(top_article_ids)
+                    hierarchy_audit["condition_catalog_articles"] = len(condition_catalog)
+                    hierarchy_audit["title_score_floor"] = getattr(
+                        settings, "AI_LAB_HIERARCHY_MIN_TITLE_SCORE", 50.0)
         # A comparative question names several conditions. RRF can let one
         # condition appear in all three channels and take every writer slot
         # while another condition has no lexical hit at all. Reserve the best
@@ -1646,7 +1818,9 @@ class HybridRetriever:
             passages, focus = evidence.focus_passages(passages, question or query, query, regimen_roles=regimen_roles,
                 lookup_kind=lookup_kind, audience=audience, intent=intent, keywords=keywords,
                 question_profile=question_profile, subtree_ids=subtree_ids or None,
-                vector_scores=passage_vector_scores or None)
+                vector_scores=passage_vector_scores or None,
+                paragraph_scores=(hierarchy_audit.get("paragraph_scores") or None),
+                regimen_drug_order=drugs or None)
         if not supplement:
             with telemetry.operation("section_expansion"):
                 passages, section_audit = self.expand_evidence_sections(

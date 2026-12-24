@@ -81,9 +81,9 @@ class Phase4InfraTests(SimpleTestCase):
         admit_budgets = []
         original_admit = hybrid_agent._admit_evidence
 
-        def spy_admit(ev, short_ids, passages, *, token_budget=None):
+        def spy_admit(ev, short_ids, passages, *, token_budget=None, **kwargs):
             admit_budgets.append(token_budget)
-            return original_admit(ev, short_ids, passages, token_budget=token_budget)
+            return original_admit(ev, short_ids, passages, token_budget=token_budget, **kwargs)
 
         with patch.object(hybrid_agent, "stream_chat", side_effect=[(plan_reply, {}), (writer_reply, {})]) as stream, \
                 patch.object(hybrid_agent, "_admit_evidence", side_effect=spy_admit):

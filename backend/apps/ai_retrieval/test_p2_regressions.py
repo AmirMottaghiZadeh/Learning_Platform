@@ -76,7 +76,10 @@ class P2EnvironmentConfigTests(TestCase):
         self.assertEqual(settings.AI_LAB_HYBRID_CANDIDATES, 0)
         self.assertEqual(settings.AI_LAB_HYBRID_MAX_CHUNKS_PER_ARTICLE, 0)
         self.assertEqual(settings.AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES, 16)
-        self.assertEqual(settings.AI_LAB_HIERARCHY_ARTICLES, 48)
+        self.assertEqual(settings.AI_LAB_HIERARCHY_ARTICLES, 8)
+        self.assertEqual(settings.AI_LAB_HIERARCHY_MIN_TITLE_SCORE, 50.0)
+        self.assertEqual(settings.AI_LAB_HIERARCHY_MAX_SUBTREES_PER_ARTICLE, 3)
+        self.assertEqual(settings.AI_LAB_HIERARCHY_MAX_TOTAL_SUBTREES, 24)
         self.assertEqual(settings.AI_LAB_HYBRID_MAX_SEARCH_ROUNDS, 1)
         self.assertAlmostEqual(settings.AI_LAB_HYBRID_MIN_SIMILARITY, 0.25)
         self.assertEqual(settings.AI_LAB_WRITER_MAX_TOKENS, 4096)
@@ -86,7 +89,10 @@ class P2EnvironmentConfigTests(TestCase):
             "AI_LAB_HYBRID_CANDIDATES=0",
             "AI_LAB_HYBRID_MAX_CHUNKS_PER_ARTICLE=0",
             "AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES=16",
-            "AI_LAB_HIERARCHY_ARTICLES=48",
+            "AI_LAB_HIERARCHY_ARTICLES=8",
+            "AI_LAB_HIERARCHY_MIN_TITLE_SCORE=50",
+            "AI_LAB_HIERARCHY_MAX_SUBTREES_PER_ARTICLE=3",
+            "AI_LAB_HIERARCHY_MAX_TOTAL_SUBTREES=24",
             "AI_LAB_HYBRID_MAX_SEARCH_ROUNDS=1",
             "AI_LAB_HYBRID_MIN_SIMILARITY=0.25",
             "AI_LAB_WRITER_MAX_TOKENS=4096",
@@ -101,7 +107,10 @@ class P2EnvironmentConfigTests(TestCase):
         self.assertIn("OK: all P2 environment settings match", text)
         for name in (
             "top_k = 0", "candidates = 0", "max_chunks_per_article = 0",
-            "shortlist_articles = 16", "hierarchy_articles = 48",
+            "shortlist_articles = 16", "hierarchy_articles = 8",
+            "hierarchy_min_title_score = 50.0",
+            "hierarchy_max_subtrees_per_article = 3",
+            "hierarchy_max_total_subtrees = 24",
             "min_similarity = 0.25", "writer_max_tokens = 4096",
         ):
             self.assertIn(name, text)
@@ -365,7 +374,7 @@ class P2RealExampleRegressionTests(TestCase):
         self.assertTrue(payload["config"]["ok"])
         self.assertEqual(payload["config"]["issues"], [])
         self.assertEqual(payload["runtime"]["shortlist_articles"], 16)
-        self.assertEqual(payload["runtime"]["hierarchy_articles"], 48)
+        self.assertEqual(payload["runtime"]["hierarchy_articles"], 8)
 
 
 class P2FirstLineDoseSweepRegressionTests(TestCase):

@@ -1,7 +1,7 @@
 # بازطراحی سرچ هوشمند فارمنتا: بازیابی سلسله‌مراتبی، بردارمحور و اصلاح دوزینگ
 
 **تاریخ:** ۱۴۰۵/۱۰/۰۱ (`2026-12-22`)  
-**وضعیت:** فازهای ۱–۳ پیاده‌سازی شدند؛ راستی‌آزمایی مستقل ۲۰۲۶-۱۲-۲۲ دو شکست تست و چند مغایرت را ثبت کرد (بخش ۷) و اصلاحات در ۳ فاز بعدی برنامه‌ریزی شدند (بخش ۹)  
+**وضعیت:** فازهای ۱–۳ پیاده‌سازی شدند؛ راستی‌آزمایی مستقل ۲۰۲۶-۱۲-۲۲ دو شکست تست و چند مغایرت را ثبت کرد (بخش ۷) و اصلاحات در ۳ فاز بعدی برنامه‌ریزی شدند (بخش ۹). راستی‌آزمایی معماری ۲۰۲۶-۱۲-۲۴ (بخش ۲۸) و فازبندی A–D (بخش ۲۹) ثبت شد و **فاز A اجرا شد (بخش ۳۰)**.
 **آمار کل تغییرات:** ۲۴ فایل تغییر‌یافته/حذف‌شده (`+913 / -1853` خط، خالص `−940` خط) + ۴ فایل جدید (`hierarchy.py` و ۳ مجموعه تست فاز ۱–۳)
 
 ---
@@ -1230,3 +1230,145 @@ python manage.py test apps.ai_lab.test_lexical apps.ai_lab.test_question_profile
 ```bash
 cd backend && python manage.py test apps.ai_retrieval.test_p2_regressions apps.ai_retrieval.test_p1_fixes apps.ai_lab.test_durable apps.ai_lab.test_lexical apps.ai_retrieval.test_retrieval
 ```
+
+---
+
+## ۲۸. راستی‌آزمایی معماری پس از استقرار و ریشه‌یابی افت کیفیت و سرعت (۲۰۲۶-۱۲-۲۴)
+
+پس از به‌روزرسانی پروژه و بازگشت به HEAD `b3ba5e1`، معماری واقعی جست‌وجوی هوشمند با اجرای زنده روی دیتابیس محلی UpToDate و کد فعلی (بدون planner/writer LLM) اندازه‌گیری شد. هدف: فهم علت افت شدید کیفیت پاسخ‌ها و افزایش تأخیر پس از تغییرات بخش‌های ۲۴–۲۷.
+
+### ۲۸.۱ اندازه‌گیری واقعی (`.env` محلی: `AI_LAB_HYBRID_CONTEXT_TOKENS=8000`، `AI_LAB_HIERARCHY_ARTICLES=48`، `AI_LAB_HYBRID_EVIDENCE_MAX_PASSAGES=12`)
+
+| سؤال | مقاله‌های وارد سلسله‌مراتب | زیردرخت‌ها | سرفصل‌ها | پاراگراف‌های انتخاب‌شده | focus (ورودی→خروجی) | `search` wall | `_admit_evidence` | ورودی نهایی نویسنده |
+|---|---|---|---|---|---|---|---|---|
+| «دارودرمانی اولیهٔ افسردگی اساسی چگونه انتخاب می‌شود؟» | ۴۸ (از ۸۸ کاندید کاتالوگ) | ۱٬۲۱۵ | ۱٬۳۲۴ | ۵٬۳۰۷ | ۵٬۳۶۹ → ۵٬۳۴۵ | ۴۱٫۱ ثانیه | **۱۶۲٫۵ ثانیه** | ۲۳ پاراگراف / ۴٬۰۰۵ توکن |
+| «روند دارودرمانی تشنج فوکال رو به طور کامل توضیح بده» | ۴۸ (از ۲۵۸ کاندید کاتالوگ) | ۹۸۵ | ۱٬۰۸۳ | ۴٬۵۲۴ | ۴٬۶۱۲ → ۴٬۶۰۶ | ۴۱٫۳ ثانیه | **۱۲۱٫۴ ثانیه** | ۲۵ پاراگراف / ۴٬۰۲۵ توکن |
+| «دارودرمانی زنان دیابتی در بارداری چگونه انجام می‌شود؟» | ۴۸ (از ۲٬۰۱۵ کاندید کاتالوگ) | ۱٬۲۳۲ | ۱٬۳۴۷ | ۴٬۶۹۷ | ۴٬۷۳۴ → ۴٬۷۱۵ | ۴۳٫۳ ثانیه | **۱۷۳٫۶ ثانیه** | ۲۳ پاراگراف / ۴٬۰۰۱ توکن |
+
+جمع زمان تا پیش از صدا زدن مدل برای هر جست‌وجو: **۱۶۳ تا ۲۱۷ ثانیه** (بیشتر از سقف نرم ۱۲۰ ثانیه‌ای Celery که در بخش ۲۷ خطای `SoftTimeLimitExceeded` داده بود). سربار محاسبه‌شدهٔ پرامپت/ابزار/متادیتا در `_answer_agent_loop` ≈ **۳٬۹۸۸ توکن** (بدون `candidate_articles`) است.
+
+### ۲۸.۲ ریشه‌های اصلی
+
+1. **دروازهٔ عنوان مقاله باز است:** `hierarchy.select_section_subtrees` (`hierarchy.py:694-699`) هر مقاله با `score > 0` را می‌پذیرد و `article_title_score` (`hierarchy.py:305-317`) به هر عنوان دارای واژهٔ عمومی درمانی (`treatment`/`management`/`pharmacotherapy`) `+۱۴` و `+۱۰` می‌دهد، بدون جریمهٔ نبودِ بیماری سؤال. نتیجه: برای سؤال تشنج فوکال، `Pharmacotherapy for smoking cessation in adults` امتیاز ۳۹٫۶۷ (رتبهٔ اول)، `What's new in drug therapy` ۳۷، `Second-generation antipsychotic medications` ۲۷، `Lupus nephritis: Treatment of focal…` ۱۵٫۶۷ (به‌خاطر کلمهٔ `focal`) شدند؛ در حالی که مقالهٔ درست `Initial treatment of epilepsy in adults` فقط ۶٫۰ گرفت، چون `condition_matches("focal seizures", title)` برقرار نشد و `unrequested_qualifier_penalty` بابت کلمهٔ `epilepsy` ۸ نمره جریمه داد (`hierarchy.py:208-232`, `282-292`). برای افسردگی اساسی، مقالات `Geriatric bipolar disorder: Treatment of mania and major depression` و `Rapid cycling bipolar disorder` هر دو ۴۳٫۶۷ (تطابق stem «major depression») گرفتند و `Urea cycle disorders: Management` ۱۹٫۶۷.
+2. **انتخاب سرفصل‌ها بی‌سقف است:** `hierarchy.py:787-838` هر سطح را با آستانهٔ `SECTION_DIRECT_MIN=4.0` یا `best × 0.4` و بدون سقف `max_subtrees_per_article`/`max_total_subtrees` (هر دو ۰) انتخاب می‌کند؛ `DOSING_HIGH_PRIORITY` تا `+۱۸` و تطابق شرط `+۱۶` می‌دهد. نتیجه: ۹۸۵–۱٬۲۳۲ زیردرخت از ۴۸ مقاله.
+3. **همهٔ پاراگراف‌های زیردرخت وارد اسکوپ و محافظت می‌شوند:** `hierarchy.py:920-925` همهٔ پاراگراف‌های بخش‌های انتخاب‌شده را (به‌جز `navigation`) بی‌توجه به `AI_LAB_HYBRID_EVIDENCE_MAX_PASSAGES`/`AI_LAB_SECTION_MAX_PARAGRAPHS` برمی‌گرداند؛ `evidence.focus_passages` در مسیر vector (`evidence.py:301-387`) هر پاراگراف داخل `subtree_ids` را بدون شرط آستانه نگه می‌دارد و به `MAX_PASSAGES` نگاه نمی‌کند (۴٬۶۰۶ از ۴٬۶۱۲ و ۵٬۳۴۵ از ۵٬۳۶۹ عبور کردند). `priority_ids=subtree_ids` (`hybrid_agent.py:924-956`) هم عملاً ۹۸٪ کل کاندیدها را اولویت می‌دهد و بی‌اثر است.
+4. **ترتیب‌دهی/تضمین روی استخر آلوده:** `ordered_evidence` (`hybrid_agent.py:459-504`) تضمین `treatment_selection`/`drug_regimen` را با بالاترین cosine و مچ `RECOMMENDATION` از کل `foreground` برمی‌دارد. در افسردگی، `P1`/`P2` شد والپروات مقالهٔ `Geriatric bipolar disorder` و از ۲۳ پاراگراف ورودی فقط ۹ از مقالهٔ درست بود؛ در تشنج فوکال ۵ از ۲۵ پاراگراف از `Self-limited focal epilepsies of childhood` (regex `PEDIATRIC_TITLE` در `hierarchy.py:615` واژهٔ `childhood` را نمی‌گیرد) و ۳ از `Convulsive status epilepticus` بود.
+5. **دو بودجهٔ متناقض:** `.env` محلی `AI_LAB_HYBRID_CONTEXT_TOKENS=8000` است ولی پیش‌فرض `config/settings/base.py:820` به `64000` تغییر کرده است. با ۸٬۰۰۰ فقط ~۴٬۰۰۰ توکن شواهد می‌ماند (۲۳–۲۵ پاراگراف)؛ با ۶۴٬۰۰۰ با میانگین ~۶۷ توکن/پاراگراف یعنی ~۹۰۰ پاراگراف به مدل می‌رسد («Lost in the Middle» + تأخیر/هزینه).
+6. **گلوگاه $O(N^2)$ در `_admit_evidence`:** `hybrid_agent.py:705-753` برای هر کاندید `retain_with_context(passages, [passage.id], protected=priority_ids)` را روی کل هزاران پاراگراف صدا می‌زند و تا وقتی `remaining <= 0` حلقه را قطع نمی‌کند؛ روی ۴٬۶۰۰–۵٬۴۰۰ کاندید، ۱۲۱–۱۷۴ ثانیه CPU می‌گیرد (تنها بیش از سقف ۱۲۰ ثانیه‌ای worker).
+7. **مراحل میانی روی ۵٬۰۰۰ پاراگراف:** `source_link_enrichment` ۷٫۵–۱۱٫۶s، `evidence_focus` ۷٫۱–۷٫۴s، `hierarchy_scope` ۶٫۲–۶٫۳s، `scope_bind` ۲٫۵–۴٫۶s، `lexical_retrieval` ۵٫۳s، `drug_fact_completion` ۲٫۳–۵٫۵s، `source_context` ۱٫۵–۳٫۹s → `search` ۴۱–۴۳ ثانیه. با ۳۰–۶۰ پاراگراف این مراحل زیر چند صد میلی‌ثانیه‌اند.
+
+### ۲۸.۳ مقایسه با استانداردهای جهانی
+
+- الگوی مرجع RAG: بازیابی هیبرید BM25 + برداری با سقف کاندید (top ۵۰–۱۵۰) → **rerank** با cross-encoder/LLM (Anthropic Contextual Retrieval: rerank از ۱۵۰ به ۲۰، کاهش نرخ شکست ۲٫۹٪→۱٫۹٪؛ LlamaIndex Production RAG: rerank از ۱۰–۲۰ به ۳–۵) → کانتکست کوچک رتبه‌بندی‌شده (۵–۲۰ قطعه) با بودجهٔ صریح → تولید با ارجاع.
+- ساختار سند باید metadata/prior محدودکننده باشد (LlamaIndex: document hierarchy + recursive retrieval: خلاصه/سند → chunk)، نه گسترش‌دهندهٔ بی‌سقف.
+- کانتکست طولانی نجات‌بخش نیست: Liu et al., «Lost in the Middle» (arXiv:2307.03172) افت دقت در قرارگرفتن اطلاعات در میانهٔ کانتکست بلند را نشان می‌دهد.
+- محصولات بالینی (UpToDate با ساختار موضوعی و Summary/Recommendations؛ OpenEvidence با تأکید بر منابع معتبر و پاسخ ارجاع‌دار) بر دقت منبع و ارجاع تمرکز دارند، نه انبار کردن هزاران قطعه.
+- **شکاف ما:** اولویت‌بندی/rerank واقعی وجود ندارد؛ انتخاب از عنوان با بونوس‌های عمومی و بدون آستانه/سقف انجام می‌شود؛ ساختار سند به‌جای محدودکردن، استخر را منفجر می‌کند؛ ارزیابی end-to-end و بودجهٔ زمانی مرحله‌ای و گیت رگرسیون وجود ندارد.
+
+### ۲۸.۴ جمع‌بندی علت اصلی
+
+قرارداد «انتخاب» در بازطراحی سلسله‌مراتبی شکسته است: مقاله و سرفصل با آستانه‌های بسیار پایین و بدون سقف وارد می‌شوند، همهٔ پاراگراف‌های آن‌ها در `focus` محافظت می‌شوند، و بعد `_admit_evidence` با $O(N^2)$ روی هزاران کاندید فقط ۲۳–۲۵ پاراگراف عمدتاً نامرتبط را به نویسنده می‌رساند. این ترکیب هم‌زمان علت **کیفیت پایین** (نویز زیاد، داروی بیماری اشتباه به‌عنوان P1، پاسخ کوتاه/کلی) و **سرعت پایین/تایم‌اوت** (۱۲۱–۱۷۴ ثانیه فقط در admission) است.
+
+---
+
+## ۲۹. تصمیمات کاربر و فازبندی اصلاحات (A تا D) — مصوب ۲۰۲۶-۱۲-۲۴
+
+### ۲۹.۱ تصمیمات صریح کاربر
+
+- ورود مقاله‌ها به استخر باید کنترل شود: مقالات با امتیاز عنوان **بیش از ۵۰** یا در میان **۸ مقالهٔ برتر** (با شرط مرتبط‌بودن) وارد شوند؛ جلوی ورود مقالات نامرتبط گرفته شود.
+- از میان سرفصل‌های یک مقاله فقط **مرتبط‌ترین‌ها با خواستهٔ کاربر** وارد استخر شوند.
+- فازبندی A تا D مصوب است و اجرای فاز A همین حالا آغاز می‌شود؛ گزارش هر فاز باید صادقانه و با عدد و تست در همین مستند ثبت شود.
+
+### ۲۹.۲ فاز A — توقف خون‌ریزی و بازگرداندن کنترل — ✅ انجام‌شده (گزارش کامل در بخش ۳۰)
+
+| موضوع | اقدام |
+|---|---|
+| گیت مقاله | شرط مرتبط‌بودن: تطابق شرط سؤال با عنوان یا کاتالوگ موضوعی شرط (alias/topic list)؛ حذف بونوس عمومی درمان بدون تطابق شرط؛ حذف جریمهٔ `unrequested_qualifier_penalty` برای مقالات متصل به کاتالوگ شرط (مثل `epilepsy` برای `focal seizures`)؛ پذیرش اگر `score >= AI_LAB_HIERARCHY_MIN_TITLE_SCORE` (پیش‌فرض ۵۰) یا در top-8 مقالات واجد شرط؛ سقف `AI_LAB_HIERARCHY_ARTICLES` از ۴۸ به **۸**. |
+| سرفصل‌ها | سقف `max_subtrees_per_article` (پیش‌فرض ۳) و `max_total_subtrees` (پیش‌فرض ۲۴) و انتخاب فقط مرتبط‌ترین‌ها بر اساس `combined_score`؛ حذف محافظت بی‌قید همهٔ پاراگراف‌ها. |
+| focus | اعمال `AI_LAB_HYBRID_EVIDENCE_MAX_PASSAGES` در مسیر vector و جلوگیری از عبور بی‌آستانهٔ همهٔ `subtree_ids`. |
+| admission | تبدیل `_admit_evidence` از $O(N^2)$ به $O(N)$ با ساخت یک‌بارهٔ index مجاورت/روابط و توقف واقعی پس از پر شدن بودجه؛ جدا کردن `priority_ids` (ترتیب) از `protected_ids` (محافظت پیوندها) و حذف `priority_ids=subtree_ids` (فقط top-k واقعی). |
+| بودجه و regex | `AI_LAB_HYBRID_CONTEXT_TOKENS` پیش‌فرض واقع‌بینانه (۱۶٬۰۰۰) و هم‌راستایی `.env.example`؛ اصلاح `PEDIATRIC_TITLE` برای `childhood`؛ اصلاح synonym شرط (`focal seizures` ↔ `epilepsy`) از طریق کاتالوگ شرط. |
+| تست و پذیرش | تست‌های واحد/رگرسیون به‌روزرسانی‌شده و جدید؛ اجرای کامل مجموعهٔ تست‌ها؛ trace محلی ۳ مثال با معیار: ≤۸ مقالهٔ مرتبط، ≤۲۴ زیردرخت، ورودی نویسنده بدون مقالهٔ نامرتبط، `_admit_evidence` در حد میلی‌ثانیه/ثانیه، و حفظ دوزهای درست. |
+
+### ۲۹.۳ فاز B — معماری هدف (دوسطحی استاندارد)
+
+1. بازیابی اولیهٔ هیبرید (BM25 + برداری با multi-query) با سقف کاندید ۵۰–۸۰ chunk؛
+2. تجمیع در سطح سند + سلسله‌مراتب فقط به‌عنوان prior/محدودکننده؛
+3. rerank واقعی (cross-encoder محلی یا LLM-rerank روی ۳۰–۵۰ کاندید) → ۱۲–۲۰ قطعه؛
+4. تضمین قطعی دوز/رژیم داروهای توصیه‌شده + توصیهٔ اصلی + محدودیت‌ها؛
+5. ساخت context کوچک، مرتب و بودجه‌دار برای writer.
+
+### ۲۹.۴ فاز C — ارزیابی و پایش
+
+- بنچمارک ۱۰۰ سؤالی با expected facts/doses؛ معیارهای recall@k، پوشش دوز، اعتبار ارجاع، کامل‌بودن و p50/p95؛ بودجهٔ زمانی هر مرحله و گیت رگرسیون برای هر تغییر.
+
+### ۲۹.۵ فاز D — سادگی و کارایی
+
+- کوتاه‌سازی `AGENT_PROMPT` (۴هزار توکن سربار → ~۱k)، حذف مراحل مرده/تکراری، انتقال محاسبات سنگین به SQL/پیش‌محاسبه، کش و تنظیم هم‌زمانی worker.
+
+---
+
+## ۳۰. گزارش اجرای فاز A — توقف خون‌ریزی و بازگرداندن کنترل (۲۰۲۶-۱۲-۲۴)
+
+**وضعیت:** ✅ پیاده‌سازی و تست شد؛ هیچ کامیتی در این مرحله انجام نشده (تغییرات در working tree). اجرای کامل تست‌های `apps.ai_lab + apps.ai_retrieval + apps.uptodate`: **۷۰۷/۷۰۷ موفق** (`150.4s`).
+
+### ۳۰.۱ فهرست دقیق تغییرات
+
+| فایل | تغییر |
+|---|---|
+| `backend/config/settings/base.py` | پیش‌فرض‌های فاز A: `AI_LAB_HIERARCHY_ARTICLES` ۴۸→**۸**؛ افزودن `AI_LAB_HIERARCHY_MIN_TITLE_SCORE=50.0`، `AI_LAB_HIERARCHY_MAX_SUBTREES_PER_ARTICLE=3`، `AI_LAB_HIERARCHY_MAX_TOTAL_SUBTREES=24`؛ بازگرداندن `AI_LAB_HYBRID_CONTEXT_TOKENS` از ۶۴۰۰۰ به **۱۶۰۰۰**. |
+| `backend/.env.example` | هم‌راستا با پیش‌فرض‌های جدید: `AI_LAB_HYBRID_CONTEXT_TOKENS=16000`، `AI_LAB_HIERARCHY_ARTICLES=8`، `AI_LAB_HIERARCHY_MIN_TITLE_SCORE=50`، `AI_LAB_HIERARCHY_MAX_SUBTREES_PER_ARTICLE=3`، `AI_LAB_HIERARCHY_MAX_TOTAL_SUBTREES=24`. |
+| `backend/apps/ai_retrieval/hierarchy.py` | (۱) `article_title_score(..., condition_catalog_hit=False)`: تطابق با کاتالوگ موضوعی شرط به‌عنوان تطابق شرط (+۲۴) و بونوس کاتالوگ (+۱۲) حساب می‌شود و جریمهٔ سادهٔ «بیماری نام‌برده‌نشده» را لغو می‌کند، اما جریمهٔ qualifierهای صریح مانند «in patients with brain tumors» باقی می‌ماند (`allow_unrequested_disease` در `unrequested_qualifier_penalty`/`unwanted_title_penalty`). (۲) `select_section_subtrees`: پیش‌فرض‌های `None` از تنظیمات خوانده می‌شوند؛ **گیت شرطی مقاله** (تطابق شرط در عنوان یا قرارگرفتن در کاتالوگ شرط؛ حذف مقالات عمومیِ Treatment/Management بی‌ارتباط)؛ آستانهٔ امتیاز عنوان (۵۰) با fallback به بهترین مقالهٔ شرطی اگر هیچ‌کس به آستانه نرسد؛ سقف `max_articles=8`؛ سقف `max_subtrees_per_article=3` و `max_total_subtrees=24` (۰ صریح = رفتار نامحدود قدیمی). (۳) افزودن `childhood` به `PEDIATRIC_TITLE`. |
+| `backend/apps/ai_retrieval/retrieval.py` | افزودن `condition_catalog_ids(conditions)`: فقط روی عبارت شرط (نه کلمات عمومی سؤال) alias/topic-list کاتالوگ را می‌خواند (exact alias، در نبود آن ۴ alias طولانی‌تر با بیشترین وزن) و با کش ۲۴ساعته برمی‌گرداند. `search()` این مجموعه و تنظیمات گیت/سقف را به `hierarchy.select_section_subtrees` پاس می‌دهد و `condition_catalog_articles`/`title_score_floor` را در audit ثبت می‌کند. اجرای کاتالوگ/آستانه در `followup` حذف شد (فقط `scope.ids` اولیه) تا جست‌وجوی تکمیلی ریشه‌ها را بازانتخاب نکند. کلید کش رتبه‌بندی `hybrid-ranking:v13`→`v14`. `paragraph_scores` و `regimen_drug_order` به `focus_passages` پاس می‌شوند. |
+| `backend/apps/ai_retrieval/evidence.py` | افزودن `RetentionIndex` (ساخت یک‌بارهٔ مجاورت/روابط و closure با همان معنای `retain_with_context`)؛ `retain_with_context` روی آن سوار شد. در مسیر vector `focus_passages` سقف `AI_LAB_HYBRID_EVIDENCE_MAX_PASSAGES` اعمال شد با اولویت: media و ردیف دوز داروی خط‌اول (`regimen_drug_order`) → پاراگراف‌های `subtree_ids`/`regimen_roles` → بقیه بر اساس امتیاز پاراگراف/کساینوس. |
+| `backend/apps/ai_lab/hybrid_agent.py` | `_admit_evidence` حالا `RetentionIndex` را **یک بار** می‌سازد (رفع حلقهٔ O(N²) که ۱۲۱–۱۷۴ ثانیه طول می‌کشید) و پارامتر `protected_ids` جدا از `priority_ids` دارد؛ `_answer_agent_loop` به‌جای `priority_ids=subtree_ids` فقط `protected_ids=subtree_scope_ids` می‌دهد. |
+| `backend/apps/ai_lab/response_cache.py` | افزودن `AI_LAB_HIERARCHY_MIN_TITLE_SCORE`، `AI_LAB_HIERARCHY_MAX_SUBTREES_PER_ARTICLE`، `AI_LAB_HIERARCHY_MAX_TOTAL_SUBTREES` به ورودی‌های کلید کش پاسخ. |
+| `backend/apps/ai_lab/management/commands/diagnose_smart_search.py` | `ROOT` گزارش runtime حالا `hierarchy_min_title_score`، `hierarchy_max_subtrees_per_article`، `hierarchy_max_total_subtrees` را دارد؛ `--check-config` مقدار جدید ۸ (به‌جای ۴۸) و سه تنظیم جدید را می‌سنجد. |
+| تست‌ها | فایل جدید `backend/apps/ai_retrieval/test_phase_a_gate.py` (۸ تست: گیت شرطی/کاتالوگ، جریمهٔ qualifier صریح، حذف childhood، سقف focus با حفظ دوز خط‌اول، `RetentionIndex` بدون `retain_with_context`، `protected_ids`، و تست یکپارچهٔ حذف مقالهٔ عمومیِ نامرتبط). به‌روزرسانی انتظارات قدیمی در `test_p1_fixes.py` (پیش‌فرض‌ها/سقف‌ها)، `test_p2_regressions.py` (مقادیر ۸/۵۰/۳/۲۴ و خروجی check-config)، `test_phase4_infra.py` (امضای spy). دو تست ناسازگار با HEAD پیش از فاز A نیز اصلاح شد: `test_retrieval.test_followup_cannot_reopen_global_search_or_reinterpret_the_roots` (که با فراخوانی بی‌قید `catalog_ids` در followup از §۲۴ می‌شکست) و `test_evidence.test_first_line_lookup_omits_explicit_later_line_sections` (انتظار قدیمی ناسازگار با سیاست محتوای مکمل §۲۲) به رفتار فعلی/قرارداد جدید به‌روزرسانی شدند. |
+
+### ۳۰.۲ نتیجهٔ اندازه‌گیری قبل/بعد (همان دیتابیس محلی و همان پروفایل‌های شبیه planner؛ `.env` محلی: `CONTEXT_TOKENS=8000`، `EVIDENCE_MAX_PASSAGES=12`؛ بدون فراخوانی LLM)
+
+| سؤال | مقاله‌ها | زیردرخت‌ها | پاراگراف‌ها | focus (ورودی→خروجی) | `search` wall | `_admit_evidence` | ورودی نویسنده |
+|---|---|---|---|---|---|---|---|
+| افسردگی اساسی | ۴۸ → **۸** | ۱۲۱۵ → **۲۴** | ۵۳۰۷ → **۳۲۳** | ۵۳۴۵ → **۲۲** | ۴۱٫۱s → **۲۱٫۱s** | ۱۶۲٫۵s → **۶۵ms** | ۲۳ → **۲۸ پاراگراف / ۴۰۱۲ توکن** |
+| تشنج فوکال | ۴۸ → **۸** | ۹۸۵ → **۲۴** | ۴۵۲۴ → **۲۰۷** | ۴۶۰۶ → **۱۸** | ۴۱٫۳s → **۱۲٫۱s** | ۱۲۱٫۴s → **۲۱۶ms** | ۲۵ → **۳۴ پاراگراف / ۴۰۲۶ توکن** |
+| دیابت در بارداری | ۴۸ → **۸** | ۱۲۳۲ → **۲۴** | ۴۶۹۷ → **۱۷۲** | ۴۷۱۵ → **۱۶** | ۴۳٫۳s → **۱۵٫۱s** | ۱۷۳٫۶s → **۱۰۵ms** | ۲۳ → **۲۸ پاراگراف / ۴۰۰۹ توکن** |
+
+جمع زمان تا پیش از مدل: از **۱۶۳–۲۱۷ ثانیه** به **۱۲–۲۱ ثانیه** کاهش یافت (عمدتاً در `scope_bind`، embedding و `source_context` باقی می‌ماند که در فازهای B/D هدف بعدی‌اند). سقف ۱۲تاگانهٔ focus به‌دلیل حفظ همسایگان متصل توسط `retain_with_context` به ۱۶–۲۲ پاراگراف می‌رسد (این نرم‌بودن عمدی است تا qualifierهای چسبیده به دوز حذف نشوند).
+
+### ۳۰.۳ محدودیت‌ها و یافته‌های صادقانهٔ باقی‌مانده
+
+1. **گیت شرطی بر پایهٔ stem/کاتالوگ هنوز معنایی نیست:** برای افسردگی اساسی، مقالهٔ `Geriatric bipolar disorder: Treatment of mania and major depression` (و در ورودی نویسنده: Lurasidone/Antenatal depression/Bipolar major depression) به‌دلیل تطابق stemهای major/depress/disorder و کاتالوگ هنوز در ۸ مقاله می‌آید؛ برای تشنج فوکال `Febrile seizures: Treatment and prognosis` و `Vagus nerve stimulation therapy…` از فهرست موضوعی شرط وارد می‌شوند؛ در بارداری/دیابت مونوگراف‌های Pioglitazone/Rosiglitazone از مسیر `complete_mentioned_drugs` (نه گیت سلسله‌مراتب) به شواهد اضافه می‌شوند. این‌ها نیازمند **فاز B (rerank واقعی و آستانهٔ معنایی)** هستند و در فاز A فقط حجم/قطعی‌بودن/گیت شرطی پایه اصلاح شد.
+2. **سقف focus دقیق نیست:** `AI_LAB_HYBRID_EVIDENCE_MAX_PASSAGES` پس از حذف پاراگراف‌ها، `retain_with_context` ممکن است همسایه‌های وابسته/qualifier را اضافه کند؛ تعداد نهایی ۱۶–۲۲ شد (در برابر سقف ۱۲). اگر سخت‌گیری دقیق ۱۲ لازم باشد، باید سقف پس از retain اعمال شود که در فاز B همراه با ساخت context بازبینی می‌شود.
+3. **آزمون end-to-end با LLM انجام نشد:** trace فقط بازیابی/ترتیب/admission را روی دیتابیس محلی سنجید؛ planner و writer واقعی صدا زده نشدند. باید پس از دیپلوی روی سرور با سؤال‌های واقعی بررسی شود.
+4. **الزامات محیط سرور:** اگر در `.env` سرور/محلی مقدار قدیمی `AI_LAB_HIERARCHY_ARTICLES=48` تنظیم شده باشد، پیش‌فرض جدید ۸ را override می‌کند و باید حذف یا به ۸ تغییر کند؛ سه تنظیم جدید (`MIN_TITLE_SCORE=50`، `MAX_SUBTREES_PER_ARTICLE=3`، `MAX_TOTAL_SUBTREES=24`) در صورت نبود از پیش‌فرض استفاده می‌کنند؛ `AI_LAB_HYBRID_CONTEXT_TOKENS` پیش‌فرض کد و `.env.example` حالا ۱۶۰۰۰ است (در `.env` محلی این محیط هنوز ۸۰۰۰ و `AI_LAB_HYBRID_EVIDENCE_MAX_PASSAGES=12` است و دست نخورد). پس از دیپلوی: `python manage.py diagnose_smart_search --check-config` باید همهٔ مقادیر جدید را OK بدهد.
+5. **کامیت:** در این مرحله هیچ کامیتی زده نشد؛ فایل‌های تغییریافته در working tree هستند تا پس از بازبینی/دستور بعدی کامیت شوند.
+
+---
+
+## ۳۱. تکمیل فاز A — معنایی‌سازی گیت شرطی مقاله (۲۰۲۶-۱۲-۲۴)
+
+**خواستهٔ کاربر:** گیت شرطی باید معنایی شود؛ سقف نرم focus دست‌نخورده بماند؛ تست‌های trace بعداً انجام می‌شوند. **وضعیت:** ✅ پیاده‌سازی شد؛ کل تست‌ها **۷۰۹/۷۰۹ موفق** (`130.8s`).
+
+### ۳۱.۱ تغییرات
+
+| فایل | تغییر |
+|---|---|
+| `config/settings/base.py` | افزودن `AI_LAB_HIERARCHY_SEMANTIC_GATE=True`، `AI_LAB_HIERARCHY_MIN_SEMANTIC_SCORE=0.20`، `AI_LAB_HIERARCHY_SEMANTIC_RATIO=0.70`، `AI_LAB_HIERARCHY_SEMANTIC_CANDIDATES=64`. |
+| `.env.example` | همان چهار متغیر اضافه شد. |
+| `apps/ai_retrieval/retrieval.py` | متد `article_semantic_scores(articles_by_id, conditions, query)`: فقط بخش سرآیند عنوان (قبل از `:`/`–`/`—`، مثلاً «Major depressive disorder in adults» به‌جای کل عنوان با زیرعنوان درمان) و نام شرط‌ها و پرس‌وجو با `embeddings.embed(..., purpose="query")` در یک درخواست batch امبد می‌شوند؛ برای هر مقاله `semantic = min(cosine(title, query), max cosine(title, condition))` (در نبود شرط، فقط cosine با پرس‌وجو). بردار هر متن با کلید `article-gate-embedding:v1:<hmac(profile id, text)>` در کش `ai_lab` (TTL = `AI_LAB_EMBEDDING_CACHE_TTL_SECONDS`) نگه‌داری می‌شود؛ در حالت loadtest کش نمی‌شود؛ در نبود `embedding_ready` یا خطای `ProviderError` مقدار `{}` برمی‌گردد تا گیت لغوی جایگزین شود. |
+| `apps/ai_retrieval/hierarchy.py` | `select_section_subtrees(..., semantic_score_fn=None)`: پس از گیت شرطی لغوی/کاتالوگ و آستانهٔ عنوان، روی حداکثر `SEMANTIC_CANDIDATES` کاندید برتر (پیش‌فرض ۶۴) تابع callback صدا زده می‌شود؛ آستانه `floor = max(MIN_SEMANTIC_SCORE, best_semantic * SEMANTIC_RATIO)`؛ مقاله‌های زیر آستانه حذف و در صورت حذف همه، بهترین مقاله از نظر معنایی نگه داشته می‌شود. اگر callback نباشد/خالی برگردد، رفتار لغوی قبلی حفظ می‌شود (سازگاری کامل با تست‌های موجود). |
+| `apps/ai_retrieval/retrieval.py` | در `search()` تابع `self.article_semantic_scores` به‌عنوان `semantic_score_fn` فقط وقتی `AI_LAB_HIERARCHY_SEMANTIC_GATE` روشن است پاس می‌شود. |
+| `response_cache.py` و `diagnose_smart_search.py` | چهار تنظیم جدید به کلید کش پاسخ و به گزارش `runtime` اضافه شدند؛ `--check-config` نیز `SEMANTIC_GATE=True`، `MIN_SEMANTIC_SCORE=0.20` و `SEMANTIC_RATIO=0.70` را بررسی می‌کند. |
+| تست‌ها | دو تست جدید در `test_phase_a_gate.py`: (۱) حذف مقالهٔ دوقطبی که از نظر لغوی/کاتالوگ پذیرفته شده بود با callback معنایی (`0.75` در برابر `0.40` و نسبت `0.70`)؛ (۲) محاسبهٔ cosine سرآیند عنوان با embed ماک‌شده (A=1.0، B=0.0) و تأیید اینکه فقط سرآیند قبل از `:` امبد می‌شود. |
+
+### ۳۱.۲ کالیبراسیون (embedding واقعی `text-embedding-3-small`، دیتابیس محلی)
+
+- **افسردگی اساسی:** با گیت معنایی، ۸ مقالهٔ انتخاب‌شده از ۸ (قبلاً شامل `Geriatric bipolar disorder`، `Rapid cycling bipolar disorder`، `Bipolar disorder in pregnant women` و `Antenatal…`) به‌طور کامل از مقالات MDD/unipolar شدند (`118269، 1725، 14685، 14674، 118280، 90155، 2205، 14682`)؛ سه مقالهٔ دوقطبی حذف شدند. دلیل کالیبراسیون: cosine سرآیند `Major depressive disorder in adults` با شرط ≈`0.76` در برابر `Geriatric bipolar disorder` ≈`0.51` و `Bipolar disorder…` ≈`0.43`؛ آستانهٔ نسبی `0.70 × بهترین` (≈`0.53`) دوقطبی‌ها را کنار می‌گذارد.
+- **تشنج فوکال:** `Febrile seizures: Treatment and prognosis` و `Vagus nerve stimulation therapy…` هنوز می‌آیند؛ چون embedding معنایی آن‌ها را به «seizure/epilepsy» نزدیک می‌بیند (`min(cond, query)` برای febrile ≈`0.47` و VNS ≈`0.34` در برابر آستانهٔ ≈`0.33`). حذف این‌ها نیازمند rerank واقعی (فاز B) است؛ در §۳۱.۳ صادقانه ثبت شده.
+- **باردار/دیابت:** همان ۸ مقالهٔ درست قبلی؛ مقالات antiretroviral/anticoagulant/patient-education با cosine پایین شرط (`0.17/0.16/0.24`) رد می‌شوند.
+- هزینه: یک درخواست embedding اضافه برای هر جست‌وجو (متن‌های شرط/پرس‌وجو + سرآیندهای کاندیدها؛ حداکثر ۶۴ عنوان) که با کش بردار هر عنوان تکرار نمی‌شود. زمان `search` در بازبینی سریع ۲۰٫۲s / ۱۳٫۴s / ۱۴٫۸s (تقریباً مشابه قبل؛ سؤالات قبلی embedding کش‌شده داشتند).
+
+### ۳۱.۳ نکتهٔ صادقانه باقی‌مانده
+
+گیت معنایی مسئلهٔ تطابق لغوی/کاتالوگ (دوقطبی در برابر افسردگی اساسی) را حل کرد، اما دو مقالهٔ دارای هم‌پوشانی معنایی بالا (febrile seizures برای focal seizures و VNS) هنوز از گیت رد می‌شوند؛ چون embedding معنایی «تشنج/صرع» را نزدیک می‌بیند. همچنین مونوگراف‌های Pioglitazone/Rosiglitazone در سؤال بارداری از مسیر `complete_mentioned_drugs` می‌آیند نه گیت مقاله. این موارد در **فاز B** با rerank واقعی (cross-encoder/LLM) و بازبینی `complete_mentioned_drugs` هدف‌گذاری می‌شوند.

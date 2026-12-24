@@ -184,6 +184,80 @@ def _identity(passage):
             re.sub(r"\s+", " ", passage.text).strip())
 
 
+class RetentionIndex:
+    """Precomputed adjacency/relations for repeated passage retention.
+
+    Build once for a passage list and call ``retain`` for each candidate. The
+    previous per-candidate ``retain_with_context`` call rebuilt every section
+    group and rescanned all passages (O(N^2) over thousands of candidates in
+    ``_admit_evidence``); this keeps the exact same closure semantics in
+    O(local attachment group) time.
+    """
+
+    def __init__(self, passages, *, protected=()):
+        self.passages = list(passages)
+        self.by_id = {passage.id: passage for passage in self.passages}
+        self.order = {passage.id: index for index, passage in enumerate(self.passages)}
+        self.protected = set(protected or ())
+        self._adjacent = {}
+        groups = {}
+        for passage in self.passages:
+            if passage.ordinal is not None:
+                groups.setdefault(section_key(passage), []).append(passage)
+        for group in groups.values():
+            group.sort(key=lambda passage: passage.ordinal)
+            for left, right in zip(group, group[1:]):
+                labels = {label.get("ordinal") for passage in (left, right) for label in passage.context}
+                gap = right.ordinal - left.ordinal
+                if not 1 <= gap <= 5 or any(
+                        ordinal not in labels for ordinal in range(left.ordinal + 1, right.ordinal)):
+                    continue
+                if DEPENDENT.search(right.text or "") or QUALIFIER.search(right.text or ""):
+                    self._adjacent.setdefault(left.id, set()).add(right.id)
+                if DEPENDENT.search(left.text or "") or QUALIFIER.search(left.text or ""):
+                    self._adjacent.setdefault(right.id, set()).add(left.id)
+        self._cache = {}
+
+    def _raw_closure(self, identifier):
+        selected, pending = {identifier}, [identifier]
+        while pending:
+            current = pending.pop()
+            passage = self.by_id.get(current)
+            if passage is None:
+                continue
+            for relation in passage.relations:
+                parent = relation.get("source_id")
+                if parent in self.by_id and parent not in selected:
+                    selected.add(parent)
+                    pending.append(parent)
+            for neighbor in self._adjacent.get(current, ()):
+                if neighbor not in selected:
+                    selected.add(neighbor)
+                    pending.append(neighbor)
+        return selected
+
+    def retain(self, identifiers):
+        selected = set()
+        for identifier in identifiers:
+            if identifier not in self._cache:
+                self._cache[identifier] = self._raw_closure(identifier)
+            selected.update(self._cache[identifier])
+        while True:
+            broken = set()
+            for identifier in selected:
+                passage = self.by_id.get(identifier)
+                if passage is None or passage.id in self.protected or not passage.relations:
+                    continue
+                if not any(relation["source_id"] in selected for relation in passage.relations):
+                    broken.add(passage.id)
+            if not broken:
+                break
+            selected -= broken
+        return [self.by_id[identifier] for identifier in sorted(
+            selected, key=lambda item: self.order.get(item, len(self.passages)))
+            if identifier in self.by_id]
+
+
 def retain_with_context(passages, identifiers, *, protected=()):
     """Keep adjacent source qualifications together with their cited evidence.
 
@@ -193,49 +267,7 @@ def retain_with_context(passages, identifiers, *, protected=()):
     are never removed as "broken" linked evidence: every paragraph of a
     selected section stays in scope.
     """
-    protected = set(protected or ())
-    selected = set(identifiers)
-    by_id = {p.id:p for p in passages}
-    groups = {}
-    for passage in passages:
-        if passage.ordinal is not None:
-            groups.setdefault(section_key(passage), []).append(passage)
-    for group in groups.values():
-        group.sort(key=lambda passage: passage.ordinal)
-    changed = True
-    while changed:
-        changed = False
-        for identifier in list(selected):
-            passage = by_id.get(identifier)
-            if passage is not None:
-                for relation in passage.relations:
-                    parent = relation["source_id"]
-                    if parent in by_id and parent not in selected:
-                        selected.add(parent)
-                        changed = True
-        for group in groups.values():
-            for left, right in zip(group, group[1:]):
-                if left.id not in selected and right.id not in selected:
-                    continue
-                labels = {label.get("ordinal") for passage in (left, right) for label in passage.context}
-                gap = right.ordinal - left.ordinal
-                if not 1 <= gap <= 5 or any(ordinal not in labels for ordinal in range(left.ordinal + 1, right.ordinal)):
-                    continue
-                for candidate in (left, right):
-                    if candidate.id not in selected and (DEPENDENT.search(candidate.text) or QUALIFIER.search(candidate.text)):
-                        selected.add(candidate.id)
-                        changed = True
-    # A filtered/missing parent cannot leave a linked dose without its source
-    # recommendation/negation. Iterate to cover dependencies of dependencies.
-    while True:
-        broken = {p.id for p in passages if p.id in selected
-                  and p.id not in protected
-                  and p.relations
-                  and not any(r["source_id"] in selected for r in p.relations)}
-        if not broken:
-            break
-        selected -= broken
-    return [passage for passage in passages if passage.id in selected]
+    return RetentionIndex(passages, protected=protected).retain(identifiers)
 
 
 def seed_passages(passages, question, query, *, lookup_kind="topic", audience="general",
@@ -280,7 +312,7 @@ def seed_passages(passages, question, query, *, lookup_kind="topic", audience="g
     return chosen
 
 
-def focus_passages(passages, question, query, *, lookup_kind="topic", audience="general", intent="general", keywords=(), question_profile=None, regimen_roles=None, subtree_ids=None, vector_scores=None):
+def focus_passages(passages, question, query, *, lookup_kind="topic", audience="general", intent="general", keywords=(), question_profile=None, regimen_roles=None, subtree_ids=None, vector_scores=None, paragraph_scores=None, regimen_drug_order=None):
     """Rank relevance, retain required roles and prune whole original paragraphs.
 
     When real ``vector_scores`` ({passage.id: cosine_similarity}) are supplied,
@@ -373,6 +405,43 @@ def focus_passages(passages, question, query, *, lookup_kind="topic", audience="
         ) if article_best else min_sim
         if not selected and kept:
             selected.add(kept[0][2].id)
+        # Phase A: enforce the evidence-passage ceiling in the vector path too.
+        # Winning subtree passages are protected from pruning, so without this
+        # cap focus kept ~99% of every hierarchy paragraph.
+        maximum = int(getattr(settings, "AI_LAB_HYBRID_EVIDENCE_MAX_PASSAGES", 0) or 0)
+        if maximum > 0 and len(selected) > maximum:
+            must_keep = set(subtree_ids or ()) | set(regimen_roles or {})
+            drug_order = {
+                str(name).strip().lower(): index
+                for index, name in enumerate(regimen_drug_order or ())
+            }
+
+            def first_line_dose(passage):
+                roles = (regimen_roles or {}).get(passage.id) or ()
+                return any(
+                    part == "amount" and drug_order.get(str(drug).strip().lower(), 99) < 2
+                    for drug, part in roles
+                )
+
+            def cap_key(passage):
+                hierarchy_score = float((paragraph_scores or {}).get(passage.id, 0.0) or 0.0)
+                sim = float(vector_scores.get(passage.id, 0.0) or 0.0)
+                if passage.media or first_line_dose(passage):
+                    group = 0
+                elif passage.id in must_keep:
+                    group = 1
+                else:
+                    group = 2
+                return (
+                    group,
+                    -(hierarchy_score if hierarchy_score > 0 else sim),
+                    -sim,
+                )
+            ranked_selected = sorted(
+                (passage for _sim, _pos, passage in kept if passage.id in selected),
+                key=cap_key,
+            )
+            selected = {passage.id for passage in ranked_selected[:maximum]}
         focused = retain_with_context([row[2] for row in kept], selected,
                                       protected=subtree_ids or ())
         after_tokens = sum(token_count(passage.text) for passage in focused)

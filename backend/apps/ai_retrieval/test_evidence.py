@@ -131,11 +131,13 @@ class EvidenceFocusTests(SimpleTestCase):
         self.assertEqual(selected,rows)
         self.assertFalse(audit["enabled"])
 
-    def test_first_line_lookup_omits_explicit_later_line_sections(self):
+    def test_first_line_lookup_keeps_later_line_as_complementary_content(self):
         first=paragraph(1,"We recommend Fixturemed initially, with the original restrictions.",heading="Initial treatment")
         later=paragraph(2,"We recommend Differentmed 10 mg daily after initial treatment fails.",heading="Second-line treatment")
         selected,_=focus_passages([first,later],"خط اول درمان چیست؟","Condition first-line treatment",intent="treatment")
-        self.assertEqual(selected,[first])
+        # Phase 22: later-line maintenance content is complementary and must
+        # not be deleted; the first-line paragraph stays first.
+        self.assertEqual(selected,[first,later])
 
     def test_refractory_question_can_still_use_a_later_line_section(self):
         row=paragraph(1,"We recommend the source-defined subsequent regimen.",heading="Treatment-resistant condition")

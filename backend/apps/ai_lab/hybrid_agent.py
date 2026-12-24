@@ -702,8 +702,16 @@ def _evidence_payload(passages):
             "notice":"Use only this current evidence; earlier tool results are superseded. Report missing requested details explicitly."}
 
 
-def _admit_evidence(evidence, short_ids, passages, *, token_budget=None, priority_ids=()):
-    """Apply the model-input ceiling without separating attached qualifiers."""
+def _admit_evidence(evidence, short_ids, passages, *, token_budget=None, priority_ids=(),
+                    protected_ids=()):
+    """Apply the model-input ceiling without separating attached qualifiers.
+
+    Phase A: the retention index is built once per call instead of rebuilding
+    every section group and rescanning all passages for each candidate (the
+    O(N^2) loop that took 120-174s). ``priority_ids`` only reorders passages;
+    ``protected_ids`` keeps a winning subtree's linked passages from being
+    removed as broken references.
+    """
     budget = settings.AI_LAB_HYBRID_CONTEXT_TOKENS if token_budget is None else token_budget
     used = token_count(json.dumps(_evidence_payload(list(evidence.values())), ensure_ascii=False))
     priority_ids = set(priority_ids or ())
@@ -713,12 +721,14 @@ def _admit_evidence(evidence, short_ids, passages, *, token_budget=None, priorit
         # can never drop them behind unrelated high-cosine rows.
         passages = [*[p for p in passages if p.id in priority_ids],
                     *[p for p in passages if p.id not in priority_ids]]
+    protected = set(protected_ids or ()) | priority_ids
+    retention = retrieval_evidence.RetentionIndex(passages, protected=protected)
     fresh = []
     for passage in passages:
         mapped = short_ids.get(passage.id)
         if mapped is not None and mapped in evidence:
             continue
-        group = retain_with_context(passages,[passage.id], protected=priority_ids)
+        group = retention.retain((passage.id,))
         additions, bindings, next_id = [], {}, len(short_ids)+1
         for original in group:
             mapped = short_ids.get(original.id)
@@ -953,7 +963,7 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                 if evidence_budget <= 0:
                     evidence_budget = 1200
                 fresh = _admit_evidence(evidence,short_ids,ordered,token_budget=evidence_budget,
-                                        priority_ids=subtree_scope_ids or ())
+                                        protected_ids=subtree_scope_ids or ())
                 used_tokens=token_count(json.dumps(_evidence_payload(list(evidence.values())),ensure_ascii=False))
                 audit["model_passages_after_search"] = len(evidence)
                 audit["model_context_tokens_after_search"] = used_tokens

@@ -18,6 +18,7 @@ from collections import defaultdict
 from functools import lru_cache
 import re
 
+from django.conf import settings
 from django.db.models import Q
 
 from apps.ai_lab import lexical
@@ -205,12 +206,18 @@ def _unrequested_disease_stems(text, asked_stems):
     return stems
 
 
-def unrequested_qualifier_penalty(text, query="", profile=None, *, intent="general"):
+def unrequested_qualifier_penalty(text, query="", profile=None, *, intent="general",
+                                  allow_unrequested_disease=False):
     """Penalty for an article/section title that adds an unrequested disease.
 
     Structural, not diabetes-specific: explicit patient-qualifier phrases
     ("in patients with ..."), "with <disease>" clauses, and disease terms in a
     title whose stems are absent from the question/profile all count.
+
+    ``allow_unrequested_disease`` waives only the plain missing-stem disease
+    penalty (e.g. an article in the curated topic catalog for the condition
+    using the umbrella name "epilepsy" for "focal seizures"); explicit
+    patient-qualifier phrases still count.
     """
     lowered = (text or "").lower()
     asked_stems = _requested_stems(query, profile)
@@ -226,13 +233,15 @@ def unrequested_qualifier_penalty(text, query="", profile=None, *, intent="gener
         phrase = match.group("qualifier")
         if DISEASE_TERM.search(phrase) and phrase_has_unrequested(phrase):
             penalty = max(penalty, 10)
-    title_unrequested = _unrequested_disease_stems(lowered, asked_stems)
-    if title_unrequested:
-        penalty = max(penalty, min(16, 8 * len(title_unrequested)))
+    if not allow_unrequested_disease:
+        title_unrequested = _unrequested_disease_stems(lowered, asked_stems)
+        if title_unrequested:
+            penalty = max(penalty, min(16, 8 * len(title_unrequested)))
     return penalty
 
 
-def unwanted_title_penalty(title, query="", profile=None, *, intent="general"):
+def unwanted_title_penalty(title, query="", profile=None, *, intent="general",
+                           allow_unrequested_disease=False):
     """Penalty for complication/handout/qualifier titles the user did not ask about.
 
     Returns 0 when the title matches the requested scope cleanly, and a
@@ -244,7 +253,10 @@ def unwanted_title_penalty(title, query="", profile=None, *, intent="general"):
     penalty = 0
     if NON_CLINICAL_TITLE.search(lowered) and "patient" not in asked_words:
         penalty += 12
-    penalty += unrequested_qualifier_penalty(lowered, query, profile, intent=intent)
+    penalty += unrequested_qualifier_penalty(
+        lowered, query, profile, intent=intent,
+        allow_unrequested_disease=allow_unrequested_disease,
+    )
     therapy_intent = intent in {"treatment", "drug_therapy", "dose", "renal_dose"}
     if therapy_intent and re.search(r"\b(?:diagnosis|diagnostic|epidemiology|pathogenesis)\b", lowered):
         if not PRIMARY_THERAPY_TITLE.search(lowered):
@@ -253,16 +265,25 @@ def unwanted_title_penalty(title, query="", profile=None, *, intent="general"):
 
 
 def article_title_score(title, query, *, context=None, profile=None, audience="general",
-                        lookup_kind="topic", intent="general", concepts=()):
+                        lookup_kind="topic", intent="general", concepts=(),
+                        condition_catalog_hit=False):
     """Numeric relevance score for an article title (higher is better).
 
     Raw title length is deliberately NOT a primary factor so a descriptive
     management article beats a short complication title.
+
+    ``condition_catalog_hit`` is true when the article belongs to the curator
+    alias/topic list of the asked condition (e.g. *focal seizures* -> the
+    epilepsy chapter titled "Initial treatment of epilepsy in adults"). It
+    counts as a condition match and adds a small curated bonus; the generic
+    unrequested-disease penalty is waived for it while explicit patient
+    qualifiers ("... in patients with brain tumors") still subtract.
     """
     lowered = (title or "").lower()
     title_words = set(lexical.tokens(lowered))
     title_stems = {lexical.title_stem(word) for word in title_words}
     score = 0.0
+    catalog_hit = bool(condition_catalog_hit)
 
     # Flexible condition matching (token-order-independent + plural/singular).
     # The primary condition outweighs comorbid modifiers so an article titled
@@ -280,6 +301,8 @@ def article_title_score(title, query, *, context=None, profile=None, audience="g
             regimens.condition_matches_prepared(prepared, scope)
             for prepared in modifier_prepared
         )
+        if catalog_hit and primary_conditions:
+            primary_hit = True
         if primary_hit:
             score += 24.0
         else:
@@ -290,6 +313,8 @@ def article_title_score(title, query, *, context=None, profile=None, audience="g
         else:
             for group in _condition_stem_groups(modifier_conditions):
                 score += 6.0 * len(group & title_stems) / len(group)
+    if catalog_hit:
+        score += 12.0
 
     # Context/population alignment using context_words (pregestational/antenatal/
     # obstetric/maternal <-> pregnancy).
@@ -325,20 +350,25 @@ def article_title_score(title, query, *, context=None, profile=None, audience="g
     elif audience == "adult" and (title_words & {"pediatric", "paediatric", "children", "infant", "neonate"}):
         score -= 15.0
 
-    score -= unwanted_title_penalty(title, query, profile, intent=intent)
+    score -= unwanted_title_penalty(
+        title, query, profile, intent=intent,
+        allow_unrequested_disease=catalog_hit,
+    )
     return score
 
 
 def _ranked_articles_with_scores(articles, query, *, context=None, profile=None,
                                  audience="general", lookup_kind="topic", intent="general",
-                                 preferred=(), limit=16):
+                                 preferred=(), limit=16, condition_catalog_ids=()):
     preferred = set(preferred)
+    catalog_ids = set(condition_catalog_ids or ())
     concepts = _requested_stems(query, profile)
     scored = []
     for article in articles:
         score = article_title_score(
             article.title, query, context=context, profile=profile,
             audience=audience, lookup_kind=lookup_kind, intent=intent, concepts=concepts,
+            condition_catalog_hit=article.source_id in catalog_ids,
         )
         scored.append((article, score))
     scored.sort(key=lambda item: (
@@ -356,12 +386,14 @@ def _ranked_articles_with_scores(articles, query, *, context=None, profile=None,
 
 
 def rank_articles(articles, query, *, context=None, profile=None, audience="general",
-                  lookup_kind="topic", intent="general", preferred=(), limit=16):
+                  lookup_kind="topic", intent="general", preferred=(), limit=16,
+                  condition_catalog_ids=()):
     """Rank article objects by clinical title relevance and return up to ``limit``."""
     return [
         article for article, _score in _ranked_articles_with_scores(
             articles, query, context=context, profile=profile, audience=audience,
             lookup_kind=lookup_kind, intent=intent, preferred=preferred, limit=limit,
+            condition_catalog_ids=condition_catalog_ids,
         )
     ]
 
@@ -612,7 +644,8 @@ def score_article_sections(article, sections, query, *, context, chunks=(),
     return [(score, sid) for score, _ord, sid in ranked], by_id, children
 
 
-PEDIATRIC_TITLE = re.compile(r"\b(?:pediatric|paediatric|children|child|infants?|neonat\w*)\b", re.I)
+PEDIATRIC_TITLE = re.compile(
+    r"\b(?:pediatric|paediatric|children|child|childhood|infants?|neonat\w*)\b", re.I)
 
 
 def is_excluded_article_title(title, query="", profile=None, *, audience="general", has_non_pediatric=True):
@@ -640,28 +673,39 @@ def is_excluded_article_title(title, query="", profile=None, *, audience="genera
 def select_section_subtrees(generation_id, articles, query, *, context,
                             chunks=(), chunk_scores=None, profile=None,
                             audience="general", lookup_kind="topic", intent="general",
-                            max_subtrees_per_article=0, max_total_subtrees=0,
-                            max_articles=0, exclude_paragraph_ids=()):
-    """Select every matching section heading across the top articles and load ALL paragraphs.
+                            max_subtrees_per_article=None, max_total_subtrees=None,
+                            max_articles=None, min_title_score=None,
+                            condition_catalog_ids=(), semantic_score_fn=None,
+                            exclude_paragraph_ids=()):
+    """Select the most relevant heading subtrees across the top-gated articles.
 
-    Selection is strictly title -> section -> subsection -> ... : articles are
-    ordered by clinical title relevance, each matching heading at any depth is
-    selected directly from its own heading score (no ancestor flattening, no
-    score floor, and no implicit per-article/total cap; ``0`` means unlimited for
-    compatibility with callers that still pass an explicit positive cap), and
-    every selected node is expanded to its full subtree. Returns ``(rows,
-    audit)`` where ``rows`` are ``ReferenceParagraph`` instances ordered by
-    article priority and source order. Every paragraph of a selected section
-    enters scope (all exclusion reasons except ``navigation``), including short
-    dose labels, complex tables and long prose.
-
-    ``max_articles`` caps how many title-ranked articles are scored (``0`` =
-    unlimited for legacy callers). The caller passes its configured hierarchy
-    limit so a catalog of hundreds of articles cannot explode the per-section
-    and per-paragraph scoring into thousands of queries and minutes of CPU.
+    Selection is title -> section -> subsection -> ...: articles are gated by
+    the asked condition (title match or the condition's curated alias/topic
+    catalog) and by title score, then capped at ``max_articles``. Each article
+    keeps at most ``max_subtrees_per_article`` headings (the highest combined
+    heading + paragraph scores) and the total is capped at
+    ``max_total_subtrees``. Defaults come from the Phase A settings
+    (``AI_LAB_HIERARCHY_*``); explicit ``0`` keeps the legacy unlimited behaviour
+    for callers/tests that ask for it. Returns ``(rows, audit)`` where ``rows``
+    are ``ReferenceParagraph`` instances ordered by article priority and
+    paragraph relevance. Every paragraph of a selected section enters scope
+    (all exclusion reasons except ``navigation``).
     """
     if not articles:
         return [], {"enabled": True, "articles": 0, "subtrees": 0, "paragraphs": 0, "selected": []}
+
+    if max_subtrees_per_article is None:
+        max_subtrees_per_article = int(getattr(
+            settings, "AI_LAB_HIERARCHY_MAX_SUBTREES_PER_ARTICLE", 0) or 0)
+    if max_total_subtrees is None:
+        max_total_subtrees = int(getattr(
+            settings, "AI_LAB_HIERARCHY_MAX_TOTAL_SUBTREES", 0) or 0)
+    if max_articles is None:
+        max_articles = int(getattr(settings, "AI_LAB_HIERARCHY_ARTICLES", 0) or 0)
+    if min_title_score is None:
+        min_title_score = float(getattr(
+            settings, "AI_LAB_HIERARCHY_MIN_TITLE_SCORE", 0.0) or 0.0)
+    catalog_ids = set(condition_catalog_ids or ())
 
     # Exclude non-clinical handouts (patient education, etc.) and irrelevant
     # pediatric-titled articles before scoring subtrees (Phase 5 item و-۴).
@@ -684,25 +728,74 @@ def select_section_subtrees(generation_id, articles, query, *, context,
     ranked_scored = _ranked_articles_with_scores(
         filtered_articles, query, context=context, profile=profile,
         audience=audience, lookup_kind=lookup_kind, intent=intent,
-        limit=len(filtered_articles),
+        limit=len(filtered_articles), condition_catalog_ids=catalog_ids,
     )
-    # Title relevance gates article participation: an article whose title does
-    # not match the question's condition/context at all (for example a drug
-    # monograph pulled in only by a chunk cosine hit) must not inject its own
-    # headings into the scope. If no title scores positively, keep the single
-    # best title-ranked article so the question still has a starting chapter.
-    relevant_articles = [
-        article for article, score in ranked_scored if score > 0
-    ]
-    if not relevant_articles and ranked_scored:
-        relevant_articles = [ranked_scored[0][0]]
-    ranked_articles = relevant_articles
+    # Phase A article gate: the article must be anchored to an asked condition
+    # (title match or the condition's curated alias/topic catalog), so generic
+    # "Treatment/Management/Pharmacotherapy" chapters of unrelated diseases do
+    # not enter just because they repeat a therapy keyword. Questions with no
+    # named condition keep the title-score path.
+    primary_conditions, modifier_conditions = _weighted_conditions(profile)
+    active_conditions = [*primary_conditions, *modifier_conditions]
+    if active_conditions:
+        anchored = [
+            (article, score) for article, score in ranked_scored
+            if article.source_id in catalog_ids
+            or any(regimens.condition_matches(condition, article.title or "")
+                   for condition in active_conditions)
+        ]
+        ranked_scored = anchored or ranked_scored[:1]
+    # Calibrated title-score floor (default 50): only strongly matching articles
+    # enter. When nothing reaches it, keep the single best title-ranked article
+    # as the starting chapter instead of the long tail of weak titles.
+    if float(min_title_score or 0.0) > 0:
+        above = [
+            (article, score) for article, score in ranked_scored
+            if score >= float(min_title_score)
+        ]
+        ranked_scored = above or ranked_scored[:1]
+    # Semantic condition gate: embeddings compare each candidate's head title
+    # (the part before the colon: "Major depressive disorder in adults") with
+    # both the asked condition and the full query. This rejects stem/alias
+    # false positives (e.g. "Geriatric bipolar disorder: Treatment of mania
+    # and major depression" for major depressive disorder) while still
+    # accepting umbrella titles ("Initial treatment of epilepsy in adults" for
+    # focal seizures). A retrieval-supplied callback keeps this layer pure and
+    # falls back silently when embeddings are unavailable.
+    if (active_conditions and semantic_score_fn is not None and ranked_scored
+            and bool(getattr(settings, "AI_LAB_HIERARCHY_SEMANTIC_GATE", True))):
+        semantic_limit = int(getattr(
+            settings, "AI_LAB_HIERARCHY_SEMANTIC_CANDIDATES", 64) or 64)
+        candidates = ranked_scored[:max(1, semantic_limit)]
+        try:
+            semantic_scores = semantic_score_fn(
+                {article.source_id: article.title for article, _score in candidates},
+                active_conditions, query,
+            ) or {}
+        except Exception:
+            semantic_scores = {}
+        if semantic_scores:
+            best = max(semantic_scores.values())
+            floor = max(
+                float(getattr(settings, "AI_LAB_HIERARCHY_MIN_SEMANTIC_SCORE", 0.20) or 0.0),
+                best * float(getattr(settings, "AI_LAB_HIERARCHY_SEMANTIC_RATIO", 0.70) or 0.70),
+            )
+            kept = [
+                (article, score) for article, score in ranked_scored
+                if semantic_scores.get(article.source_id, 0.0) >= floor
+            ]
+            if kept:
+                ranked_scored = kept
+            else:
+                ranked_scored = sorted(
+                    ranked_scored,
+                    key=lambda item: -semantic_scores.get(item[0].source_id, 0.0),
+                )[:1]
+    ranked_articles = [article for article, _score in ranked_scored]
     article_cap = int(max_articles or 0)
     if article_cap > 0:
-        # Only the top title-ranked articles are scored: every additional
-        # article multiplies the section and paragraph scoring work and the
-        # request used to hit the worker soft time limit before selection
-        # even finished.
+        # Only the top title-ranked, condition-anchored articles are scored:
+        # every additional article multiplies section/paragraph scoring work.
         ranked_articles = ranked_articles[:article_cap]
     # Index chunks per article once so we never re-scan unrelated articles.
     chunks_by_article = defaultdict(list)
