@@ -184,8 +184,6 @@ class Command(BaseCommand):
             "rerank_enabled": getattr(settings, "AI_LAB_RERANK_ENABLED", False),
             "rerank_candidates": getattr(settings, "AI_LAB_RERANK_CANDIDATES", 30),
             "rerank_top_k": getattr(settings, "AI_LAB_RERANK_TOP_K", 20),
-            "verify_enabled": settings.AI_LAB_VERIFY_ENABLED,
-            "verify_mode": settings.AI_LAB_VERIFY_MODE,
             "source_context_enabled": settings.AI_LAB_SOURCE_CONTEXT_ENABLED,
             "evidence_focus": settings.AI_LAB_HYBRID_EVIDENCE_FOCUS,
             "fast_path_enabled": getattr(settings, "AI_LAB_FAST_PATH_ENABLED", False),

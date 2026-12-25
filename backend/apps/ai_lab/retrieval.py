@@ -131,10 +131,6 @@ def read_sections(article_ids, request, audit, *, context=None):
     return sections
 
 
-def section_menu(sections):
-    return [{k: section[k] for k in ("id", "article_id", "title", "heading", "preview")} for section in sections]
-
-
 def selected_passages(sections, selected_ids, audit, *, context=None):
     if context is not None:
         return lexical.bounded_passages(sections, selected_ids, audit)

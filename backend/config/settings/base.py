@@ -691,15 +691,6 @@ AI_LAB_HTTP_KEEPALIVE_SECONDS = config("AI_LAB_HTTP_KEEPALIVE_SECONDS", default=
 AI_LAB_HTTP_DRAIN_SECONDS = config("AI_LAB_HTTP_DRAIN_SECONDS", default=1, cast=float)
 AI_LAB_STREAM_FLUSH_SECONDS = config("AI_LAB_STREAM_FLUSH_SECONDS", default=0.1, cast=float)
 AI_LAB_CANCEL_POLL_SECONDS = config("AI_LAB_CANCEL_POLL_SECONDS", default=0.25, cast=float)
-AI_LAB_QUEUE_MAX_WAIT_SECONDS = config("AI_LAB_QUEUE_MAX_WAIT_SECONDS", default=600, cast=int)
-# A search that finds every slot busy waits here instead of being refused.
-# Past this many waiting searches a new one is told the queue is full.
-AI_LAB_QUEUE_MAX_LENGTH = config("AI_LAB_QUEUE_MAX_LENGTH", default=200, cast=int)
-# Rough seconds per search, used only to tell a waiting reader how long the
-# queue ahead of it takes. Telemetry records the real figure.
-AI_LAB_QUEUE_ETA_SECONDS = config("AI_LAB_QUEUE_ETA_SECONDS", default=20, cast=int)
-# How often the periodic task retries a freed slot for the waiting queue.
-AI_LAB_QUEUE_PROMOTE_SECONDS = config("AI_LAB_QUEUE_PROMOTE_SECONDS", default=5, cast=int)
 AI_LAB_RESPONSE_CACHE_ENABLED = config("AI_LAB_RESPONSE_CACHE_ENABLED", default=True, cast=bool)
 AI_LAB_RESPONSE_CACHE_TTL_SECONDS = config("AI_LAB_RESPONSE_CACHE_TTL_SECONDS", default=300, cast=int)
 AI_LAB_MAX_CONCURRENT_JOBS = config("AI_LAB_MAX_CONCURRENT_JOBS", default=2, cast=int)
@@ -776,13 +767,6 @@ AI_LAB_SEARCH_ENGINE = config("AI_LAB_SEARCH_ENGINE", default="outline").strip()
 AI_LAB_LOCAL_LEXICAL_PILOT = config("AI_LAB_LOCAL_LEXICAL_PILOT", default=False, cast=bool)
 if AI_LAB_LOCAL_LEXICAL_PILOT and ENVIRONMENT != "local":
     raise ImproperlyConfigured("Lexical pilot mode is restricted to the local environment.")
-AI_LAB_VERIFY_MAX_OUTPUT_TOKENS = config("AI_LAB_VERIFY_MAX_OUTPUT_TOKENS", default=2400, cast=int)
-# Claim-level support check.  "llm" compares a Persian claim with its English
-# source directly; "embedding" is cheaper but only works when the embedding
-# provider is genuinely cross-lingual, which must be checked before enabling.
-AI_LAB_VERIFY_ENABLED = config("AI_LAB_VERIFY_ENABLED", default=False, cast=bool)
-AI_LAB_VERIFY_MODE = config("AI_LAB_VERIFY_MODE", default="llm").strip().lower()
-AI_LAB_VERIFY_MIN_SIMILARITY = config("AI_LAB_VERIFY_MIN_SIMILARITY", default=0.35, cast=float)
 AI_LAB_EMBEDDING_BACKEND = config("AI_LAB_EMBEDDING_BACKEND", default="openai").strip()
 AI_LAB_EMBEDDING_REMOTE_ENABLED = config("AI_LAB_EMBEDDING_REMOTE_ENABLED", default=False, cast=bool)
 AI_LAB_LOCAL_EMBEDDING_DIR = config("AI_LAB_LOCAL_EMBEDDING_DIR", default="")

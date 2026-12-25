@@ -1983,3 +1983,32 @@ cd backend && python manage.py test apps.ai_retrieval.test_p2_regressions apps.a
 ### ۴۶.۳ قدم بعدی
 
 - کامیت جدید را روی سرور دیپلوی/ری‌استارت کن (`git pull` + restart)، سپس همان تست ۲ را دوباره اجرا کن؛ انتظار: `fast_keyword` دیگر ۴٫۴s/تایم‌اوت نباشد، `rerank` اجرا نشود (یا فقط در صورت confidence پایین)، و `first_titles_ms` با کد فاز ۷ قبل از writer بیاید. سپس یک‌بار هم از داخل اپ سؤال را بزن و لاگ `reference_search_metrics` سرویس را بررسی می‌کنیم.
+
+---
+
+## ۴۷. پاک‌سازی کدهای قدیمی و تست‌های مرده (۲۰۲۶-۱۲-۲۵)
+
+**وضعیت:** مرحلهٔ اول پاک‌سازی انجام شد؛ تست کامل چهار اپ `ai_lab + ai_retrieval + ai_wallet + ai_feedback`: **۷۳۸/۷۳۸ موفق** (`146.5s`).
+
+### ۴۷.۱ موارد حذف‌شده
+
+| مورد | دلیل | فایل‌ها |
+|---|---|---|
+| زیرسیستم verify (تأیید ادعا پس از پاسخ) | از ۲۰۲۶-۱۲-۱۸ در تصمیم محصول غیرفعال شد و در `_answer_agent_loop` هیچ فراخوانی‌ای به `verify.verify_claims` نیست؛ فقط `loadtest` و ۹ تست آن را زنده نگه داشته بودند. | حذف `apps/ai_lab/verify.py` و `apps/ai_lab/test_verify.py`؛ حذف `AI_LAB_VERIFY_ENABLED/MODE/MIN_SIMILARITY/MAX_OUTPUT_TOKENS` از `config/settings/base.py` و `.env.example`؛ حذف شاخهٔ `verify` از `loadtest._kind`/`chat_reply` و تست مربوط؛ حذف `verify_enabled/verify_mode` از `diagnose_smart_search`؛ حذف تست `test_verification_returns_one_verdict_per_claim`. |
+| تنظیمات صف قدیمی | صف انتظار از `runner.py` حذف شده است («There is no queue. A search either has a slot and starts now, or the request is refused…») و این ۴ تنظیم هیچ مصرف‌کننده‌ای در کد نداشتند: `AI_LAB_QUEUE_MAX_LENGTH`, `AI_LAB_QUEUE_ETA_SECONDS`, `AI_LAB_QUEUE_PROMOTE_SECONDS`, `AI_LAB_QUEUE_MAX_WAIT_SECONDS`. | حذف از `config/settings/base.py`، `.env.example` و override تست `test_durable`. |
+| توابع بدون هیچ ارجاعی | `section_menu` در `ai_lab/retrieval.py`؛ `condition_core_stems` در `ai_retrieval/evidence.py`؛ `_prune_covered_roots` در `ai_retrieval/hierarchy.py`. | حذف شدند. |
+
+### ۴۷.۲ کد قدیمی که هنوز در مخزن است اما **فعالِ تولید نیست**
+
+| مورد | وضعیت واقعی | پیشنهاد |
+|---|---|---|
+| موتور `outline` (`ai_lab/outline.py`, `ai_lab/services._answer` و `PLAN_PROMPT/ANSWER_PROMPT/ARTICLE_PROMPT/TITLE_PROMPT/FIRST_LINE_*`, `ai_lab/selection.py`) | `production.py` موتور غیر hybrid را رد می‌کند مگر `AI_LAB_ALLOW_LEGACY_PIPELINE=True`؛ در پروداکشن `AI_LAB_SEARCH_ENGINE=hybrid`. با این حال `services.py` همچنان شاخهٔ `elif settings.AI_LAB_SEARCH_ENGINE == "outline"` را دارد و ~۳۰ تست قدیمی (`test_outline.py`, `test_selection.py`, `test_runtime.ResponseCacheTests`، بخشی از `tests.py` و …) با override `outline` اجرا می‌شوند. `outline.py` هم توسط `resource_lookup` (پیدا کردن مقاله/گایدلاین/الگوریتم/جدول) هنوز استفاده می‌شود. | حذف کامل شاخهٔ outline + `selection.py` + تست‌های outline‑محور و بازنویسی تست‌های cache/API روی hybrid لازم است؛ کامیت جداگانه و بعد از تأیید. |
+| دو ماژول همنام `ai_lab/retrieval.py` (قدیمی: `Passage`, `search_articles`, `read_sections`) و `ai_retrieval/retrieval.py` (جدید: `HybridRetriever`) | `Passage` و `search_articles` هنوز توسط `ai_lab/retrieval.py` مشترکاً استفاده می‌شوند؛ حذف کامل آن ممکن نیست مگر جداسازی `Passage` به ماژول مشترک. | در گام حذف outline، `Passage` به ماژول جدا منتقل و `search_articles/read_sections` قدیمی حذف شوند. |
+| `verify` وارد بخش‌های payload خروجی | فقط کلید ثابت `verification={"enabled":False,...}` در `part.retrieval` باقی است (برای سازگاری قرارداد پاسخ با تست‌های قبلی). | می‌توان بعداً حذف کرد، اما breaking برای مصرف‌کنندهٔ API است. |
+| تست‌های قدیمی فاز ۱–۶ در `ai_retrieval` (`test_p0_fixes`, `test_p1_fixes`, `test_p2_regressions`, `test_phase1_hierarchy`, `test_phase2_vectors`, `test_phase3_fixes`, `test_phase4_infra`, `test_phase5_guarantees`, `test_phase_a_gate`, `test_phase_b_rerank`) | همه سبزند و رفتار فعلی را رگرسیون‌گاردی می‌کنند (نه مرده). نگه داشته شدند. | حذف فقط در صورت تصمیم صریح؛ هیچ‌کدام رفتار کد جدید را بازنویسی نمی‌کنند. |
+
+### ۴۷.۳ خلاصه
+
+- کد مردهٔ قطعی (verify +۴ تنظیم صف + ۳ تابع بی‌ارجاع) حذف شد؛ هیچ مسیر تولیدی تغییر نکرد.
+- بخش عمدهٔ «رفتار قدیمی باقی‌مانده» مربوط به موتور outline است که در production به‌طور صریح مسدود است ولی هنوز در کد و تست‌ها حضور دارد؛ حذف آن نیازمند بازنویسی چند تست و جداسازی `Passage` است و در گام بعدی با تأیید کاربر انجام می‌شود.
+- توجه: `test_phase6_regressions.py` و `test_phase_d_performance.py` تست‌هایی هستند که قواعد پرامپت/سقف توکن را قفل می‌کنند (نه کد مرده)؛ اگر تغییر پرامپت در آینده لازم شد، باید هم‌زمان به‌روزرسانی شوند.

@@ -446,18 +446,6 @@ def _section_path_text(section):
     return " > ".join(str(part) for part in path if part)
 
 
-def _prune_covered_roots(scored_roots, children):
-    """Keep the highest-scoring non-overlapping roots (ancestor covers descendant)."""
-    kept = []
-    covered = set()
-    for score, section_id in scored_roots:
-        if section_id in covered:
-            continue
-        kept.append((score, section_id))
-        covered.update(_descendant_ids(section_id, children))
-    return kept
-
-
 def _chunk_scores_by_section(sections, paragraphs_to_section, chunks, chunk_scores):
     """Map section_id -> list of chunk relevance scores inside that section."""
     per_section = defaultdict(list)

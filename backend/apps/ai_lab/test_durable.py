@@ -198,7 +198,6 @@ class DurableSearchTests(TestCase):
         self.assertEqual(response.data["status"], "complete")
         self.assertNotIn("error", response.data)
 
-    @override_settings(AI_LAB_QUEUE_MAX_WAIT_SECONDS=600)
     def test_a_running_job_expires_when_its_worker_stops_heartbeating(self):
         identifier = self.submit().data["job_id"]
         created = caches["throttle"].get(f"ai-lab:job:{identifier}")["created_at"]

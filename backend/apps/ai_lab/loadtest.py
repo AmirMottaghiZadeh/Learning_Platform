@@ -57,9 +57,7 @@ def _pause():
 
 def _kind(system):
     from apps.ai_retrieval import media, reranker
-    from . import hybrid_agent, resource_lookup, verify
-    if system == verify.VERIFY_PROMPT:
-        return "verify"
+    from . import hybrid_agent, resource_lookup
     if system == reranker.PROMPT:
         return "rerank"
     if system == hybrid_agent.AGENT_PROMPT:
@@ -93,11 +91,7 @@ def chat_reply(system, payload):
     started = time.monotonic()
     _pause()
     kind = _kind(system)
-    if kind == "verify":
-        claims = payload.get("claims") or []
-        data = {"verdicts": [{"id": claim.get("id", index + 1), "verdict": "supported",
-                              "reason": "load test"} for index, claim in enumerate(claims)]}
-    elif kind == "rerank":
+    if kind == "rerank":
         candidates = payload.get("candidates") or []
         data = {"order": [row.get("id") for row in candidates
                           if isinstance(row, dict) and row.get("id")]}

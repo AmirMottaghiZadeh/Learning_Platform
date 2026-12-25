@@ -4,7 +4,7 @@ from unittest.mock import patch
 from django.test import SimpleTestCase, override_settings
 
 from apps.accounts import sms
-from apps.ai_lab import loadtest, provider, streaming, verify
+from apps.ai_lab import loadtest, provider, streaming
 from apps.ai_lab import hybrid_agent, question_profile
 from apps.ai_retrieval import embeddings
 
@@ -45,11 +45,6 @@ class ActivationTests(SimpleTestCase):
 
 
 class ReplyShapeTests(SimpleTestCase):
-    def test_verification_returns_one_verdict_per_claim(self):
-        data, _meta = loadtest.chat_reply(
-            verify.VERIFY_PROMPT, {"claims": [{"id": 1, "claim": "a"}, {"id": 2, "claim": "b"}]})
-        self.assertEqual([row["verdict"] for row in data["verdicts"]], ["supported", "supported"])
-
     def test_the_plan_tool_call_passes_the_production_validators(self):
         messages = [{"role": "system", "content": hybrid_agent.AGENT_PROMPT},
                     {"role": "user", "content": '{"question": "دوز آسپرین در بارداری چیست؟"}'}]
@@ -104,9 +99,10 @@ class ReplyShapeTests(SimpleTestCase):
                    AI_LAB_EMBEDDING_DIMENSIONS=16)
 class ProviderInterceptionTests(SimpleTestCase):
     def test_chat_and_stream_use_the_fake_inside_the_context(self):
+        from apps.ai_retrieval import reranker
         with loadtest.fake_for(request_for("loadtest_1")):
-            data, _meta = provider.chat("luna", verify.VERIFY_PROMPT, {"claims": [{"id": 1, "claim": "a"}]})
-            self.assertEqual(data["verdicts"][0]["verdict"], "supported")
+            data, _meta = provider.chat("luna", reranker.PROMPT, {"candidates": [{"id": "c1"}]})
+            self.assertEqual(data["order"], ["c1"])
             with self.assertRaises(provider.ProviderError):
                 streaming.stream_chat([{"role": "system", "content": "unknown prompt"},
                                        {"role": "user", "content": "{}"}])

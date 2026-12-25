@@ -65,24 +65,6 @@ def condition_stems(groups):
 CONDITION_QUALIFIERS = frozenset({"type", "types", "stage", "stages", "grade", "grades", "class", "level", "step"})
 
 
-def condition_core_stems(question_profile):
-    """Stems that identify each condition once subtype/stage qualifiers are removed.
-
-    A combined article title can say "diabetes mellitus" without the question's
-    "type 2" wording; the condition core still matches it. Full condition groups
-    stay intact for comparative/differential fairness.
-    """
-    groups = condition_groups(question_profile)
-    result = []
-    for group in groups:
-        core = frozenset(lexical.title_stem(word) for word in group
-                         if word not in CONDITION_QUALIFIERS and not word.isdigit())
-        # A severity/stage label ("stage 2") is a qualifier, not a comorbid condition.
-        if core:
-            result.append(core)
-    return result
-
-
 def primary_condition_stems(question_profile):
     """Core stems of the primary (first active) reported condition."""
     if not question_profile:
