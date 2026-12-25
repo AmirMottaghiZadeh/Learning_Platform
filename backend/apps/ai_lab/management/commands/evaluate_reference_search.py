@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
-from apps.ai_lab import document, evaluation, outline, http_transport, lexical, provider, reference_index, response_cache, retrieval, selection, services
+from apps.ai_lab import evaluation, http_transport, provider, reference_index, response_cache, services
 
 logger = logging.getLogger(__name__)
 from apps.uptodate import services as utd
@@ -111,43 +111,32 @@ class Command(BaseCommand):
         configuration = {"model": settings.AI_LAB_MODEL, "base_url": safe_base,
                          "reasoning_effort": effort, "cache_state": options["cache_state"],
                          "source_backend": "mysql" if utd._using_mysql() else "sqlite",
-                         "snapshot_version": utd.snapshot_version(), "pipeline": "uptodate-outline-v1",
-                         "preprocessing_mode": "require",
-                         "lexical_enabled": False,
-                         "lexical_version": None,
-                         "section_selection": "model_titles_only",
-                         "selection_version": 1,
-                         "total_timeout_seconds": None,
-                         "max_provider_requests": settings.AI_LAB_OUTLINE_MAX_PROVIDER_REQUESTS,
-                         "http_pool_enabled": settings.AI_LAB_HTTP_POOL_ENABLED,
-                         "outline_limits": {"articles": 3, "sections": 3, "batch_paragraphs": 6, "batch_characters": 18000},
-                         "prepared_format_version": document.FORMAT_VERSION,
-                         "prompt_digest": evaluation.digest([services.PLAN_PROMPT,
-                             services.ARTICLE_PROMPT, services.TITLE_PROMPT, services.ANSWER_PROMPT, services.FIRST_LINE_ANSWER_RULES, services.FIRST_LINE_SELECTION_RULES]),
-                         "pipeline_code_digest": evaluation.digest({Path(module.__file__).name: Path(module.__file__).read_text()
-                                                                     for module in [services, provider, http_transport, response_cache, retrieval, document, reference_index, lexical, selection, evaluation, evaluation.telemetry, outline]})}
-        configuration["engine"] = settings.AI_LAB_SEARCH_ENGINE
-        request = None
-        if settings.AI_LAB_SEARCH_ENGINE == "hybrid":
-            from apps.ai_lab import release
-            from apps.ai_lab import hybrid_agent, streaming, transport_pool
-            from apps.ai_retrieval import regimens, source_context
-            from apps.ai_retrieval import embeddings, chunking, vectors, indexing, evidence, hierarchy, retrieval as hybrid_retrieval
-            request = SimpleNamespace(user=SimpleNamespace(pk=f"diagnostic-{uuid4()}", is_staff=True, is_authenticated=True))
-            prepared = hybrid_retrieval.HybridRetriever(request)
-            configuration.update(pipeline="uptodate-hybrid-v1", hybrid_generation=str(prepared.generation.pk),
-                semantic_ready=prepared.generation.embedding_ready,
-                embedding_profile=embeddings.profile(), section_selection="direct_hybrid_evidence",
-                lexical_enabled=True, outline_limits=None,
-                prompt_digest=evaluation.digest([hybrid_agent.system_prompt()]),
-                hybrid_limits={"top_k": settings.AI_LAB_HYBRID_TOP_K, "context_tokens": settings.AI_LAB_HYBRID_CONTEXT_TOKENS,
-                    "search_rounds": settings.AI_LAB_HYBRID_MAX_SEARCH_ROUNDS},
-                pipeline_code_digest=evaluation.digest({module.__name__: Path(module.__file__).read_text() for module in [
-                    services, provider, http_transport, response_cache, retrieval, document, reference_index, lexical,
-                    selection, evaluation, evaluation.telemetry, outline, hybrid_agent, regimens, source_context, streaming, transport_pool,
-                    embeddings, chunking, vectors, indexing, evidence, hierarchy, hybrid_retrieval]}))
-            profile = release.runtime_profile()
-            configuration.update({key: profile[key] for key in release.HYBRID_CONFIGURATION_KEYS})
+                         "snapshot_version": utd.snapshot_version(),
+                         "max_provider_requests": settings.AI_LAB_MAX_PROVIDER_REQUESTS,
+                         "http_pool_enabled": settings.AI_LAB_HTTP_POOL_ENABLED}
+        if settings.AI_LAB_SEARCH_ENGINE != "hybrid":
+            raise CommandError("INVALID_SEARCH_ENGINE")
+        from apps.ai_lab import release
+        from apps.ai_lab import hybrid_agent, streaming, transport_pool
+        from apps.ai_retrieval import regimens, source_context
+        from apps.ai_retrieval import embeddings, chunking, vectors, indexing, evidence as retrieval_evidence, hierarchy, retrieval as hybrid_retrieval
+        request = SimpleNamespace(user=SimpleNamespace(pk=f"diagnostic-{uuid4()}", is_staff=True, is_authenticated=True))
+        prepared = hybrid_retrieval.HybridRetriever(request)
+        configuration.update(pipeline="uptodate-hybrid-v1", engine="hybrid",
+            hybrid_generation=str(prepared.generation.pk),
+            semantic_ready=prepared.generation.embedding_ready,
+            embedding_profile=embeddings.profile(), section_selection="direct_hybrid_evidence",
+            lexical_enabled=True, outline_limits=None,
+            prompt_digest=evaluation.digest([hybrid_agent.system_prompt()]),
+            hybrid_limits={"top_k": settings.AI_LAB_HYBRID_TOP_K,
+                "context_tokens": settings.AI_LAB_HYBRID_CONTEXT_TOKENS,
+                "search_rounds": settings.AI_LAB_HYBRID_MAX_SEARCH_ROUNDS},
+            pipeline_code_digest=evaluation.digest({module.__name__: Path(module.__file__).read_text() for module in [
+                services, provider, http_transport, response_cache, reference_index,
+                evaluation, evaluation.telemetry, hybrid_agent, regimens, source_context, streaming, transport_pool,
+                embeddings, chunking, vectors, indexing, retrieval_evidence, hierarchy, hybrid_retrieval]}))
+        profile = release.runtime_profile()
+        configuration.update({key: profile[key] for key in release.HYBRID_CONFIGURATION_KEYS})
         report.update(kind="reference_search_baseline", configuration=configuration,
                       budget={"max_requests": options["max_requests"], "max_seconds": options["max_seconds"]},
                       transport="direct_service", response_cache="bypassed_without_account", runs=[], warmup_ms=None)

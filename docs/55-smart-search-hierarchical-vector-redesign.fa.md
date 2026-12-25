@@ -1,7 +1,7 @@
 # بازطراحی سرچ هوشمند فارمنتا: بازیابی سلسله‌مراتبی، بردارمحور و اصلاح دوزینگ
 
 **تاریخ:** ۱۴۰۵/۱۰/۰۱ (`2026-12-22`)  
-**وضعیت:** فازهای ۱–۳ پیاده‌سازی شدند؛ راستی‌آزمایی مستقل ۲۰۲۶-۱۲-۲۲ دو شکست تست و چند مغایرت را ثبت کرد (بخش ۷) و اصلاحات در ۳ فاز بعدی برنامه‌ریزی شدند (بخش ۹). راستی‌آزمایی معماری ۲۰۲۶-۱۲-۲۴ (بخش ۲۸) و فازبندی A–D (بخش ۲۹) ثبت شد و **فاز A + گیت معنایی (بخش‌های ۳۰–۳۱)، فاز B (بخش ۳۲)، فاز C (بخش ۳۳) و فاز D (بخش ۳۴)** اجرا شدند. تحلیل نمونهٔ واقعی پروداکشن دربارهٔ کوتاهی/ناقص‌بودن پاسخ و کندی (بخش ۳۵) ثبت شد؛ اصلاحات پیشنهادی آن هنوز اعمال نشده‌اند. مقایسهٔ خواندنی با UpToGPT (uptogpt.ir) و فناوری‌های جاافتاده (بخش ۳۶) و فازبندی کم‌ریسک تغییرات (بخش ۳۷) نیز ثبت شد؛ **فاز ۰ (فلگ‌های خاموش و ابزار baseline) در بخش ۳۸ اجرا و ثبت شد** و **فاز ۱ (دوز مستند در الزامات/رتبه‌بندی بدون تغییر وضعیت partial) در بخش ۳۹ اجرا و ثبت شد** و **فاز ۲ (بازگرداندن کامل‌نویسی به پرامپت فشرده) در بخش ۴۰ اجرا و ثبت شد** و **فاز ۳ (پاسخ نقل‌قول‌محور با اعتبارسنجی substring و نمایش در UI) در بخش ۴۱ اجرا و ثبت شد** و **فاز ۴ (مسیر سریع chunk-level hybrid؛ recall@5 0.805، completeness 0.547، p50 2.2s) در بخش ۴۲ اجرا و ثبت شد** و **فاز ۵ (تجزیهٔ سؤال به چند query هدفمند؛ recall@5 0.805، dose 0.665، retrieval p95 3.7s) در بخش ۴۳ اجرا و ثبت شد** و **فاز ۶ (مسیریابی شرطی، rerank اختیاری و اعتبارسنجی/ترمیم دوز) در بخش ۴۴ اجرا و ثبت شد** و **فاز ۷ (انتشار زودهنگام منابع، کالیبراسیون گیت‌ها و رول‌اوت) در بخش ۴۵ اجرا و ثبت شد** — همهٔ فازهای ۰–۷ کامل شدند (گیت نهایی deterministic: `GATE OK`؛ ۷۷۹/۷۷۹ تست).
+**وضعیت:** فازهای ۱–۳ پیاده‌سازی شدند؛ راستی‌آزمایی مستقل ۲۰۲۶-۱۲-۲۲ دو شکست تست و چند مغایرت را ثبت کرد (بخش ۷) و اصلاحات در ۳ فاز بعدی برنامه‌ریزی شدند (بخش ۹). راستی‌آزمایی معماری ۲۰۲۶-۱۲-۲۴ (بخش ۲۸) و فازبندی A–D (بخش ۲۹) ثبت شد و **فاز A + گیت معنایی (بخش‌های ۳۰–۳۱)، فاز B (بخش ۳۲)، فاز C (بخش ۳۳) و فاز D (بخش ۳۴)** اجرا شدند. تحلیل نمونهٔ واقعی پروداکشن دربارهٔ کوتاهی/ناقص‌بودن پاسخ و کندی (بخش ۳۵) ثبت شد؛ اصلاحات پیشنهادی آن هنوز اعمال نشده‌اند. مقایسهٔ خواندنی با UpToGPT (uptogpt.ir) و فناوری‌های جاافتاده (بخش ۳۶) و فازبندی کم‌ریسک تغییرات (بخش ۳۷) نیز ثبت شد؛ **فاز ۰ (فلگ‌های خاموش و ابزار baseline) در بخش ۳۸ اجرا و ثبت شد** و **فاز ۱ (دوز مستند در الزامات/رتبه‌بندی بدون تغییر وضعیت partial) در بخش ۳۹ اجرا و ثبت شد** و **فاز ۲ (بازگرداندن کامل‌نویسی به پرامپت فشرده) در بخش ۴۰ اجرا و ثبت شد** و **فاز ۳ (پاسخ نقل‌قول‌محور با اعتبارسنجی substring و نمایش در UI) در بخش ۴۱ اجرا و ثبت شد** و **فاز ۴ (مسیر سریع chunk-level hybrid؛ recall@5 0.805، completeness 0.547، p50 2.2s) در بخش ۴۲ اجرا و ثبت شد** و **فاز ۵ (تجزیهٔ سؤال به چند query هدفمند؛ recall@5 0.805، dose 0.665، retrieval p95 3.7s) در بخش ۴۳ اجرا و ثبت شد** و **فاز ۶ (مسیریابی شرطی، rerank اختیاری و اعتبارسنجی/ترمیم دوز) در بخش ۴۴ اجرا و ثبت شد** و **فاز ۷ (انتشار زودهنگام منابع، کالیبراسیون گیت‌ها و رول‌اوت) در بخش ۴۵ اجرا و ثبت شد** — همهٔ فازهای ۰–۷ کامل شدند (گیت نهایی deterministic: `GATE OK`؛ ۷۷۹/۷۷۹ تست). سپس دو مرحله پاک‌سازی کدهای قدیمی در بخش‌های ۴۷ و ۴۸ انجام شد؛ در بخش ۴۸ موتور `outline`، ماژول قدیمی `ai_lab/retrieval.py`، فرمان‌های قدیمی و تست‌های outline‑محور کاملاً حذف شدند و تست کامل چهار اپ به **۶۰۲/۶۰۲** رسید (تست‌های حذف‌شده صرفاً outline‑محور/قدیمی بودند).
 **آمار کل تغییرات:** ۲۴ فایل تغییر‌یافته/حذف‌شده (`+913 / -1853` خط، خالص `−940` خط) + ۴ فایل جدید (`hierarchy.py` و ۳ مجموعه تست فاز ۱–۳)
 
 ---
@@ -2002,13 +2002,60 @@ cd backend && python manage.py test apps.ai_retrieval.test_p2_regressions apps.a
 
 | مورد | وضعیت واقعی | پیشنهاد |
 |---|---|---|
-| موتور `outline` (`ai_lab/outline.py`, `ai_lab/services._answer` و `PLAN_PROMPT/ANSWER_PROMPT/ARTICLE_PROMPT/TITLE_PROMPT/FIRST_LINE_*`, `ai_lab/selection.py`) | `production.py` موتور غیر hybrid را رد می‌کند مگر `AI_LAB_ALLOW_LEGACY_PIPELINE=True`؛ در پروداکشن `AI_LAB_SEARCH_ENGINE=hybrid`. با این حال `services.py` همچنان شاخهٔ `elif settings.AI_LAB_SEARCH_ENGINE == "outline"` را دارد و ~۳۰ تست قدیمی (`test_outline.py`, `test_selection.py`, `test_runtime.ResponseCacheTests`، بخشی از `tests.py` و …) با override `outline` اجرا می‌شوند. `outline.py` هم توسط `resource_lookup` (پیدا کردن مقاله/گایدلاین/الگوریتم/جدول) هنوز استفاده می‌شود. | حذف کامل شاخهٔ outline + `selection.py` + تست‌های outline‑محور و بازنویسی تست‌های cache/API روی hybrid لازم است؛ کامیت جداگانه و بعد از تأیید. |
-| دو ماژول همنام `ai_lab/retrieval.py` (قدیمی: `Passage`, `search_articles`, `read_sections`) و `ai_retrieval/retrieval.py` (جدید: `HybridRetriever`) | `Passage` و `search_articles` هنوز توسط `ai_lab/retrieval.py` مشترکاً استفاده می‌شوند؛ حذف کامل آن ممکن نیست مگر جداسازی `Passage` به ماژول مشترک. | در گام حذف outline، `Passage` به ماژول جدا منتقل و `search_articles/read_sections` قدیمی حذف شوند. |
-| `verify` وارد بخش‌های payload خروجی | فقط کلید ثابت `verification={"enabled":False,...}` در `part.retrieval` باقی است (برای سازگاری قرارداد پاسخ با تست‌های قبلی). | می‌توان بعداً حذف کرد، اما breaking برای مصرف‌کنندهٔ API است. |
-| تست‌های قدیمی فاز ۱–۶ در `ai_retrieval` (`test_p0_fixes`, `test_p1_fixes`, `test_p2_regressions`, `test_phase1_hierarchy`, `test_phase2_vectors`, `test_phase3_fixes`, `test_phase4_infra`, `test_phase5_guarantees`, `test_phase_a_gate`, `test_phase_b_rerank`) | همه سبزند و رفتار فعلی را رگرسیون‌گاردی می‌کنند (نه مرده). نگه داشته شدند. | حذف فقط در صورت تصمیم صریح؛ هیچ‌کدام رفتار کد جدید را بازنویسی نمی‌کنند. |
+| موتور `outline` (`ai_lab/outline.py`, `ai_lab/services._answer` و `PLAN_PROMPT/ANSWER_PROMPT/ARTICLE_PROMPT/TITLE_PROMPT/FIRST_LINE_*`, `ai_lab/selection.py`) | `production.py` موتور غیر hybrid را رد می‌کرد؛ با این حال `services.py` همچنان شاخهٔ `elif settings.AI_LAB_SEARCH_ENGINE == "outline"` را داشت و ~۳۰ تست قدیمی با override `outline` اجرا می‌شدند. `outline.py` توسط `resource_lookup` استفاده می‌شد. | **در بخش ۴۸ به‌طور کامل حذف شد.** |
+| دو ماژول همنام `ai_lab/retrieval.py` (قدیمی: `Passage`, `search_articles`, `read_sections`) و `ai_retrieval/retrieval.py` (جدید: `HybridRetriever`) | `Passage` و `search_articles` توسط `ai_lab/retrieval.py` مشترکاً استفاده می‌شدند. | **در بخش ۴۸:** `Passage`/`search_articles` به `ai_lab/passages.py` منتقل و `ai_lab/retrieval.py` حذف شد. |
+| `verify` وارد بخش‌های payload خروجی | فقط کلید ثابت `verification={"enabled":False,...}` در `part.retrieval` باقی مانده بود. | **در بخش ۴۸ حذف شد**؛ فیلد `citation.verification` (`retrieved/cited`) که قرارداد فرانت است حفظ شد. |
+| تست‌های قدیمی فاز ۱–۶ در `ai_retrieval` (`test_p0_fixes`, `test_p1_fixes`, `test_p2_regressions`, `test_phase1_hierarchy`, `test_phase2_vectors`, `test_phase3_fixes`, `test_phase4_infra`, `test_phase5_guarantees`, `test_phase_a_gate`, `test_phase_b_rerank`) | مطابق درخواست صریح کاربر حذف شدند. | **در بخش ۴۸ حذف شدند.** |
 
 ### ۴۷.۳ خلاصه
 
 - کد مردهٔ قطعی (verify +۴ تنظیم صف + ۳ تابع بی‌ارجاع) حذف شد؛ هیچ مسیر تولیدی تغییر نکرد.
 - بخش عمدهٔ «رفتار قدیمی باقی‌مانده» مربوط به موتور outline است که در production به‌طور صریح مسدود است ولی هنوز در کد و تست‌ها حضور دارد؛ حذف آن نیازمند بازنویسی چند تست و جداسازی `Passage` است و در گام بعدی با تأیید کاربر انجام می‌شود.
 - توجه: `test_phase6_regressions.py` و `test_phase_d_performance.py` تست‌هایی هستند که قواعد پرامپت/سقف توکن را قفل می‌کنند (نه کد مرده)؛ اگر تغییر پرامپت در آینده لازم شد، باید هم‌زمان به‌روزرسانی شوند.
+
+
+---
+
+## ۴۸. حذف کامل کدهای قدیمی: موتور outline، ماژول قدیمی retrieval، فرمان‌ها و تست‌های مرده (۲۰۲۶-۱۲-۲۵)
+
+**وضعیت:** ✅ انجام و تست شد؛ تست کامل `ai_lab + ai_retrieval + ai_wallet + ai_feedback + config` : **۶۰۲/۶۰۲ موفق** (`130.9s`). هیچ migration یا تغییر دیتابیسی لازم نیست. در production فقط متغیرهای محیطی قدیمی (`AI_LAB_LEXICAL_ENABLED`, `AI_LAB_LOCAL_SELECTION_ENABLED`, `AI_LAB_OUTLINE_MAX_PROVIDER_REQUESTS`, `AI_LAB_ALLOW_LEGACY_PIPELINE`) بی‌اثر می‌مانند و می‌توان بعداً حذفشان کرد؛ `AI_LAB_SEARCH_ENGINE=hybrid` است.
+
+### ۴۸.۱ کد حذف‌شده
+
+| مورد | فایل‌ها |
+|---|---|
+| موتور outline و انتخاب بخش | حذف `apps/ai_lab/outline.py`، `apps/ai_lab/selection.py`، `apps/ai_lab/test_outline.py`، `apps/ai_lab/test_selection.py` |
+| ماژول تکراری `ai_lab/retrieval.py` | `Passage`, `SOURCES`, `PAGE_SIZE`, `MAX_SECTIONS_PER_ARTICLE`, `search_articles` به `apps/ai_lab/passages.py` (جدید) منتقل شدند؛ `read_sections`, `selected_passages`, `prioritize_topics` قدیمی و خود `retrieval.py` حذف شدند؛ همهٔ importها به `passages` منتقل شدند. |
+| فرمان‌های قدیمی | حذف `management/commands/verify_reference_index.py` و `management/commands/evaluate_lexical_retrieval.py` |
+| تست‌های قدیمی `ai_retrieval` | حذف ۱۰ فایل: `test_p0_fixes`, `test_p1_fixes`, `test_p2_regressions`, `test_phase1_hierarchy`, `test_phase2_vectors`, `test_phase3_fixes`, `test_phase4_infra`, `test_phase5_guarantees`, `test_phase_a_gate`, `test_phase_b_rerank` |
+| کلید `verification` در payload | حذف `part.retrieval.verification` از `hybrid_agent.py`؛ فیلد `citation.verification` که فرانت‌اند مصرف می‌کند حفظ شد. |
+
+### ۴۸.۲ کد بازنویسی‌شده برای hybrid‑only شدن
+
+| فایل | تغییر |
+|---|---|
+| `apps/ai_lab/services.py` | فقط مسیر hybrid: حذف پرامپت‌ها و توابع قدیمی (`PLAN_PROMPT`, `ANSWER_PROMPT`, `ARTICLE_PROMPT`, `TITLE_PROMPT`, `FIRST_LINE_*`, `plan_question`, `_validated_items`, `_explain_batch`, `_answer` و …)؛ `answer()` اگر `AI_LAB_SEARCH_ENGINE != "hybrid"` باشد `INVALID_SEARCH_ENGINE` می‌دهد؛ `provider_request_limit()` از `AI_LAB_MAX_PROVIDER_REQUESTS` می‌خواند. |
+| `apps/ai_lab/views.py` | `AskView` همیشه از `runner.submit` استفاده می‌کند؛ مسیر inline قدیمی (job ساخت مستقیم در cache) حذف شد؛ `LabStatusView` سقف را از `AI_LAB_MAX_PROVIDER_REQUESTS` می‌خواند؛ `SOURCES` از `passages`. |
+| `apps/ai_lab/resource_lookup.py` | به‌جای `OutlineReader` از `_ReferenceGeneration` (بررسی `reference_index.source_stamp`/`active_generation` و `validate`) استفاده می‌کند؛ جست‌وجوی رسانه همیشه از `HybridRetriever` است. |
+| `apps/ai_lab/release.py` | `runtime_profile()` و `configuration_current()` فقط hybrid؛ حذف ارجاع‌ها به `outline`/`selection`/`retrieval` قدیمی. |
+| `apps/ai_lab/response_cache.py` | حذف import‌ها و ورودی‌های کش `lexical`/`selection`؛ `code_signature` با `passages.py` و ماژول‌های هیبریدی فعلی؛ `engine` در ورودی کش حفظ شد. |
+| `apps/ai_lab/jobs.py` | بررسی pipeline فقط `hybrid-v1` (سازگاری تاریخچهٔ خواندنی `outline-v1` در `job_store`/`test_durable` حفظ شد). |
+| `apps/ai_lab/management/commands/evaluate_reference_search.py` | فقط hybrid؛ خطای `INVALID_SEARCH_ENGINE` برای موتور غیر hybrid؛ حذف configuration قدیمی outline. **باگ واقعی کشف و رفع شد:** import ماژول `apps.ai_retrieval.evidence` متغیر محلی `evidence = SourceEvidence()` را بازنویسی می‌کرد (در مسیر hybrid باعث `AttributeError: module ... has no attribute citation_valid` می‌شد و قبلاً چون تست‌ها outline بودند دیده نشده بود)؛ نام import به `retrieval_evidence` تغییر کرد. |
+| `config/settings/base.py` و `.env.example` | پیش‌فرض `AI_LAB_SEARCH_ENGINE="hybrid"`؛ حذف `AI_LAB_LEXICAL_ENABLED`, `AI_LAB_LOCAL_SELECTION_ENABLED`, `AI_LAB_OUTLINE_MAX_PROVIDER_REQUESTS`; توضیحات قدیمی `.env.example` پاک شد. |
+| `config/settings/production.py` | گیت: در production موتور باید `hybrid` و `AI_LAB_TAG_SCOPED_SEARCH=True` باشد؛ حذف `AI_LAB_ALLOW_LEGACY_PIPELINE`. |
+| `benchmark_reference_http.py`, `benchmark_reference_cache.py` | استفاده از `AI_LAB_MAX_PROVIDER_REQUESTS`. |
+
+### ۴۸.۳ تست‌های اصلاح‌شده
+
+- `test_reference_index.py`: helper محلی `read_sections` روی `reference_index.read_sections` (بدون fallback قدیمی)؛ تست‌های مقایسه با مسیر legacy و `verify_article` حذف/به‌روز شدند؛ تست تغییر منبع در حالت `prefer` اکنون `None` و `preprocessing_fallbacks==1` را انتظار دارد.
+- `test_lexical.py`: حذف تست‌های `services.plan_question` و فرمان حذف‌شده؛ استفاده از helper `reference_index` با `context` و `Passage` از `passages`.
+- `test_runtime.py`: `ResponseCacheTests` با یک نتیجهٔ ساختگی valid از شاخص ساخته‌شده (`indexed_result`) و patch روی `hybrid_agent.answer_hybrid` بازنویسی شد؛ حذف تست fallback `AI_LAB_OUTLINE_MAX_PROVIDER_REQUESTS`؛ هر دو کلاس engine=`hybrid`.
+- `tests.py`: حذف تست‌های Grounding قدیمی (`_validated_items`/`_explain_batch`) و تست‌های مسیر مستقیم `read_sections`/`prioritize_topics`/`selected_passages`؛ `CanonicalSearchTests` و `TaggedSourceIntegrationTests` روی `passages.search_articles`؛ تست API روی `hybrid`.
+- `test_evaluation.py`, `test_conversations.py`, `test_phase6_regressions.py`, `config/tests.py`, `ai_feedback/tests.py`: اصلاح engine/کلیدهای حذف‌شده و حذف assert مربوط به `verification`؛ رفع تست تکراری گیت production.
+
+### ۴۸.۴ نتیجهٔ نهایی و قدم بعدی
+
+- **۵۱ فایل تغییر کرد (`+272 / −5359` خط) + فایل جدید `passages.py`**؛ تست کامل چهار اپ: **۶۰۲/۶۰۲ سبز**؛ `compileall` و `manage.py check` بی‌خطا.
+- تعداد تست‌ها از ۷۷۹ به ۶۰۲ کاهش یافت چون تست‌های حذف‌شده فقط مسیر outline/قدیمی/verify را پوشش می‌دادند (طبق درخواست صریح کاربر حذف شدند).
+- مستندات جاری هم‌راستا شدند: `docs/10-commands.md` (حذف دو فرمان)، `docs/06-configuration.md` (حذف سه تنظیم و بازنویسی متن outline)، `docs/03-backend.md` و `docs/16-code-flows.md`.
+- **برای استقرار:** فقط کد جدید را deploy/restart کنید؛ تغییر DB لازم نیست. کلیدهای قدیمی env بی‌اثرند؛ بعد از اطمینان می‌توانید از env سرور حذفشان کنید. تست بعدی همان تست ۲ روی پروداکشن و سپس تست از داخل اپ است.

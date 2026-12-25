@@ -9,12 +9,27 @@ from django.conf import settings
 from apps.ai_retrieval import media
 from apps.billing.enforcement import require_feature
 from apps.core.exceptions import PlatformAPIError
-from . import telemetry, persian
+from . import reference_index, telemetry, persian
 from .hybrid_agent import _citation
 from .models import ReferenceArticle, ReferenceSection
-from .outline import OutlineReader
 from .provider import ProviderError, chat
-from .retrieval import search_articles
+from .passages import search_articles
+
+
+class _ReferenceGeneration:
+    """Minimal active-generation context for source-linked resource lookups."""
+
+    def __init__(self, request):
+        self.request = request
+        self.stamp = reference_index.source_stamp()
+        self.generation = reference_index.active_generation(self.stamp)
+        if not self.generation:
+            raise ProviderError("REFERENCE_INDEX_NOT_READY")
+
+    def validate(self):
+        if (reference_index.source_stamp() != self.stamp
+                or reference_index.active_generation(self.stamp) != self.generation):
+            raise ProviderError("REFERENCE_INDEX_STALE")
 
 KINDS = {"article": "مقاله", "guideline": "گایدلاین", "algorithm": "الگوریتم", "image": "تصویر", "table": "جدول"}
 DOCUMENT = re.compile(
@@ -140,7 +155,7 @@ def candidates(spec, request, check_cancelled, catalog):
         if items or kind == "article" or not hits:
             return items
         try:
-            reader = OutlineReader(request)
+            reader = _ReferenceGeneration(request)
         except ProviderError as exc:
             if exc.code != "REFERENCE_INDEX_NOT_READY":
                 raise
@@ -148,30 +163,29 @@ def candidates(spec, request, check_cancelled, catalog):
         return section_targets(kind, [hit["id"] for hit in hits[:12]], reader)
 
     marker = kind + (f" {spec['number']}" if spec["number"] else "")
-    reader = OutlineReader(request)
+    reader = _ReferenceGeneration(request)
     roots = [hit["id"] for hit in hits[:6]]
     rows = {row.source_id: row for row in ReferenceArticle.objects.filter(
         generation_id=reader.generation, source_id__in=roots)}
     passages = media.outline_media([rows[key] for key in roots if key in rows], [query], marker, spec["audience"],
                                    request=request, generation_id=reader.generation)
     # A graphic can live in an article whose title does not contain its medical subject.
-    if settings.AI_LAB_SEARCH_ENGINE == "hybrid":
-        from apps.ai_retrieval.retrieval import HybridRetriever
-        try:
-            retriever = HybridRetriever(request, check_cancelled=check_cancelled)
-        except ProviderError as exc:
-            if exc.code != "HYBRID_INDEX_NOT_READY":
-                raise
-        else:
-            check_cancelled()
-            indexed = media.search(retriever.generation, query, article_ids=roots, audience=spec["audience"],
-                                   kinds=media.requested_kinds(marker), limit=8, implicit=True)
-            seen = {media.identity(p.media[0]) for p in passages}
-            for p in indexed:
-                if (media.identity(p.media[0]) not in seen and permitted(request, p.article_id)
-                        and media.select_media(marker, [p])[0] and media.citation_valid(_citation(p))):
-                    passages.append(p)
-                    seen.add(media.identity(p.media[0]))
+    from apps.ai_retrieval.retrieval import HybridRetriever
+    try:
+        retriever = HybridRetriever(request, check_cancelled=check_cancelled)
+    except ProviderError as exc:
+        if exc.code != "HYBRID_INDEX_NOT_READY":
+            raise
+    else:
+        check_cancelled()
+        indexed = media.search(retriever.generation, query, article_ids=roots, audience=spec["audience"],
+                               kinds=media.requested_kinds(marker), limit=8, implicit=True)
+        seen = {media.identity(p.media[0]) for p in passages}
+        for p in indexed:
+            if (media.identity(p.media[0]) not in seen and permitted(request, p.article_id)
+                    and media.select_media(marker, [p])[0] and media.citation_valid(_citation(p))):
+                passages.append(p)
+                seen.add(media.identity(p.media[0]))
     reader.validate()
     items = [{**_citation(p, retrieved=True), "resource_kind": kind} for p in passages]
     if kind == "algorithm":

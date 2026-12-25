@@ -433,7 +433,7 @@ def _query(context):
 
 def prepared_sections(article, context, section_offset, passage_offset, audit):
     """Search within one authorized, fresh article, including sections after #60."""
-    from .retrieval import Passage
+    from .passages import Passage
 
     groups = list(article.sections.filter(retrieval_order__isnull=False).order_by("retrieval_order"))
     blocks = article.paragraphs.filter(retrieval_number__isnull=False)

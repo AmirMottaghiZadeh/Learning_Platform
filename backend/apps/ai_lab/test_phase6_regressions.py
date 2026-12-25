@@ -328,10 +328,7 @@ class Phase6RegressionTests(SimpleTestCase):
                 patch.object(agent, "chat") as verify:
             result = agent.answer_hybrid("درمان دیابت در بارداری چیست؟", [], None, retriever=retriever)
         verify.assert_not_called()
-        self.assertEqual(
-            result["parts"][0]["retrieval"]["verification"],
-            {"enabled": False, "checked": 0, "unsupported": 0, "dropped": 0},
-        )
+        self.assertNotIn("verification", result["parts"][0]["retrieval"])
 
     def test_answer_hybrid_wires_regimen_roles_and_semantic_queries_into_writer_payload(self):
         background = _passage(

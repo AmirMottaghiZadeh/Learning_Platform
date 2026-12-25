@@ -10,7 +10,7 @@ from django.test import SimpleTestCase
 
 from apps.ai_lab import phase_c
 from apps.ai_lab.management.commands.evaluate_smart_search import Command
-from apps.ai_lab.retrieval import Passage
+from apps.ai_lab.passages import Passage
 
 
 def _passage(identifier, article, text, heading, *, path=None, target=True, content_hash="a" * 64):

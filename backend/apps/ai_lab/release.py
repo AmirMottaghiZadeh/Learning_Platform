@@ -45,28 +45,26 @@ def runtime_profile():
         "response_model_aliases": response_model_aliases(),
         "reasoning_effort": effort.strip().lower(), "source_identity": stamp.identity,
         "source_revision": stamp.revision, "generation": str(reference_index.active_generation(stamp)),
-        "lexical": settings.AI_LAB_LEXICAL_ENABLED, "local_selection": settings.AI_LAB_LOCAL_SELECTION_ENABLED,
         "preprocessed_mode": settings.AI_LAB_PREPROCESSED_MODE, "cache": settings.AI_LAB_RESPONSE_CACHE_ENABLED,
         "http_pool": settings.AI_LAB_HTTP_POOL_ENABLED, "timeout": None,
-        "max_requests": settings.AI_LAB_OUTLINE_MAX_PROVIDER_REQUESTS, "capacity": settings.AI_LAB_MAX_CONCURRENT_JOBS, "pipeline": "outline-v1"}
-    profile["engine"] = settings.AI_LAB_SEARCH_ENGINE
-    if settings.AI_LAB_SEARCH_ENGINE == "hybrid":
-        from apps.ai_retrieval import embeddings
-        from apps.ai_retrieval.models import RetrievalHead
-        head = RetrievalHead.objects.filter(source_identity=stamp.identity).select_related("active").first()
-        profile.update(pipeline="hybrid-v1", hybrid_generation=str(head.active_id) if head else None,
-            semantic_ready=bool(head and head.active and head.active.embedding_ready),
-            local_lexical_pilot=settings.AI_LAB_LOCAL_LEXICAL_PILOT,
-            embedding_profile=embeddings.profile(), top_k=settings.AI_LAB_HYBRID_TOP_K,
-            candidates=settings.AI_LAB_HYBRID_CANDIDATES,
-            context_tokens=settings.AI_LAB_HYBRID_CONTEXT_TOKENS,
-            max_search_rounds=settings.AI_LAB_HYBRID_MAX_SEARCH_ROUNDS, executor=settings.AI_LAB_EXECUTOR,
-            regimen_enrichment=settings.AI_LAB_HYBRID_REGIMEN_ENRICHMENT,
-            evidence_focus=settings.AI_LAB_HYBRID_EVIDENCE_FOCUS,
-            evidence_max_passages=settings.AI_LAB_HYBRID_EVIDENCE_MAX_PASSAGES,
-            answer_drafts=settings.AI_LAB_STREAM_ANSWER_DRAFTS)
-        profile["tag_scoped_search"] = settings.AI_LAB_TAG_SCOPED_SEARCH
-        profile["initial_search_fallback"] = settings.AI_LAB_INITIAL_SEARCH_FALLBACK
+        "max_requests": settings.AI_LAB_MAX_PROVIDER_REQUESTS, "capacity": settings.AI_LAB_MAX_CONCURRENT_JOBS,
+        "engine": settings.AI_LAB_SEARCH_ENGINE, "pipeline": "hybrid-v1"}
+    from apps.ai_retrieval import embeddings
+    from apps.ai_retrieval.models import RetrievalHead
+    head = RetrievalHead.objects.filter(source_identity=stamp.identity).select_related("active").first()
+    profile.update(hybrid_generation=str(head.active_id) if head else None,
+        semantic_ready=bool(head and head.active and head.active.embedding_ready),
+        local_lexical_pilot=settings.AI_LAB_LOCAL_LEXICAL_PILOT,
+        embedding_profile=embeddings.profile(), top_k=settings.AI_LAB_HYBRID_TOP_K,
+        candidates=settings.AI_LAB_HYBRID_CANDIDATES,
+        context_tokens=settings.AI_LAB_HYBRID_CONTEXT_TOKENS,
+        max_search_rounds=settings.AI_LAB_HYBRID_MAX_SEARCH_ROUNDS, executor=settings.AI_LAB_EXECUTOR,
+        regimen_enrichment=settings.AI_LAB_HYBRID_REGIMEN_ENRICHMENT,
+        evidence_focus=settings.AI_LAB_HYBRID_EVIDENCE_FOCUS,
+        evidence_max_passages=settings.AI_LAB_HYBRID_EVIDENCE_MAX_PASSAGES,
+        answer_drafts=settings.AI_LAB_STREAM_ANSWER_DRAFTS,
+        tag_scoped_search=settings.AI_LAB_TAG_SCOPED_SEARCH,
+        initial_search_fallback=settings.AI_LAB_INITIAL_SEARCH_FALLBACK)
     return profile
 
 
@@ -148,22 +146,19 @@ def configuration_current(configuration, profile):
     for key in ["base_url", "reasoning_effort"]:
         if key in profile and str(configuration.get(key, "")).strip().rstrip("/") != str(profile[key]).strip().rstrip("/"):
             return False
-    if profile.get("engine") == "hybrid" and any(configuration.get(key) != profile.get(key)
-            for key in HYBRID_CONFIGURATION_KEYS):
+    if any(configuration.get(key) != profile.get(key) for key in HYBRID_CONFIGURATION_KEYS):
         return False
     if "pipeline_code_digest" in configuration:
-        from . import document, outline, http_transport, lexical, provider, retrieval, selection, services
-        modules = [services, provider, http_transport, response_cache, retrieval, document, reference_index, lexical,
-                   selection, evaluation, evaluation.telemetry, outline]
-        if profile.get("engine") == "hybrid":
-            from . import hybrid_agent, streaming, transport_pool
-            from apps.ai_retrieval import embeddings, chunking, vectors, indexing, evidence, retrieval as hybrid_retrieval
-            if (configuration.get("engine") != "hybrid" or configuration.get("hybrid_generation") != profile.get("hybrid_generation")
-                    or configuration.get("embedding_profile") != profile.get("embedding_profile")):
-                return False
-            modules += [hybrid_agent, streaming, transport_pool, embeddings, chunking, vectors, indexing, evidence, hybrid_retrieval]
-        current = evaluation.digest({(module.__name__ if profile.get("engine") == "hybrid" else Path(module.__file__).name):
-            Path(module.__file__).read_text() for module in modules})
+        from . import document, http_transport, lexical, provider, services
+        from . import hybrid_agent, streaming, transport_pool
+        from apps.ai_retrieval import embeddings, chunking, vectors, indexing, evidence, retrieval as hybrid_retrieval
+        modules = [services, provider, http_transport, response_cache, document, reference_index, lexical,
+                   evaluation, evaluation.telemetry, hybrid_agent, streaming, transport_pool,
+                   embeddings, chunking, vectors, indexing, evidence, hybrid_retrieval]
+        if (configuration.get("engine") != "hybrid" or configuration.get("hybrid_generation") != profile.get("hybrid_generation")
+                or configuration.get("embedding_profile") != profile.get("embedding_profile")):
+            return False
+        current = evaluation.digest({module.__name__: Path(module.__file__).read_text() for module in modules})
         return configuration["pipeline_code_digest"] == current
     return configuration.get("code_digest") == profile.get("code_digest")
 

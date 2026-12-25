@@ -23,7 +23,7 @@ from drf_spectacular.utils import extend_schema
 from apps.core.exceptions import PlatformAPIError
 from .access import allowed, require_search_plan
 from .provider import MODEL_ALIASES, ProviderError, configured_models
-from .retrieval import SOURCES
+from .passages import SOURCES
 from .services import answer
 from . import jobs, job_store
 from .models import SearchConversation, SearchRun
@@ -366,7 +366,7 @@ class LabStatusView(APIView):
                     "engine":profile.get("engine"),"semantic_ready":profile.get("semantic_ready"),
                     "local_lexical_pilot":profile.get("local_lexical_pilot",False),
                     "capacity": settings.AI_LAB_MAX_CONCURRENT_JOBS,
-                    "max_provider_requests": settings.AI_LAB_OUTLINE_MAX_PROVIDER_REQUESTS,
+                    "max_provider_requests": settings.AI_LAB_MAX_PROVIDER_REQUESTS,
                     "job_cache_backend": settings.CACHES["throttle"]["BACKEND"],
                     "answer_cache_backend": settings.CACHES["ai_lab"]["BACKEND"]}
             except Exception:
@@ -401,77 +401,11 @@ class AskView(APIView):
         require_search_plan(request.user)
         serializer = AskSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        from apps.ai_wallet.services import billing_enabled
-        if settings.AI_LAB_SEARCH_ENGINE=="hybrid" or billing_enabled():
-            from .runner import submit
-            try:
-                return submit(request,serializer.validated_data)
-            except ProviderError as exc:
-                raise PlatformAPIError("زیرساخت جست‌وجو در دسترس نیست.",code=exc.code,status_code=503) from None
-        cache, job_id = caches["throttle"], str(uuid4())
-        user_lock = f"ai-lab:user:{request.user.pk}"
-        now = time.time()
-        cache.set(f"ai-lab:job:{job_id}", {"user_id": request.user.pk, "status": "running", "stage": "starting",
-            "revision": 0, "findings": [], "findings_limited": False, "workflow": [], "stages_seen": ["starting"],
-            "pipeline": "outline-v1", "slot": None, "created_at": now, "heartbeat_at": now, "question": serializer.validated_data["question"],
-            "model": serializer.validated_data["model"], "sources": serializer.validated_data["sources"]}, TTL)
-        previous = jobs.active(request.user.pk)
-        if previous or not cache.add(user_lock, job_id, jobs.LEASE):
-            cache.delete(f"ai-lab:job:{job_id}")
-            raise PlatformAPIError("جست‌وجوی قبلی هنوز در حال اجراست.", code="AI_LAB_BUSY", status_code=429,
-                                   details={"job_id": previous["job_id"]} if previous else {})
-        slot = run = None
+        from .runner import submit
         try:
-            for n in range(max(1, min(settings.AI_LAB_MAX_CONCURRENT_SLOTS, settings.AI_LAB_MAX_CONCURRENT_JOBS))):
-                candidate = f"ai-lab:slot:{n}"
-                persisted = SearchRun.objects.filter(slot=candidate, status__in=["admitting", "queued", "running"]).first()
-                if persisted:
-                    live = jobs.read(str(persisted.pk), persisted.owner_id)
-                    if live and live.get("status") == "running":
-                        continue
-                owner = cache.get(candidate)
-                if owner:
-                    record = cache.get(f"ai-lab:job:{owner}")
-                    if record:
-                        record = jobs.read(owner, record["user_id"])
-                    if not record or record.get("status") != "running":
-                        if cache.get(candidate) == owner:
-                            cache.delete(candidate)
-                if cache.add(candidate, job_id, jobs.LEASE):
-                    slot = candidate
-                    break
-            if slot is None:
-                raise PlatformAPIError("ظرفیت جست‌وجوی هم‌زمان پر است؛ کمی بعد تلاش کنید.", code="AI_LAB_BUSY", status_code=429)
-            from django.utils import timezone
-            quota = f"ai-lab:budget:{request.user.pk}:{timezone.now():%Y%m%d%H}"
-            cache.add(quota, 0, 3700)
-            if cache.incr(quota) > settings.AI_LAB_HOURLY_LIMIT:
-                raise PlatformAPIError("سقف جست‌وجوی ساعتی پر شده است.", code="AI_LAB_LIMIT", status_code=429)
-            payload = serializer.validated_data
-            try:
-                with transaction.atomic():
-                    from .runner import resolve_conversation
-                    digest = job_store.digest(payload)
-                    conversation = resolve_conversation(request, payload)
-                    run = SearchRun.objects.create(pk=job_id, owner=request.user, client_id=job_id, conversation=conversation,
-                        status="running", slot=slot, started_at=timezone.now(), heartbeat_at=timezone.now(),
-                        payload_digest=digest, encrypted_payload=job_store.encode({**payload, "_pipeline": "outline-v1"}))
-                    SearchConversation.objects.filter(pk=conversation.pk).update(updated_at=run.created_at)
-            except IntegrityError:
-                raise PlatformAPIError("جست‌وجوی دیگری در حال پذیرش است.", code="AI_LAB_BUSY", status_code=429) from None
-            record = cache.get(f"ai-lab:job:{job_id}")
-            cache.set(f"ai-lab:job:{job_id}", {**record, "history_saved": True}, TTL)
-            _executor.submit(_run, job_id, request.user, payload, slot)
-        except Exception:
-            if run is not None:
-                SearchRun.objects.filter(pk=job_id, status="running").update(status="failed", finished_at=timezone.now(),
-                    encrypted_result=job_store.encode({"status": "failed", "error": {"code": "SEARCH_ADMISSION_FAILED"}}))
-            cache.delete(f"ai-lab:job:{job_id}")
-            jobs.release(job_id, request.user.pk, slot)
-            raise
-        response = Response({"job_id": job_id, "conversation_id": str(conversation.pk)}, status=202)
-        response["Cache-Control"] = "private, no-store"
-        return response
+            return submit(request, serializer.validated_data)
+        except ProviderError as exc:
+            raise PlatformAPIError("زیرساخت جست‌وجو در دسترس نیست.", code=exc.code, status_code=503) from None
 
 
 class ResultView(APIView):

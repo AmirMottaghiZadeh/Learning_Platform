@@ -1396,9 +1396,7 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
             except Exception:
                 logger.warning("dose_repair_failed query=%s", original, exc_info=True)
                 repair_audit["succeeded"] = False
-        # No post-stream verification/correction pass: the streamed answer is final.
         kept=claims
-        verification={"enabled":False,"checked":0,"unsupported":0,"dropped":0}
         check_cancelled()
         retriever.validate(fresh=True)
         used=list(dict.fromkeys(identifier for claim in kept for identifier in claim["source_ids"]))
@@ -1432,7 +1430,7 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                 "selected_articles":len({p.article_id for p in evidence.values()}),
                 "early_stopped":True,
                 "stop_reason":"writer_answer" if cited_kept else "evidence_exhausted",
-                "missing_facets":missing,"verification":verification,
+                "missing_facets":missing,
                 "quote_grounding": {
                     "enabled": bool(getattr(settings, "AI_LAB_QUOTE_GROUNDING", False)),
                     **quote_stats,

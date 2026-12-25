@@ -6,7 +6,7 @@ import uuid
 from django.test import SimpleTestCase, override_settings
 
 from apps.ai_lab import hybrid_agent as agent, question_profile as profiles
-from apps.ai_lab.retrieval import Passage
+from apps.ai_lab.passages import Passage
 from apps.ai_lab.test_hybrid_agent import reference, tool
 from apps.ai_retrieval import fast_retrieval, reranker
 

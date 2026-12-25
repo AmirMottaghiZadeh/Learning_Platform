@@ -11,15 +11,11 @@ DEBUG = False
 if AI_LAB_LOCAL_LEXICAL_PILOT:
     raise ImproperlyConfigured("Lexical pilot mode cannot run with production settings.")
 
-# The tag-scoped hybrid pipeline is the only production search path. The
-# legacy outline engine and the free agent loop stay in the tree for local
-# work, evaluation and a deliberate rollback, but a deploy must opt in to
-# them explicitly instead of falling back through a missing variable.
-if AI_LAB_ENABLED and (AI_LAB_SEARCH_ENGINE != "hybrid" or not AI_LAB_TAG_SCOPED_SEARCH) \
-        and not config("AI_LAB_ALLOW_LEGACY_PIPELINE", default=False, cast=bool):
+# The tag-scoped hybrid pipeline is the only production search path.
+if AI_LAB_ENABLED and (AI_LAB_SEARCH_ENGINE != "hybrid" or not AI_LAB_TAG_SCOPED_SEARCH):
     raise ImproperlyConfigured(
         "Production search requires the hybrid tag-scoped pipeline; "
-        "set AI_LAB_ALLOW_LEGACY_PIPELINE=True only for a deliberate rollback.")
+        "set AI_LAB_SEARCH_ENGINE=hybrid and AI_LAB_TAG_SCOPED_SEARCH=True.")
 
 # Plan features and quotas must be enforced in the deployed application. The
 # console can still override this value explicitly through BillingSettings.

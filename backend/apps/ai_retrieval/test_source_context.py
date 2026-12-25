@@ -11,7 +11,7 @@ from django.test import SimpleTestCase, TestCase, override_settings
 from apps.ai_lab import hybrid_agent, test_reference_index as fixtures
 from apps.ai_lab.models import ReferenceArticle, ReferenceParagraph, ReferenceSection
 from apps.ai_lab.provider import ProviderError
-from apps.ai_lab.retrieval import Passage
+from apps.ai_lab.passages import Passage
 from apps.uptodate.search_extraction import extract_article
 from . import source_links, source_context, media
 from .evidence import retain_with_context

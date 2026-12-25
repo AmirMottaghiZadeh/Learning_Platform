@@ -19,14 +19,14 @@ from rest_framework.test import APIClient
 from apps.core.exceptions import PlatformAPIError
 from apps.uptodate import services as utd
 from apps.uptodate.tests import _make_snapshot, _add_concept_snapshot
-from . import job_store, jobs, provider, retrieval, services, telemetry, views, warmup, workflow
+from . import job_store, jobs, passages, provider, services, telemetry, views, warmup, workflow
 from .models import SearchRun
 
 QUOTE = "This is an original reference passage describing the population and intervention with its qualifications."
 
 
 def passage(n=1):
-    return retrieval.Passage(f"P{n}", "10", "Reference title", "Treatment", QUOTE,
+    return passages.Passage(f"P{n}", "10", "Reference title", "Treatment", QUOTE,
         {"screen": "uptodateArticle", "params": {"id": "10", "searchAnchor": "utd-" + "a" * 32,
          "searchContentHash": "b" * 64}}, "b" * 64)
 
@@ -305,38 +305,18 @@ class ProviderTests(SimpleTestCase):
         self.assertNotIn("reasoning_effort", json.loads(response.open.call_args.args[0].data))
 
 
-@override_settings(AI_LAB_LOCAL_SELECTION_ENABLED=False)
 class GroundingTests(SimpleTestCase):
     def setUp(self):
         network = patch.object(provider, "build_opener", side_effect=AssertionError("Unexpected live provider call"))
         network.start()
         self.addCleanup(network.stop)
 
-    def section(self, article_id="10", count=1):
-        paragraphs = [retrieval.Passage(f"P{n}", article_id, f"Article {article_id}", "Treatment", QUOTE,
-            {"screen": "uptodateArticle", "params": {"id": article_id}}, "b" * 64) for n in range(1, count + 1)]
-        return {"id": "T1", "article_id": article_id, "title": f"Article {article_id}", "heading": "Treatment",
-                "preview": QUOTE, "passages": paragraphs}
-
-    def item(self, identifier="P1"):
-        return {"source_id": identifier, "summary_fa": "توضیح فارسی مطابق متن اصلی منبع"}
-
-    def decision(self, supported=("P1",), sufficient=True, answer=("P1",)):
-        return {"supported": list(supported), "sufficient": sufficient, "answer_source_ids": list(answer)}
-
-
-    def test_unknown_id_modified_quote_or_non_persian_summary_is_removed(self):
-        good = self.item()
-        self.assertEqual(services._validated_items([good], [passage()])[0]["quote"], QUOTE)
-        for invalid in [{"source_id": "unknown"}, {"source_id": []}, {"quote": "invented"}, {"summary_fa": "English only"}]:
-            self.assertEqual(services._validated_items([{**good, **invalid}], [passage()]), [])
-
-    @patch.object(services, "chat")
-    def test_retired_models_and_other_sources_never_make_provider_calls(self, chat):
+    @patch("apps.ai_lab.hybrid_agent.answer_hybrid")
+    def test_retired_models_and_other_sources_never_make_provider_calls(self, answer):
         for model, sources in [("jev", ["uptodate"]), ("glm", ["uptodate"]), ("gemma", ["uptodate"]), ("deepseek", ["uptodate"]), ("luna", ["medscape"])]:
             with self.assertRaises(provider.ProviderError):
                 services.answer("سؤال", model, sources, [], None)
-        chat.assert_not_called()
+        answer.assert_not_called()
 
 
 
@@ -344,21 +324,6 @@ class GroundingTests(SimpleTestCase):
 
 
 
-
-
-    @patch.object(services, "chat")
-    def test_unknown_citation_cannot_complete_the_outline_answer(self, chat):
-        chat.return_value = ({"complete": True, "items": [{**self.item(), "source_id": "P999"}]}, {})
-        self.assertEqual(services._explain_batch("luna", "درمان", [passage()], [], lambda _: None), ([], []))
-        chat.assert_called_once()
-
-    @patch.object(services, "chat")
-    def test_cited_writer_summary_is_published_without_review(self, chat):
-        chat.return_value = ({"complete": True, "items": [self.item()]}, {})
-        items, ids = services._explain_batch("luna", "درمان", [passage()], [], lambda _: None)
-        self.assertEqual(ids, ["P1"])
-        self.assertEqual(items[0]["summary_fa"], self.item()["summary_fa"])
-        chat.assert_called_once()
 
 
 
@@ -413,74 +378,26 @@ class WarmupTests(SimpleTestCase):
         opener.assert_not_called()
 
 
-@override_settings(AI_LAB_PREPROCESSED_MODE="off")
 class CanonicalSearchTests(SimpleTestCase):
-    def test_drug_priority_is_stable_and_pediatric_questions_keep_pediatric_information_first(self):
-        articles = [{"id": "general", "title": "Depression in adults"},
-            {"id": "patient", "title": "Aripiprazole: Patient drug information"},
-            {"id": "pediatric", "title": "Aripiprazole: Pediatric drug information"},
-            {"id": "drug", "title": "Aripiprazole: Drug information"}]
-        self.assertEqual([row["id"] for row in retrieval.prioritize_topics(articles, "drug")], ["drug", "patient", "general", "pediatric"])
-        self.assertEqual(retrieval.prioritize_topics(articles, "drug", "pediatric")[0]["id"], "pediatric")
-        self.assertIs(retrieval.prioritize_topics(articles, "topic"), articles)
-
-    @patch.object(retrieval, "require_feature")
-    @patch.object(retrieval.utd, "get_topic")
-    def test_formulation_directory_uses_only_source_drug_links_and_never_executes_onclick(self, topic, access):
-        topic.return_value = {"title": "Aripiprazole formulations: Drug information", "body_html": '''
-          <div id="formulinkBodyPlaceholder"></div><ul>
-          <li><a class="drug drug_general" data-topicid="8786" onclick="untrusted()">Aripiprazole (Abilify)</a></li>
-          <li><a class="drug" data-topicid="8786">Duplicate</a></li>
-          <li><a class="drug" data-topicid="112290">Self</a></li>
-          <li><a class="drug" data-topicid="https://invalid.test">External</a></li>
-          <li><a href="https://invalid.test">Other link</a></li></ul>'''}
-        audit = {}
-        self.assertEqual(retrieval.read_sections(["112290"], None, audit), [])
-        self.assertEqual(audit["related_topics"], [{"id": "8786", "title": "Aripiprazole (Abilify)"}])
-        access.assert_called_once_with(None, "uptodate", item="112290", consume=True)
-        topic.assert_called_once_with("112290")
-
-    @patch.object(retrieval, "require_feature")
-    @patch.object(retrieval.utd, "get_topic")
-    def test_full_drug_monograph_with_same_placeholder_is_read_instead_of_following_all_its_links(self, topic, access):
-        topic.return_value = {"title": "Aripiprazole: Drug information", "body_html": '''
-            <div id="formulinkBodyPlaceholder"></div>
-            <ul><li><a class="drug" data-topicid="10978">Other drug information</a></li></ul>
-            <div id="F100"><h2>Adverse Reactions</h2><p>''' + QUOTE + '''</p></div>'''}
-        audit = {}
-        sections = retrieval.read_sections(["8786"], None, audit)
-        self.assertTrue(sections)
-        self.assertNotIn("related_topics", audit)
-        self.assertTrue(any(p.text == QUOTE for section in sections for p in section["passages"]))
-
-    @patch.object(retrieval, "require_feature")
-    @patch.object(retrieval.utd, "is_available", return_value=True)
-    @patch.object(retrieval.utd, "search_page")
+    @patch.object(passages, "require_feature")
+    @patch.object(passages.utd, "is_available", return_value=True)
+    @patch.object(passages.utd, "search_page")
     def test_normal_search_query_rank_and_tag_only_results_are_preserved(self, search, available, access):
         search.return_value = {"total": 2, "terms": ["alias"], "corrected": "", "results": [
             {"id": "tag-only", "title": "Title without query words", "sections": ["Pediatrics"]},
             {"id": "direct", "title": "Alias treatment", "sections": ["Medicine"]}]}
         audit = {}
-        result = retrieval.search_articles(["alias treatment"], None, audit)
+        result = passages.search_articles(["alias treatment"], None, audit)
         search.assert_called_once_with("alias treatment", limit=30, offset=0, section="")
         self.assertEqual([row["id"] for row in result], ["tag-only", "direct"])
         self.assertEqual(audit["search_engine"], "uptodate.search_page")
 
-    @patch.object(retrieval, "require_feature", side_effect=PlatformAPIError("Denied", status_code=402))
-    @patch.object(retrieval.utd, "search_page")
+    @patch.object(passages, "require_feature", side_effect=PlatformAPIError("Denied", status_code=402))
+    @patch.object(passages.utd, "search_page")
     def test_denied_source_is_not_read(self, search, access):
         with self.assertRaises(PlatformAPIError):
-            retrieval.search_articles(["enuresis"], None, {})
+            passages.search_articles(["enuresis"], None, {})
         search.assert_not_called()
-
-    def test_paragraph_budget_covers_every_selected_section_before_extra_paragraphs(self):
-        sections = [{"id": "T1", "passages": [passage(n) for n in range(1, 60)]},
-                    {"id": "T2", "passages": [passage(99)]}]
-        audit = {}
-        result = retrieval.selected_passages(sections, ["T1", "T2"], audit)
-        self.assertEqual(result[1].id, "P99")
-        self.assertEqual(len(result), 48)
-        self.assertTrue(audit["limited"])
 
 
 class TaggedSourceIntegrationTests(TestCase):
@@ -499,23 +416,13 @@ class TaggedSourceIntegrationTests(TestCase):
         utd.close_all()
         self.user = get_user_model().objects.create_superuser("tagged-lab-admin")
 
-    def test_tag_only_result_matches_normal_app_and_direct_paragraph_endpoint(self):
+    def test_tag_only_result_matches_normal_app_search(self):
         normal = utd.search_page("reference alias", limit=30)
         audit = {}
-        result = retrieval.search_articles(["reference alias"], SimpleNamespace(user=self.user), audit)
+        result = passages.search_articles(["reference alias"], SimpleNamespace(user=self.user), audit)
         self.assertEqual([row["id"] for row in result], [row["id"] for row in normal["results"]])
         self.assertEqual(result[0]["id"], "140619")
         self.assertNotIn("alias", result[0]["title"].lower())
-        sections = retrieval.read_sections([result[0]["id"]], SimpleNamespace(user=self.user), audit)
-        p = sections[0]["passages"][0]
-        params = p.target["params"]
-        client = APIClient()
-        client.force_authenticate(self.user)
-        response = client.get(f"/api/v1/uptodate/topics/{params['id']}/", {
-            "search_content_hash": params["searchContentHash"], "search_anchor": params["searchAnchor"]})
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.data["search_anchor_status"], "matched")
-        self.assertIn(params["searchAnchor"], response.data["body_html"])
 
 
 @override_settings(AI_LAB_ENABLED=True, AI_LAB_USER_IDS=set(), AI_LAB_MODEL="gpt-6-luna",
@@ -553,11 +460,12 @@ class ApiTests(TestCase):
         active = self.client.get("/api/v1/ai-lab/active/").data["active_job"]
         self.assertEqual(active["model"], "luna")
 
-    @override_settings(AI_LAB_MODEL="configured-model", AI_LAB_SEARCH_ENGINE="outline",
+    @override_settings(AI_LAB_MODEL="configured-model", AI_LAB_SEARCH_ENGINE="hybrid",
                        BILLING_ENFORCEMENT_ENABLED=False)
     @patch("apps.ai_wallet.services.billing_enabled", return_value=False)
+    @patch("apps.ai_wallet.services.start_search", return_value=None)
     @patch.object(views._executor, "submit")
-    def test_configured_upstream_model_does_not_require_a_new_frontend_alias(self, submit, billing):
+    def test_configured_upstream_model_does_not_require_a_new_frontend_alias(self, submit, start_search, billing):
         self.assertEqual(self.client.get("/api/v1/ai-lab/status/").data["models"], {"luna": "configured-model"})
         response = self.client.post("/api/v1/ai-lab/ask/", self.payload, format="json")
         self.assertEqual(response.status_code, 202)
@@ -798,7 +706,7 @@ class ApiTests(TestCase):
             SearchRun.objects.filter(pk=response.data["job_id"]).update(status="failed")
 
     @patch.object(views._executor, "submit")
-    def test_live_outline_job_is_not_cut_off_by_total_age(self, submit):
+    def test_live_hybrid_job_is_not_cut_off_by_total_age(self, submit):
         response = self.client.post("/api/v1/ai-lab/ask/", self.payload, format="json")
         job_id = response.data["job_id"]
         # The worker is mocked, so the run stays queued; this test is about

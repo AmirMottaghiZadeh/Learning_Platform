@@ -68,11 +68,11 @@ def read(job_id, user_id, *, verify_sql=True):
         heartbeat, created = record.get("heartbeat_at"), record.get("created_at")
         expired = not heartbeat or now - heartbeat > STALE_AFTER
         if (not created or expired
-                or (record.get("pipeline") not in {"outline-v1","hybrid-v1"} and now - created > min(MAX_AGE, settings.AI_LAB_TOTAL_TIMEOUT_SECONDS + 5))
+                or (record.get("pipeline") != "hybrid-v1" and now - created > min(MAX_AGE, settings.AI_LAB_TOTAL_TIMEOUT_SECONDS + 5))
                 or record.get("model") not in MODEL_ALIASES or record.get("sources") != ["uptodate"]):
             record = {**record, "status": "failed", "error": {"code": "EXPERIMENT_EXPIRED"}}
             cache.set(key, record, TTL)
-            if record.get("pipeline") in {"hybrid-v1", "outline-v1"}:
+            if record.get("pipeline") == "hybrid-v1":
                 from .models import SearchRun
                 from .job_store import encode
                 from django.utils import timezone

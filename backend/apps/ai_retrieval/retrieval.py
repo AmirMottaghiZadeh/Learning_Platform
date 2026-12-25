@@ -28,7 +28,7 @@ from apps.core.exceptions import PlatformAPIError
 from apps.ai_lab import lexical, monographs, question_profile as profiles, reference_index, telemetry
 from apps.ai_lab.models import ReferenceArticle, ReferenceParagraph, ReferenceSection
 from apps.ai_lab.provider import ProviderError
-from apps.ai_lab.retrieval import Passage
+from apps.ai_lab.passages import Passage
 from apps.uptodate import services as uptodate
 from apps.uptodate.search_catalog import SearchCatalog, normalize
 from . import embeddings, evidence, hierarchy, indexing, monograph_facts, regimens, vectors

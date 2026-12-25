@@ -19,7 +19,7 @@ class FeedbackTests(TestCase):
         self.other=get_user_model().objects.create_superuser('feedback-other','other@example.test','fixture')
         self.client=APIClient();self.client.force_authenticate(self.user)
         self.job=uuid4();self.url=f'/api/v1/ai-lab/results/{self.job}/feedback/'
-        self.result={'parts':[{'intent':'drug_therapy','items':[],'status':'partial'}], 'pipeline':'uptodate-outline-v1'}
+        self.result={'parts':[{'intent':'drug_therapy','items':[],'status':'partial'}], 'pipeline':'uptodate-hybrid-v1'}
         self.assertTrue(services.save_answer(self.job,self.user,'پرسش اصلی',self.result))
 
     def test_real_storage_is_in_separate_database_and_not_default_schema(self):

@@ -65,7 +65,7 @@ class ReplyShapeTests(SimpleTestCase):
         self.assertEqual("".join(deltas), message["content"])
 
     def test_answer_hybrid_completes_under_fake_provider_with_tools_present(self):
-        from apps.ai_lab.retrieval import Passage
+        from apps.ai_lab.passages import Passage
         p = Passage(
             "P1", "10", "Reference", "Treatment",
             "We recommend Fixturemed in adults.",

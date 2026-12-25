@@ -2,6 +2,7 @@ from copy import deepcopy
 from io import StringIO
 import json
 from pathlib import Path
+from types import SimpleNamespace
 import sqlite3
 import tempfile
 from unittest.mock import patch
@@ -163,7 +164,7 @@ class EvaluationTests(TestCase):
         self.assertEqual(data["bindings"][0]["sources"], self.bindings)
         opener.assert_not_called()
 
-    @override_settings(AI_LAB_SEARCH_ENGINE="outline")
+    @override_settings(AI_LAB_SEARCH_ENGINE="hybrid")
     def test_run_command_keeps_environment_and_produces_comparable_private_report(self):
         target = self.directory / "baseline.json"
         def answer(*args, trace, **kwargs):
@@ -171,7 +172,10 @@ class EvaluationTests(TestCase):
             trace.mark("first_citation_ms")
             trace.finish("complete", answer_complete=True)
             return self.result
-        with patch.object(services, "answer", side_effect=answer), patch.object(provider, "credentials", return_value={"luna": "test-credential"}):
+        with patch.object(services, "answer", side_effect=answer), \
+                patch.object(provider, "credentials", return_value={"luna": "test-credential"}), \
+                patch("apps.ai_retrieval.retrieval.HybridRetriever",
+                      return_value=SimpleNamespace(generation=SimpleNamespace(pk="hybrid-gen", embedding_ready=False))):
             call_command("evaluate_reference_search", mode="run", dataset=str(self.dataset_path),
                          output=str(target), stdout=StringIO())
         report = json.loads(target.read_text())

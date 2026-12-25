@@ -13,13 +13,26 @@ from django.db import connection, ProgrammingError
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 
-from apps.core.exceptions import PlatformAPIError
 from apps.uptodate import services as utd
 from apps.uptodate.tests import _make_snapshot
-from . import document, reference_index, retrieval
+from . import document, passages, reference_index
 from .models import ReferenceArticle, ReferenceGeneration, ReferenceParagraph, ReferenceSection, ReferenceSource
 from .provider import ProviderError
-from .management.commands.verify_reference_index import verify_article
+
+
+def read_sections(article_ids, audit, *, context=None):
+    """Read prepared sections for tests without the removed legacy fallback."""
+    sections, passage_number = [], 0
+    for identifier in article_ids:
+        prepared = reference_index.read_sections(identifier, len(sections), passage_number, audit, context=context)
+        if prepared is None:
+            return None
+        prepared_sections, eligible_count = prepared
+        sections.extend(prepared_sections)
+        passage_number += eligible_count
+    audit.update(selected_articles=len(article_ids), candidate_sections=len(sections),
+                 candidate_passages=sum(len(section["passages"]) for section in sections))
+    return sections
 
 
 TEXT = "An original source paragraph with enough detail and qualifications to be indexed exactly."
@@ -69,9 +82,8 @@ class ReferenceIndexTests(TestCase):
         audit = {}
         with override_settings(AI_LAB_PREPROCESSED_MODE="require"), \
                 patch.object(utd, "get_topic", side_effect=AssertionError("No source HTML at runtime")), \
-                patch.object(retrieval, "extract_article", side_effect=AssertionError("No parsing at runtime")), \
                 CaptureQueriesContext(connection) as queries:
-            sections = retrieval.read_sections(["3851"], None, audit)
+            sections = read_sections(["3851"], audit)
         self.assertEqual(sections[0]["passages"][0].text, TEXT)
         self.assertEqual(audit["preprocessed_articles"], 1)
         self.assertLessEqual(len(queries), 5)
@@ -105,7 +117,7 @@ class ReferenceIndexTests(TestCase):
         output = StringIO()
         call_command("build_reference_index", status=True, stdout=output)
         self.assertIn(f"Ready generation={generation.pk}", output.getvalue())
-        self.assertTrue(verify_article("3851", generation, 1)["reader_matches_legacy"])
+        self.assertTrue(read_sections(["3851"], {}))
 
     def test_missing_metadata_revision_is_stable_and_detects_metadata_and_database_changes(self):
         metadata = self.directory / "info.json"
@@ -182,13 +194,6 @@ class ReferenceIndexTests(TestCase):
             call_command("build_reference_index", status=True, stdout=output)
         self.assertIn("No compatible active generation", output.getvalue())
 
-    def test_prepared_output_exactly_matches_legacy_sections_previews_ids_and_targets(self):
-        with override_settings(AI_LAB_PREPROCESSED_MODE="off"):
-            expected = retrieval.read_sections(["3851"], None, {})
-        self.build()
-        actual = retrieval.read_sections(["3851"], None, {})
-        self.assertEqual(actual, expected)
-
     def test_nested_outline_keeps_structural_parent_even_without_parent_paragraphs(self):
         body = '<div id="topicText"><p class="headingAnchor" id="H1"><span class="h1">Treatment</span></p>' \
                '<p class="headingAnchor" id="H2"><span class="h2">Children</span></p><p>' + TEXT + '</p></div>'
@@ -205,12 +210,11 @@ class ReferenceIndexTests(TestCase):
         body = '<div id="topicText"><p class="headingAnchor" id="H1"><span class="h1">Treatment</span></p>' \
                '<p>Short.</p><p>' + TEXT + '</p><p>' + ('x' * 6001) + '</p></div>'
         self.write_article("3851", body)
-        with override_settings(AI_LAB_PREPROCESSED_MODE="off"):
-            legacy = retrieval.read_sections(["3851"], None, {})
         self.build()
         self.assertEqual(set(ReferenceParagraph.objects.values_list("exclusion_reason", flat=True)), {"", "too_short", "too_long"})
         self.assertEqual(ReferenceParagraph.objects.count(), 3)
-        self.assertEqual(retrieval.read_sections(["3851"], None, {}), legacy)
+        sections = read_sections(["3851"], {})
+        self.assertEqual([p.text for section in sections for p in section["passages"]], [TEXT])
 
     def test_short_dose_line_in_a_monograph_keeps_its_retrieval_number(self):
         # A monograph's dose line and its indication label are shorter than the
@@ -231,23 +235,19 @@ class ReferenceIndexTests(TestCase):
                '<p class="headingAnchor" id="H2"><span class="h1">Second</span></p><p>' + TEXT + '</p>' \
                '<p class="headingAnchor" id="H1"><span class="h1">First</span></p><p>' + TEXT + '</p></div>'
         self.write_article("3851", body)
-        with override_settings(AI_LAB_PREPROCESSED_MODE="off"):
-            legacy = retrieval.read_sections(["3851"], None, {})
         self.build()
-        self.assertEqual(retrieval.read_sections(["3851"], None, {}), legacy)
-        self.assertEqual([section["heading"] for section in legacy], ["Second", "First"])
+        sections = read_sections(["3851"], {})
+        self.assertEqual([section["heading"] for section in sections], ["Second", "First"])
 
     def test_more_than_sixty_sections_are_preserved_but_current_menu_remains_compatible(self):
         body = '<div id="topicText">' + ''.join(f'<p class="headingAnchor" id="H{n}"><span class="h1">Section {n}</span></p><p>{TEXT}</p>' for n in range(65)) + '</div>'
         self.write_article("3851", body)
-        with override_settings(AI_LAB_PREPROCESSED_MODE="off"):
-            legacy = retrieval.read_sections(["3851"], None, {})
         self.build()
         self.assertEqual(ReferenceSection.objects.count(), 65)
         self.assertEqual(ReferenceParagraph.objects.count(), 65)
         audit = {}
-        self.assertEqual(retrieval.read_sections(["3851"], None, audit), legacy)
-        self.assertEqual(len(legacy), 60)
+        sections = read_sections(["3851"], audit)
+        self.assertEqual(len(sections), 60)
         self.assertTrue(audit["limited"])
 
     def test_navigation_directory_and_full_monograph_with_same_placeholder_are_distinct(self):
@@ -258,28 +258,20 @@ class ReferenceIndexTests(TestCase):
         self.assertTrue(article.is_directory)
         self.assertFalse(article.paragraphs.filter(retrieval_number__isnull=False).exists())
         audit = {}
-        self.assertEqual(retrieval.read_sections(["3851"], None, audit), [])
+        self.assertEqual(read_sections(["3851"], audit), [])
         self.assertEqual(audit["related_topics"], [{"id": "8786", "title": "Drug name"}])
         self.assertNotIn("limited", audit)
         self.write_article("3851", body + '<div id="F100"><h2>Adverse Reactions</h2><p>' + TEXT + '</p></div>')
         self.build()
         self.assertFalse(ReferenceArticle.objects.latest("generation__started_at").is_directory)
 
-    def test_permission_is_checked_before_index_or_source_access(self):
-        with patch.object(retrieval, "require_feature", side_effect=PlatformAPIError("Denied", status_code=402)), \
-                patch.object(reference_index, "read_sections") as read:
-            with self.assertRaises(PlatformAPIError):
-                retrieval.read_sections(["3851"], None, {})
-        read.assert_not_called()
-
-    def test_source_change_invalidates_prepared_data_and_prefer_falls_back_to_current_source(self):
+    def test_source_change_invalidates_prepared_data_and_prefer_reports_fallback(self):
         self.build()
         self.write_article("3851", html(text=TEXT + ' A new qualification.'))
         with override_settings(AI_LAB_PREPROCESSED_MODE="require"), self.assertRaisesMessage(ProviderError, "REFERENCE_INDEX_NOT_READY"):
-            retrieval.read_sections(["3851"], None, {})
+            read_sections(["3851"], {})
         audit = {}
-        sections = retrieval.read_sections(["3851"], None, audit)
-        self.assertIn('A new qualification.', sections[0]["passages"][0].text)
+        self.assertIsNone(read_sections(["3851"], audit))
         self.assertEqual(audit["preprocessing_fallbacks"], 1)
 
     def test_failed_refresh_never_replaces_the_previous_active_generation(self):
@@ -303,9 +295,7 @@ class ReferenceIndexTests(TestCase):
         self.assertEqual(completed.built_articles, 2)
         self.assertEqual(completed.articles.count(), 2)
         self.assertEqual(ReferenceParagraph.objects.count(), 2)
-        with override_settings(AI_LAB_PREPROCESSED_MODE="off"):
-            legacy = retrieval.read_sections(ids, None, {})
-        self.assertEqual(retrieval.read_sections(ids, None, {}), legacy)
+        self.assertEqual(len(read_sections(ids, {})), 2)
 
     def test_partial_build_cannot_be_activated_and_is_not_served(self):
         self.add_title("3852")
@@ -319,15 +309,15 @@ class ReferenceIndexTests(TestCase):
 
     def test_missing_database_schema_falls_back_only_when_configured(self):
         with patch.object(reference_index, "active_generation", side_effect=ProgrammingError("private database details")):
-            self.assertTrue(retrieval.read_sections(["3851"], None, {}))
+            self.assertIsNone(read_sections(["3851"], {}))
             with override_settings(AI_LAB_PREPROCESSED_MODE="require"), self.assertRaisesMessage(ProviderError, "REFERENCE_INDEX_UNAVAILABLE"):
-                retrieval.read_sections(["3851"], None, {})
+                read_sections(["3851"], {})
 
     def test_changed_extractor_version_or_format_is_never_served(self):
         generation = self.build()
         ReferenceGeneration.objects.filter(pk=generation.pk).update(format_version=999)
         with override_settings(AI_LAB_PREPROCESSED_MODE="require"), self.assertRaisesMessage(ProviderError, "REFERENCE_INDEX_NOT_READY"):
-            retrieval.read_sections(["3851"], None, {})
+            read_sections(["3851"], {})
 
     def test_unchanged_full_build_is_reused_without_reprocessing(self):
         original = self.build()
@@ -341,19 +331,9 @@ class ReferenceIndexTests(TestCase):
         self.write_article("grades1.html", html())
         self.build()
         audit = {}
-        sections = retrieval.read_sections(["grades1.html"], None, audit)
+        sections = read_sections(["grades1.html"], audit)
         self.assertEqual(sections[0]["passages"][0].target["params"]["id"], "grades1.html")
         self.assertEqual(audit["preprocessed_articles"], 1)
-
-    def test_full_verifier_checks_storage_as_well_as_visible_legacy_output(self):
-        generation = self.build()
-        valid = verify_article("3851", generation, 1)
-        self.assertTrue(valid["storage_matches_source"])
-        self.assertTrue(valid["reader_matches_legacy"])
-        ReferenceParagraph.objects.update(text="Changed source paragraph that is not the original text.")
-        changed = verify_article("3851", generation, 1)
-        self.assertFalse(changed["storage_matches_source"])
-        self.assertFalse(changed["reader_matches_legacy"])
 
     def test_mysql_reused_versions_still_detect_changed_compressed_content(self):
         self.build()
@@ -363,10 +343,10 @@ class ReferenceIndexTests(TestCase):
         remote.cursor.return_value.__enter__.return_value.fetchone.return_value = {"blob_hash": "changed"}
         with patch.object(reference_index, "source_stamp", return_value=mysql_stamp), patch.object(reference_index, "mysql_source_connection", return_value=remote):
             with override_settings(AI_LAB_PREPROCESSED_MODE="require"), self.assertRaisesMessage(ProviderError, "REFERENCE_INDEX_STALE"):
-                retrieval.read_sections(["3851"], None, {})
+                read_sections(["3851"], {})
             remote.cursor.return_value.__enter__.return_value.fetchone.return_value = {"blob_hash": ReferenceArticle.objects.get().blob_hash}
             audit = {}
-            self.assertTrue(retrieval.read_sections(["3851"], None, audit))
+            self.assertTrue(read_sections(["3851"], audit))
             self.assertEqual(audit["preprocessed_articles"], 1)
         remote.cursor.return_value.__enter__.return_value.execute.assert_called_with(
             "SELECT SHA2(gzip, 256) AS blob_hash FROM content WHERE id = %s", ("3851",))

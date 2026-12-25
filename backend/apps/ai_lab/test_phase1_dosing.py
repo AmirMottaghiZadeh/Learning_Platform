@@ -3,7 +3,7 @@ answer partial when a dose word was not explicitly requested."""
 from django.test import SimpleTestCase
 
 from apps.ai_lab import hybrid_agent as agent, question_profile as profiles
-from apps.ai_lab.retrieval import Passage
+from apps.ai_lab.passages import Passage
 
 
 def _passage(identifier, text, heading="Initial therapy"):

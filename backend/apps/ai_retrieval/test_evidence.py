@@ -2,7 +2,7 @@ from dataclasses import replace
 
 from django.test import SimpleTestCase, override_settings
 
-from apps.ai_lab.retrieval import Passage
+from apps.ai_lab.passages import Passage
 from .evidence import focus_passages, retain_with_context
 
 

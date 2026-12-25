@@ -86,9 +86,9 @@ class ConversationTests(TestCase):
         self.assertEqual(SearchRun.objects.filter(owner=self.user).count(), 1)
         self.assertIsNone(SearchRun.objects.get(owner=self.user).conversation_id)
 
-    @override_settings(AI_LAB_SEARCH_ENGINE="outline")
+    @override_settings(AI_LAB_SEARCH_ENGINE="hybrid")
     @patch("apps.ai_wallet.services.billing_enabled", return_value=False)
-    def test_outline_followup_persists_to_the_selected_chat(self, _billing):
+    def test_hybrid_followup_persists_to_the_selected_chat(self, _billing):
         first = self.ask("موضوع اول")
         self.assertEqual(first.status_code, 202)
         thread_id = first.data["conversation_id"]

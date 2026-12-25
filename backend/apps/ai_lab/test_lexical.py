@@ -4,8 +4,9 @@ from django.db import connection
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 
-from apps.core.exceptions import PlatformAPIError
-from . import lexical, retrieval, services, test_reference_index as fixtures
+from . import lexical, reference_index, test_reference_index as fixtures
+from .passages import Passage
+from .provider import ProviderError
 
 
 class LexicalRankingTests(SimpleTestCase):
@@ -122,7 +123,7 @@ class LexicalRankingTests(SimpleTestCase):
 
     def test_late_relevant_paragraph_becomes_first_without_changing_anchor_or_text(self):
         def passage(number, text):
-            return retrieval.Passage(f"P{number}", "1", "Aripiprazole", "Adverse Reactions", text,
+            return Passage(f"P{number}", "1", "Aripiprazole", "Adverse Reactions", text,
                                      {"params": {"searchAnchor": f"original-{number}"}}, "hash")
         first = passage(1, "Unrelated opening background.")
         last = passage(90, "Aripiprazole adverse reactions: original qualifications and restrictions.")
@@ -134,7 +135,7 @@ class LexicalRankingTests(SimpleTestCase):
 
     def test_budget_keeps_whole_paragraphs_and_covers_selected_sections(self):
         def passage(number):
-            return retrieval.Passage(f"P{number}", "1", "Title", "Heading", "x" * 5000, {}, "hash")
+            return Passage(f"P{number}", "1", "Title", "Heading", "x" * 5000, {}, "hash")
         sections = [{"id": "T1", "passages": [passage(n) for n in range(1, 30)]},
                     {"id": "T2", "passages": [passage(99)]}]
         audit = {}
@@ -145,31 +146,25 @@ class LexicalRankingTests(SimpleTestCase):
         self.assertTrue(audit["limited"])
         self.assertLessEqual(len(result), lexical.MAX_RANKED_PASSAGES)
 
-    @patch.object(services, "chat")
-    def test_planner_retains_minimal_catalog_queries_and_separate_aspect(self, chat):
-        chat.return_value = ({"queries": ["aripiprazole"], "lookup_kind": "drug", "audience": "general",
-                              "intent": "adverse_effects", "keywords": ["adverse reactions"]}, {})
-        plan = services.plan_question("عارضه آریپیپرازول چیست", [], [], "luna")[0]
-        self.assertEqual(plan["queries"], ["aripiprazole"])
-        self.assertEqual(plan["intent"], "adverse_effects")
-        self.assertEqual(chat.call_count, 1)
-
-    @patch.object(services, "chat")
-    def test_bad_planner_retrieval_hints_are_rejected(self, chat):
-        for extra in [{"intent": []}, {"intent": "invented"}, {"keywords": "string"}, {"keywords": [[]]}]:
-            chat.return_value = ({"queries": ["aripiprazole"], **extra}, {})
-            with self.assertRaisesMessage(services.ProviderError, "INVALID_MODEL_OUTPUT"):
-                services.plan_question("عارضه آریپیپرازول چیست", [], [], "luna")
-
-
-
-@override_settings(AI_LAB_PREPROCESSED_MODE="prefer", AI_LAB_LEXICAL_ENABLED=True)
+@override_settings(AI_LAB_PREPROCESSED_MODE="prefer")
 class LexicalIndexTests(TestCase):
     # Reuse source-fixture helpers, not their test methods.
     setUp = fixtures.ReferenceIndexTests.setUp
     write_article = fixtures.ReferenceIndexTests.write_article
     add_title = fixtures.ReferenceIndexTests.add_title
     build = fixtures.ReferenceIndexTests.build
+
+    def read_sections(self, article_ids, audit=None, *, context=None):
+        audit = {} if audit is None else audit
+        sections, passage_number = [], 0
+        for identifier in article_ids:
+            prepared = reference_index.read_sections(identifier, len(sections), passage_number, audit, context=context)
+            if prepared is None:
+                return None
+            prepared_sections, eligible_count = prepared
+            sections.extend(prepared_sections)
+            passage_number += eligible_count
+        return sections
 
     def context(self):
         return lexical.search_context("عارضه مهم آریپیپرازول", ["aripiprazole"], lookup_kind="drug")
@@ -185,12 +180,8 @@ class LexicalIndexTests(TestCase):
         self.write_article("3851", body)
         self.build()
         context = lexical.search_context("خط اول درمان بیماری چیست؟", ["synthetic condition"])
-        indexed = retrieval.read_sections(["3851"], None, {}, context=context)
-        with override_settings(AI_LAB_PREPROCESSED_MODE="off"):
-            fallback = retrieval.read_sections(["3851"], None, {}, context=context)
+        indexed = self.read_sections(["3851"], {}, context=context)
         actual = next(p for section in indexed for p in section["passages"] if p.text == detail)
-        other = next(p for section in fallback for p in section["passages"] if p.text == detail)
-        self.assertEqual(actual, other)
         self.assertEqual(actual.target["params"]["sectionId"], "H2")
         self.assertTrue(actual.target["params"]["searchAnchor"])
 
@@ -208,10 +199,8 @@ class LexicalIndexTests(TestCase):
         self.make_long_article()
         self.build()
         audit = {}
-        with patch.object(retrieval.utd, "get_topic", side_effect=AssertionError("No HTML")), \
-                patch.object(retrieval, "extract_article", side_effect=AssertionError("No extraction")), \
-                CaptureQueriesContext(connection) as queries:
-            sections = retrieval.read_sections(["3851"], None, audit, context=self.context())
+        with CaptureQueriesContext(connection) as queries:
+            sections = self.read_sections(["3851"], audit, context=self.context())
         self.assertEqual(sections[0]["heading"], "Significant Adverse Reactions")
         self.assertEqual(sections[0]["id"], "T66")
         best = sections[0]["passages"][0]
@@ -225,20 +214,12 @@ class LexicalIndexTests(TestCase):
             self.assertEqual(audit["lexical_engine"], "postgresql_fts")
             self.assertTrue(any("@@" in query["sql"] for query in queries))
 
-    def test_index_and_fallback_keep_original_passage_targets(self):
-        self.make_long_article()
-        self.build()
-        indexed = retrieval.read_sections(["3851"], None, {}, context=self.context())[0]["passages"][0]
-        with override_settings(AI_LAB_PREPROCESSED_MODE="off"):
-            fallback = retrieval.read_sections(["3851"], None, {}, context=self.context())[0]["passages"][0]
-        self.assertEqual(indexed, fallback)
-
     def test_english_stemming_matches_variant_without_loading_all_paragraphs(self):
         self.write_article("3851", fixtures.html(text="The prescribed therapies include medications with original population restrictions and qualifications."))
         self.build()
         context = lexical.search_context("درمان", ["therapy"], keywords=["medication"])
         audit = {}
-        result = retrieval.read_sections(["3851"], None, audit, context=context)
+        result = self.read_sections(["3851"], audit, context=context)
         self.assertTrue(result)
         self.assertGreater(audit["lexical_hits"], 0)
 
@@ -248,64 +229,32 @@ class LexicalIndexTests(TestCase):
         body += '</p><p class="headingAnchor" id="H2"><span class="h1">Warnings</span></p><p>' + fixtures.TEXT + '</p></div>'
         self.write_article("3851", body)
         self.build()
-        sections = retrieval.read_sections(["3851"], None, {}, context=self.context())
+        sections = self.read_sections(["3851"], {}, context=self.context())
         self.assertTrue(all(len(p.text) <= 6000 for section in sections for p in section["passages"]))
         self.assertFalse(any("Aripiprazole" in p.text for section in sections for p in section["passages"]))
 
     def test_no_lexical_matches_preserves_opening_context(self):
         self.build()
         context = lexical.search_context("سوال", ["unmatchableword"])
-        result = retrieval.read_sections(["3851"], None, {}, context=context)
+        result = self.read_sections(["3851"], {}, context=context)
         self.assertEqual(result[0]["passages"][0].text, fixtures.TEXT)
-
-    def test_permissions_precede_lexical_queries(self):
-        with patch.object(retrieval, "require_feature", side_effect=PlatformAPIError("Denied", status_code=402)), \
-                patch.object(lexical, "prepared_sections") as prepared:
-            with self.assertRaises(PlatformAPIError):
-                retrieval.read_sections(["3851"], None, {}, context=self.context())
-        prepared.assert_not_called()
 
     def test_stale_index_falls_back_and_require_mode_refuses_old_content(self):
         self.build()
         self.write_article("3851", fixtures.html(text=fixtures.TEXT + " A new source update."))
         audit = {}
-        result = retrieval.read_sections(["3851"], None, audit, context=self.context())
-        self.assertIn("new source update", result[0]["passages"][0].text)
-        self.assertEqual(audit["lexical_engine"], "memory")
-        with override_settings(AI_LAB_PREPROCESSED_MODE="require"), self.assertRaises(services.ProviderError):
-            retrieval.read_sections(["3851"], None, {}, context=self.context())
+        self.assertIsNone(self.read_sections(["3851"], audit, context=self.context()))
+        self.assertEqual(audit["preprocessing_fallbacks"], 1)
+        with override_settings(AI_LAB_PREPROCESSED_MODE="require"), self.assertRaises(ProviderError):
+            self.read_sections(["3851"], {}, context=self.context())
 
     def test_multiple_articles_preserve_unique_section_and_paragraph_ids(self):
         self.make_long_article()
         self.add_title("3852")
         self.write_article("3852", fixtures.html(heading="Adverse Reactions", text=fixtures.TEXT))
         self.build()
-        sections = retrieval.read_sections(["3851", "3852"], None, {}, context=self.context())
+        sections = self.read_sections(["3851", "3852"], {}, context=self.context())
         identifiers = [section["id"] for section in sections]
         self.assertEqual(len(identifiers), len(set(identifiers)))
         identifiers = [p.id for section in sections for p in section["passages"]]
         self.assertEqual(len(identifiers), len(set(identifiers)))
-
-    @patch.object(services, "chat", side_effect=AssertionError("Offline evaluation must not call a model"))
-    def test_fixed_plan_evaluation_writes_private_report_and_verifies_original_anchors(self, chat):
-        from django.core.management import call_command
-        from io import StringIO
-        import json
-
-        self.build()
-        dataset = {"schema": 1, "cases": [{"id": "test", "question": "درمان چیست", "expect": "answerable",
-            "expected": [{"article_id": "3851", "headings": ["Treatment"]}]}]}
-        plans = {"schema": 1, "plans": [{"case_id": "test", "queries": ["reference"], "intent": "treatment"}]}
-        dataset_file, plans_file, output = [self.directory / name for name in ["cases.json", "plans.json", "report.json"]]
-        dataset_file.write_text(json.dumps(dataset))
-        plans_file.write_text(json.dumps(plans))
-        with patch.object(retrieval, "search_articles", return_value=[{"id": "3851", "title": "Reference article"}]):
-            call_command("evaluate_lexical_retrieval", dataset=str(dataset_file), plans=str(plans_file),
-                         output=str(output), repeat=1, stdout=StringIO())
-        report = json.loads(output.read_text())
-        self.assertEqual(report["provider_requests"], 0)
-        self.assertTrue(report["summary"]["all_source_anchors_valid"])
-        self.assertEqual(report["summary"]["all_expected_headings_available"], 1)
-        self.assertEqual(output.stat().st_mode & 0o777, 0o600)
-        self.assertNotIn(fixtures.TEXT, output.read_text())
-        chat.assert_not_called()

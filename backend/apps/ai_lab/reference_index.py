@@ -270,7 +270,7 @@ def read_sections(identifier, section_offset, passage_offset, audit, *, context=
 
 
 def _read_sections(identifier, section_offset, passage_offset, audit, mode, *, context=None):
-    from .retrieval import MAX_SECTIONS_PER_ARTICLE, Passage
+    from .passages import MAX_SECTIONS_PER_ARTICLE, Passage
 
     stamp = source_stamp()
     generation_id = active_generation(stamp)

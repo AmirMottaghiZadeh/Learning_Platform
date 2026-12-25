@@ -664,8 +664,6 @@ AI_LAB_PREWARM_ENABLED = config("AI_LAB_PREWARM_ENABLED", default=False, cast=bo
 AI_LAB_LEXICON_CACHE_DIR = config("AI_LAB_LEXICON_CACHE_DIR", default="").strip()
 # Prepared sources are read when a compatible, complete generation is active.
 AI_LAB_PREPROCESSED_MODE = config("AI_LAB_PREPROCESSED_MODE", default="prefer").strip().lower()
-AI_LAB_LEXICAL_ENABLED = config("AI_LAB_LEXICAL_ENABLED", default=True, cast=bool)
-AI_LAB_LOCAL_SELECTION_ENABLED = config("AI_LAB_LOCAL_SELECTION_ENABLED", default=True, cast=bool)
 AI_LAB_USER_IDS = {s.strip() for s in config("AI_LAB_USER_IDS", default="").split(",") if s.strip()}
 AI_LAB_CREDENTIALS_FILE = config("AI_LAB_CREDENTIALS_FILE", default="")
 # Generic server configuration; the Luna-named variables remain legacy fallbacks.
@@ -716,9 +714,6 @@ CSRF_TRUSTED_ORIGINS = list(dict.fromkeys([
     *CSRF_TRUSTED_ORIGINS, *[f"https://{h}" for h in SITE_HOSTS if not h.endswith("localhost")],
 ]))
 
-# Outline search completes its selected evidence; no total wall-clock cutoff.
-AI_LAB_OUTLINE_MAX_PROVIDER_REQUESTS = config("AI_LAB_OUTLINE_MAX_PROVIDER_REQUESTS", default=0, cast=int)
-
 # A separate physical database: never place feedback tables in the application DB.
 from copy import deepcopy
 from django.core.exceptions import ImproperlyConfigured
@@ -763,7 +758,7 @@ if REFERENCE_SEARCH_DATABASE_URL:
         raise ImproperlyConfigured("Reference search requires its own database, separate from application and feedback data.")
     DATABASES["reference_search"].setdefault("OPTIONS", {})["connect_timeout"] = 5
     _apply_pool(DATABASES["reference_search"])
-AI_LAB_SEARCH_ENGINE = config("AI_LAB_SEARCH_ENGINE", default="outline").strip()
+AI_LAB_SEARCH_ENGINE = config("AI_LAB_SEARCH_ENGINE", default="hybrid").strip()
 AI_LAB_LOCAL_LEXICAL_PILOT = config("AI_LAB_LOCAL_LEXICAL_PILOT", default=False, cast=bool)
 if AI_LAB_LOCAL_LEXICAL_PILOT and ENVIRONMENT != "local":
     raise ImproperlyConfigured("Lexical pilot mode is restricted to the local environment.")

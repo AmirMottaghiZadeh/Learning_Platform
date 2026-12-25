@@ -22,9 +22,24 @@ TEST_CACHES = {name: {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"
                for name in ["default", "throttle", "ai_lab"]}
 
 
+def indexed_result(question="درمان مرجع چیست؟"):
+    article = ReferenceArticle.objects.filter(source_id="3851").order_by("-pk").first()
+    block = article.paragraphs.get(retrieval_number__isnull=False)
+    section = block.section
+    item = {"source_id": f"P{block.retrieval_number}", "source": "uptodate", "title": article.title,
+        "section": section.heading, "quote": block.text,
+        "summary_fa": "توضیح فارسی مطابق متن اصلی منبع", "content_hash": article.content_hash,
+        "target": {"screen": "uptodateArticle", "params": {"id": article.source_id, "title": article.title,
+            "sectionId": section.source_id, "searchAnchor": block.source_anchor,
+            "searchContentHash": article.content_hash}}}
+    part = {"question_fa": question, "queries": ["reference treatment"], "intent": "treatment",
+        "status": "answered", "overview_fa": "", "requirements": [], "coverage": [], "items": [item],
+        "retrieval": {"reviewed_passages": 1, "reviewed_articles": 1, "selected_articles": 1}}
+    return {"model": "luna", "pipeline": "hybrid-v1", "parts": [part], "warnings": [], "stages": []}
+
+
 @override_settings(CACHES=TEST_CACHES, AI_LAB_RESPONSE_CACHE_ENABLED=True, AI_LAB_RESPONSE_CACHE_TTL_SECONDS=300,
-                   AI_LAB_LOCAL_SELECTION_ENABLED=True, AI_LAB_LEXICAL_ENABLED=True,
-                   AI_LAB_SEARCH_ENGINE="outline")
+                   AI_LAB_SEARCH_ENGINE="hybrid")
 class ResponseCacheTests(TestCase):
     # The cache key includes the hybrid generation and embedding profile, so
     # prepare() reads the reference database.
@@ -38,27 +53,23 @@ class ResponseCacheTests(TestCase):
         caches["ai_lab"].clear()
         self.addCleanup(caches["ai_lab"].clear)
         self.build()
+        retriever = patch("apps.ai_retrieval.retrieval.HybridRetriever",
+                          return_value=SimpleNamespace(generation=SimpleNamespace(pk="hybrid-gen", embedding_ready=False)))
+        retriever.start()
+        self.addCleanup(retriever.stop)
         self.request = self.account("one")
 
     def account(self, pk):
         return SimpleNamespace(user=SimpleNamespace(pk=pk, is_authenticated=True, is_staff=True))
 
-    def model(self, alias, prompt, data, limit):
-        if prompt == services.PLAN_PROMPT:
-            return {"queries": ["reference"], "intent": "treatment"}, {}
-        if prompt == services.ARTICLE_PROMPT:
-            return {"article_ids": [a["id"] for a in data["articles"][:3]]}, {}
-        if prompt == services.TITLE_PROMPT:
-            return {"section_ids": [s["id"] for s in data["sections"][:3]]}, {}
-        if prompt == services.ANSWER_PROMPT:
-            return {"complete": True, "items": [{"source_id": data["paragraphs"][0]["id"], "summary_fa": "توضیح فارسی مطابق متن اصلی منبع"}]}, {}
-        self.fail("Unexpected model call after writing")
-
     def answer(self, **kwargs):
-        with patch.object(services, "chat", side_effect=self.model) as chat, \
-                patch.object(services, "search_articles", return_value=[{"id": "3851", "title": "Reference article"}]):
+        calls = []
+        def fake(question, history, request, **rest):
+            calls.append(question)
+            return indexed_result(question)
+        with patch("apps.ai_lab.hybrid_agent.answer_hybrid", side_effect=fake):
             result = services.answer("درمان مرجع چیست؟", "luna", ["uptodate"], [], self.request, **kwargs)
-        return result, chat.call_count
+        return result, len(calls)
 
     def lookup(self, **kwargs):
         return response_cache.prepare(kwargs.get("question", "درمان مرجع چیست؟"), "luna", ["uptodate"],
@@ -66,7 +77,7 @@ class ResponseCacheTests(TestCase):
 
     def test_repeat_is_a_zero_request_hit_with_fresh_metrics_and_workflow(self):
         cold, count = self.answer()
-        self.assertEqual(count, 4)
+        self.assertEqual(count, 1)
         self.assertEqual(cold["metrics"]["response_cache"], "miss")
         observed, published = [], []
         warm, count = self.answer(observe=observed.append, publish=published.append)
@@ -95,7 +106,7 @@ class ResponseCacheTests(TestCase):
     def test_changed_model_provider_reasoning_and_selection_mode_invalidate_keys(self):
         first = self.lookup().key
         for setting in [{"AI_LAB_MODEL": "different"}, {"AI_LAB_BASE_URL": "https://other.example/v1"},
-                        {"AI_LAB_REASONING_EFFORT": "high"}, {"AI_LAB_LOCAL_SELECTION_ENABLED": False},
+                        {"AI_LAB_REASONING_EFFORT": "high"}, {"AI_LAB_FAST_PATH_ENABLED": True},
                         {"AI_LAB_RESPONSE_MODEL_ALIASES": ("gateway/model",)}]:
             with override_settings(**setting):
                 self.assertNotEqual(first, self.lookup().key)
@@ -107,7 +118,7 @@ class ResponseCacheTests(TestCase):
         record["result"]["parts"][0]["items"][0]["summary_fa"] = "یک توضیح فارسی تغییر کرده و تأیید نشده"
         caches["ai_lab"].set(lookup.key, record)
         _, calls = self.answer()
-        self.assertEqual(calls, 4)
+        self.assertEqual(calls, 1)
 
     def test_source_change_and_active_generation_replacement_reject_old_cached_results(self):
         self.answer()
@@ -134,7 +145,7 @@ class ResponseCacheTests(TestCase):
             if item:
                 raise PlatformAPIError("Denied", status_code=402)
         with patch.object(response_cache, "require_feature", side_effect=permission), \
-                patch.object(services, "chat", side_effect=AssertionError("No paid fallback on denied access")):
+                patch("apps.ai_lab.hybrid_agent.answer_hybrid", side_effect=AssertionError("No paid fallback on denied access")):
             with self.assertRaises(PlatformAPIError):
                 services.answer("درمان مرجع چیست؟", "luna", ["uptodate"], [], self.request, publish=publish)
         publish.assert_not_called()
@@ -165,7 +176,7 @@ class ResponseCacheTests(TestCase):
         backend.set.side_effect = RuntimeError("private connection string")
         with patch.object(response_cache, "caches", {"ai_lab": backend}):
             result, calls = self.answer()
-        self.assertEqual(calls, 4)
+        self.assertEqual(calls, 1)
         self.assertEqual(result["parts"][0]["status"], "answered")
         self.assertNotIn("private connection string", json.dumps(result))
 
@@ -185,7 +196,7 @@ class ResponseCacheTests(TestCase):
         with override_settings(AI_LAB_RESPONSE_CACHE_ENABLED=False):
             first, count = self.answer()
             second, second_count = self.answer()
-        self.assertEqual((count, second_count), (4, 4))
+        self.assertEqual((count, second_count), (1, 1))
         self.assertEqual(first["metrics"]["response_cache"], "disabled")
 
     def test_benchmark_uses_ephemeral_account_and_writes_private_cold_hit_report(self):
@@ -194,8 +205,8 @@ class ResponseCacheTests(TestCase):
         output = self.directory / "cache-diagnostic.json"
         dataset = {"schema": 1, "cases": [{"id": "fixture", "question": "درمان مرجع چیست؟", "expect": "answerable",
             "expected": [{"article_id": "3851", "headings": ["Treatment"]}]}]}
-        with patch.object(services, "chat", side_effect=self.model), \
-                patch.object(services, "search_articles", return_value=[{"id": "3851", "title": "Reference article"}]), \
+        with patch("apps.ai_lab.hybrid_agent.answer_hybrid",
+                   side_effect=lambda question, history, request, **rest: indexed_result(question)) as answer, \
                 patch("apps.ai_lab.evaluation.load_dataset", return_value=dataset), \
                 patch.object(provider, "credentials", return_value={"luna": "test-placeholder"}), \
                 patch.object(provider, "build_opener") as network:
@@ -352,13 +363,9 @@ class HTTPPoolTests(SimpleTestCase):
 
 @override_settings(AI_LAB_TOTAL_TIMEOUT_SECONDS=18, AI_LAB_MAX_PROVIDER_REQUESTS=2)
 class RuntimeBudgetTests(SimpleTestCase):
-    @override_settings(AI_LAB_MAX_PROVIDER_REQUESTS=12, AI_LAB_OUTLINE_MAX_PROVIDER_REQUESTS=0)
+    @override_settings(AI_LAB_MAX_PROVIDER_REQUESTS=12)
     def test_the_provider_request_ceiling_is_the_real_setting(self):
         self.assertEqual(services.provider_request_limit(), 12)
-
-    @override_settings(AI_LAB_MAX_PROVIDER_REQUESTS=0, AI_LAB_OUTLINE_MAX_PROVIDER_REQUESTS=20)
-    def test_the_outline_setting_remains_a_fallback(self):
-        self.assertEqual(services.provider_request_limit(), 20)
 
     @override_settings(AI_LAB_TOTAL_TIMEOUT_SECONDS=0)
     def test_a_zero_total_timeout_disables_the_deadline(self):
@@ -426,10 +433,9 @@ class RuntimeBudgetTests(SimpleTestCase):
     def test_existing_outer_deadline_is_not_extended(self):
         token = provider.deadline.set(0)
         try:
-            with patch.object(services, "chat") as chat:
+            with patch("apps.ai_lab.hybrid_agent.answer_hybrid", side_effect=AssertionError("no model call")):
                 with self.assertRaisesMessage(provider.ProviderError, "EXPERIMENT_TIMEOUT"):
                     services.answer("درمان مرجع", "luna", ["uptodate"], [], None)
-            chat.assert_not_called()
             self.assertEqual(provider.deadline.get(), 0)
         finally:
             provider.deadline.reset(token)
@@ -457,7 +463,7 @@ class RuntimeBudgetTests(SimpleTestCase):
 
 
 @override_settings(AI_LAB_TOTAL_TIMEOUT_SECONDS=18, AI_LAB_MAX_PROVIDER_REQUESTS=2,
-                   AI_LAB_SEARCH_ENGINE="outline", CACHES=TEST_CACHES)
+                   AI_LAB_SEARCH_ENGINE="hybrid", CACHES=TEST_CACHES)
 class RuntimeBudgetDatabaseTests(TestCase):
     # services.answer reads the reference database for the prepared index.
     databases = "__all__"
@@ -471,7 +477,8 @@ class RuntimeBudgetDatabaseTests(TestCase):
 
     def test_old_queue_budget_does_not_prevent_planning(self):
         trace = telemetry.Trace(queue_wait_ms=19000)
-        with patch.object(services, "chat", return_value=({"queries": []}, {})) as chat:
+        with patch("apps.ai_lab.hybrid_agent.answer_hybrid",
+                   return_value=indexed_result("پرسش")) as answer:
             services.answer("پرسش", "luna", ["uptodate"], [], None, trace=trace)
-        chat.assert_called_once()
+        answer.assert_called_once()
         self.assertIsNone(provider.deadline.get())

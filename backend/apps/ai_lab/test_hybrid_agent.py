@@ -7,7 +7,7 @@ import json
 from django.test import SimpleTestCase, override_settings
 from . import hybrid_agent as agent
 from .provider import ProviderError
-from .retrieval import Passage
+from .passages import Passage
 from apps.ai_retrieval.chunking import token_count
 
 

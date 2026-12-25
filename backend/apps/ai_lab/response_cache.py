@@ -16,7 +16,7 @@ from django.utils.crypto import constant_time_compare, salted_hmac
 logger = logging.getLogger(__name__)
 
 from apps.billing.enforcement import require_feature
-from . import lexical, reference_index, selection, telemetry
+from . import reference_index, telemetry
 from .models import ReferenceArticle, ReferenceParagraph
 from .provider import check_deadline, response_model_aliases
 
@@ -27,8 +27,8 @@ MAX_PAYLOAD_BYTES = 512000
 @lru_cache(maxsize=1)
 def code_signature():
     directory = Path(__file__).parent
-    names = ["services.py", "provider.py", "http_transport.py", "retrieval.py", "lexical.py", "selection.py",
-             "reference_index.py", "document.py", "response_cache.py", "outline.py", "hybrid_agent.py", "persian.py", "monographs.py", "question_profile.py", "streaming.py", "transport_pool.py"]
+    names = ["services.py", "provider.py", "http_transport.py", "passages.py", "lexical.py",
+             "reference_index.py", "document.py", "response_cache.py", "hybrid_agent.py", "persian.py", "monographs.py", "question_profile.py", "streaming.py", "transport_pool.py"]
     retrieval = directory.parent / "ai_retrieval"
     return sha256(b"".join((directory / name).read_bytes() for name in names) + b"".join(
         (retrieval / name).read_bytes() for name in ["retrieval.py", "fast_retrieval.py", "hierarchy.py", "query_terms.py", "scope.py", "evidence.py", "media.py", "media_catalog.py", "embeddings.py", "local_embeddings.py", "chunking.py", "vectors.py", "source_links.py", "source_context.py", "regimens.py"])
@@ -95,9 +95,8 @@ def prepare(question, alias, sources, history, request):
             "model": settings.AI_LAB_MODEL, "base_url": settings.AI_LAB_BASE_URL.strip().rstrip("/"),
             "response_model_aliases": response_model_aliases(),
             "effort": effort.strip().lower(), "source": stamp.identity, "revision": stamp.revision,
-            "generation": str(generation), "code": code_signature(), "lexical": settings.AI_LAB_LEXICAL_ENABLED,
-            "preprocessed": settings.AI_LAB_PREPROCESSED_MODE, "selection": selection.enabled(),
-            "lexical_version": lexical.LEXICAL_VERSION, "selection_version": selection.SELECTION_VERSION}
+            "generation": str(generation), "code": code_signature(),
+            "preprocessed": settings.AI_LAB_PREPROCESSED_MODE}
         inputs["rollout"] = rollout_inputs()
         inputs["engine"] = settings.AI_LAB_SEARCH_ENGINE
         if settings.AI_LAB_SEARCH_ENGINE == "hybrid":

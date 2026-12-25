@@ -7,7 +7,7 @@ import re
 from hashlib import sha256
 from django.conf import settings
 from django.contrib.postgres.search import SearchQuery,SearchRank,SearchVector
-from apps.ai_lab.retrieval import Passage
+from apps.ai_lab.passages import Passage
 from apps.billing.enforcement import require_feature
 from apps.core.exceptions import PlatformAPIError
 from apps.uptodate.search_catalog import normalize
