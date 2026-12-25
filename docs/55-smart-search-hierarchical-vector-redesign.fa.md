@@ -1,7 +1,7 @@
 # بازطراحی سرچ هوشمند فارمنتا: بازیابی سلسله‌مراتبی، بردارمحور و اصلاح دوزینگ
 
 **تاریخ:** ۱۴۰۵/۱۰/۰۱ (`2026-12-22`)  
-**وضعیت:** فازهای ۱–۳ پیاده‌سازی شدند؛ راستی‌آزمایی مستقل ۲۰۲۶-۱۲-۲۲ دو شکست تست و چند مغایرت را ثبت کرد (بخش ۷) و اصلاحات در ۳ فاز بعدی برنامه‌ریزی شدند (بخش ۹). راستی‌آزمایی معماری ۲۰۲۶-۱۲-۲۴ (بخش ۲۸) و فازبندی A–D (بخش ۲۹) ثبت شد و **فاز A + گیت معنایی (بخش‌های ۳۰–۳۱)، فاز B (بخش ۳۲)، فاز C (بخش ۳۳) و فاز D (بخش ۳۴)** اجرا شدند. تحلیل نمونهٔ واقعی پروداکشن دربارهٔ کوتاهی/ناقص‌بودن پاسخ و کندی (بخش ۳۵) ثبت شد؛ اصلاحات پیشنهادی آن هنوز اعمال نشده‌اند. مقایسهٔ خواندنی با UpToGPT (uptogpt.ir) و فناوری‌های جاافتاده (بخش ۳۶) و فازبندی کم‌ریسک تغییرات (بخش ۳۷) نیز ثبت شد؛ **فاز ۰ (فلگ‌های خاموش و ابزار baseline) در بخش ۳۸ اجرا و ثبت شد** و **فاز ۱ (دوز مستند در الزامات/رتبه‌بندی بدون تغییر وضعیت partial) در بخش ۳۹ اجرا و ثبت شد** و **فاز ۲ (بازگرداندن کامل‌نویسی به پرامپت فشرده) در بخش ۴۰ اجرا و ثبت شد** و **فاز ۳ (پاسخ نقل‌قول‌محور با اعتبارسنجی substring و نمایش در UI) در بخش ۴۱ اجرا و ثبت شد** و **فاز ۴ (مسیر سریع chunk-level hybrid؛ recall@5 0.805، completeness 0.547، p50 2.2s) در بخش ۴۲ اجرا و ثبت شد** و **فاز ۵ (تجزیهٔ سؤال به چند query هدفمند؛ recall@5 0.805، dose 0.665، retrieval p95 3.7s) در بخش ۴۳ اجرا و ثبت شد** و **فاز ۶ (مسیریابی شرطی، rerank اختیاری و اعتبارسنجی/ترمیم دوز) در بخش ۴۴ اجرا و ثبت شد** و **فاز ۷ (انتشار زودهنگام منابع، کالیبراسیون گیت‌ها و رول‌اوت) در بخش ۴۵ اجرا و ثبت شد** — همهٔ فازهای ۰–۷ کامل شدند (گیت نهایی deterministic: `GATE OK`؛ ۷۷۹/۷۷۹ تست). سپس دو مرحله پاک‌سازی کدهای قدیمی در بخش‌های ۴۷ و ۴۸ انجام شد؛ در بخش ۴۸ موتور `outline`، ماژول قدیمی `ai_lab/retrieval.py`، فرمان‌های قدیمی و تست‌های outline‑محور کاملاً حذف شدند و تست کامل چهار اپ به **۶۰۲/۶۰۲** رسید (تست‌های حذف‌شده صرفاً outline‑محور/قدیمی بودند).
+**وضعیت:** فازهای ۱–۳ پیاده‌سازی شدند؛ راستی‌آزمایی مستقل ۲۰۲۶-۱۲-۲۲ دو شکست تست و چند مغایرت را ثبت کرد (بخش ۷) و اصلاحات در ۳ فاز بعدی برنامه‌ریزی شدند (بخش ۹). راستی‌آزمایی معماری ۲۰۲۶-۱۲-۲۴ (بخش ۲۸) و فازبندی A–D (بخش ۲۹) ثبت شد و **فاز A + گیت معنایی (بخش‌های ۳۰–۳۱)، فاز B (بخش ۳۲)، فاز C (بخش ۳۳) و فاز D (بخش ۳۴)** اجرا شدند. تحلیل نمونهٔ واقعی پروداکشن دربارهٔ کوتاهی/ناقص‌بودن پاسخ و کندی (بخش ۳۵) ثبت شد؛ اصلاحات پیشنهادی آن هنوز اعمال نشده‌اند. مقایسهٔ خواندنی با UpToGPT (uptogpt.ir) و فناوری‌های جاافتاده (بخش ۳۶) و فازبندی کم‌ریسک تغییرات (بخش ۳۷) نیز ثبت شد؛ **فاز ۰ (فلگ‌های خاموش و ابزار baseline) در بخش ۳۸ اجرا و ثبت شد** و **فاز ۱ (دوز مستند در الزامات/رتبه‌بندی بدون تغییر وضعیت partial) در بخش ۳۹ اجرا و ثبت شد** و **فاز ۲ (بازگرداندن کامل‌نویسی به پرامپت فشرده) در بخش ۴۰ اجرا و ثبت شد** و **فاز ۳ (پاسخ نقل‌قول‌محور با اعتبارسنجی substring و نمایش در UI) در بخش ۴۱ اجرا و ثبت شد** و **فاز ۴ (مسیر سریع chunk-level hybrid؛ recall@5 0.805، completeness 0.547، p50 2.2s) در بخش ۴۲ اجرا و ثبت شد** و **فاز ۵ (تجزیهٔ سؤال به چند query هدفمند؛ recall@5 0.805، dose 0.665، retrieval p95 3.7s) در بخش ۴۳ اجرا و ثبت شد** و **فاز ۶ (مسیریابی شرطی، rerank اختیاری و اعتبارسنجی/ترمیم دوز) در بخش ۴۴ اجرا و ثبت شد** و **فاز ۷ (انتشار زودهنگام منابع، کالیبراسیون گیت‌ها و رول‌اوت) در بخش ۴۵ اجرا و ثبت شد** — همهٔ فازهای ۰–۷ کامل شدند (گیت نهایی deterministic: `GATE OK`؛ ۷۷۹/۷۷۹ تست). سپس دو مرحله پاک‌سازی کدهای قدیمی در بخش‌های ۴۷ و ۴۸ انجام شد؛ در بخش ۴۸ موتور `outline`، ماژول قدیمی `ai_lab/retrieval.py`، فرمان‌های قدیمی و تست‌های outline‑محور کاملاً حذف شدند و تست کامل چهار اپ به **۶۰۲/۶۰۲** رسید (تست‌های حذف‌شده صرفاً outline‑محور/قدیمی بودند). سپس کالیبراسیون با بانک‌های سؤال/جواب واقعی (بخش ۴۹) انجام شد؛ تست کامل چهار اپ به **۶۱۱/۶۱۱** و گیت Phase C مسیر fast دوباره `GATE OK` رسید.
 **آمار کل تغییرات:** ۲۴ فایل تغییر‌یافته/حذف‌شده (`+913 / -1853` خط، خالص `−940` خط) + ۴ فایل جدید (`hierarchy.py` و ۳ مجموعه تست فاز ۱–۳)
 
 ---
@@ -2059,3 +2059,124 @@ cd backend && python manage.py test apps.ai_retrieval.test_p2_regressions apps.a
 - تعداد تست‌ها از ۷۷۹ به ۶۰۲ کاهش یافت چون تست‌های حذف‌شده فقط مسیر outline/قدیمی/verify را پوشش می‌دادند (طبق درخواست صریح کاربر حذف شدند).
 - مستندات جاری هم‌راستا شدند: `docs/10-commands.md` (حذف دو فرمان)، `docs/06-configuration.md` (حذف سه تنظیم و بازنویسی متن outline)، `docs/03-backend.md` و `docs/16-code-flows.md`.
 - **برای استقرار:** فقط کد جدید را deploy/restart کنید؛ تغییر DB لازم نیست. کلیدهای قدیمی env بی‌اثرند؛ بعد از اطمینان می‌توانید از env سرور حذفشان کنید. تست بعدی همان تست ۲ روی پروداکشن و سپس تست از داخل اپ است.
+
+
+---
+
+## ۴۹. کالیبراسیون با بانک‌های سؤال/جواب واقعی و رفع نقص دوزینگ/دسته دارویی/خط اول (۲۰۲۶-۱۲-۲۵)
+
+**وضعیت:** ✅ انجام شد. تست کامل `ai_lab + ai_retrieval + ai_wallet + ai_feedback + config`: **۶۱۱/۶۱۱ موفق** (`118.6s`)؛ گیت Phase C مسیر fast: **`GATE OK`**. دو فرمان جدید/به‌روز برای سنجش تکرارپذیر اضافه شد: `evaluate_clinical_bank` و استفاده از `evaluate_smart_search` روی همان بنچمارک.
+
+### ۴۹.۱ داده‌های ورودی و تحلیل اولیه
+
+دو فایل واقعی بررسی شد:
+
+| فایل | ساختار | تعداد | نکته |
+|---|---|---|---|
+| `/home/amir/Documents/UpToDate/pharmenta_uptodate_benchmark_500.csv` | `id, category, specialty, sub_type, difficulty, question_fa, question_en, expected_answer_fa/en, key_facts, trap_or_pitfall, reference_topic_id, reference_topic_title, reference_section` | ۵۰۰ | ۳۲۶ topic مرجع؛ ۴ دسته (`clinical_management` 250، `pharmacotherapy` 130، `emergency_tox_peds` 75، `guideline_update_trap` 45) و ۵۸ `sub_type` شامل `first_line_therapy` 67، `renal_dosing` 26، `drug_interaction` 25، `whats_new_2025_2026` 27 و … |
+| `/home/amir/Downloads/clinical_qa_bank_212.xlsx` | شیت اول: `شناسه، دسته، سطح دشواری، سؤال بالینی، پاسخ معیار (Gold)، کلیدواژه‌ها، منبع مرجع` | ۲۱۲ | ۱۵ دستهٔ بالینی (۱۵ سؤال هر دسته)؛ منبع مرجع به‌شکل `Uptodate - <Article>: <Section>` که عناوین مقاله‌ها مربوط به نسخهٔ قدیمی‌تر UpToDate هستند و نگاشت دقیق همیشه به شاخص فعلی ندارند. |
+
+تحلیل پوشش داده روی شاخص هیبریدی فعال محلی (`73f89df9…`, ۶۷۰٬۹۹۱ chunk، ۲۱٬۲۷۳ مقاله):
+
+- **همهٔ ۳۲۶ مقالهٔ مرجع CSV در شاخص هیبریدی موجودند** (هیچ مقالهٔ گمشده‌ای وجود ندارد).
+- در متن chunkهای همان مقالهٔ مرجع، **۹۹٫۷٪ key_facts** و **۸۴٫۸٪ دوزهای استخراج‌شده از پاسخ gold** یافت می‌شوند.
+- ۴۲۶ از ۵۰۰ بخش مرجع با headingهای واقعی chunkها نگاشت می‌شوند؛ ۷۴ مورد عنوان گروهی/ترکیبی قدیمی در داده است (مثل «Summary and Recommendations - …» یا «ADVERSE REACTIONS AND WARNINGS») که heading مستقل chunk نیست.
+- **۱٬۸۲۲ جدول/رسانهٔ مرجع** برای ۳۲۶ مقالهٔ CSV ذخیره شده‌اند؛ بخشی از دوز/کنترااندیکاسیون‌ها فقط در همین جدول‌ها هستند (مثلاً Tenecteplase Indication-Specific Contraindications و Recommended Tenecteplase Dose Based on Patient Weight).
+
+نتیجهٔ این تحلیل: **مشکل اصلی «نبود اطلاعات» نیست، بلکه بازیابی/انتخاب شواهد (و در مسیر fast، نبودِ تضمین بخش‌های دوز/خلاصه و جدول‌ها) است.**
+
+### ۴۹.۲ ابزار کالیبراسیون جدید
+
+`backend/apps/ai_lab/management/commands/evaluate_clinical_bank.py` اضافه شد:
+
+- ورودی `--csv` و/یا `--xlsx` (خواندن xlsx فقط با کتابخانهٔ استاندارد، بدون وابستگی جدید).
+- همان خط لولهٔ deterministic شواهد (`HybridRetriever` + `fast_retrieval` + `ordered_evidence` + `_admit_evidence`) را اجرا می‌کند؛ بدون فراخوانی مدل.
+- معیارها: `article_recall@1/5/10`، `section_hit` (نگاشت بخش مرجع به heading واقعی)، `fact_coverage` (پوشش توکنی ≥۶۰٪ terms هر key_fact در شواهد همان مقاله)، `dose_coverage` (دوزهای استخراج‌شده از gold در شواهد پذیرفته‌شده)، `gold_name_coverage` (نام‌های لاتین پاسخ gold)، `keyword_coverage` (کلیدواژه‌ها با ترجمهٔ لغت‌نامه)، `recommendation_present` برای سؤال‌های `first_line_therapy/treatment_selection`، و p50/p95 زمان.
+- استخراج دوز فارسی/انگلیسی: تبدیل ارقام فارسی و واحدهای «میلی‌گرم/میکروگرم/گرم/واحد/میلی‌لیتر» به شکل کانونیک (`500 mg`, `2.5 mg`, …).
+
+دستور اجرا:
+
+```bash
+cd backend
+python manage.py evaluate_clinical_bank \
+  --csv /home/amir/Documents/UpToDate/pharmenta_uptodate_benchmark_500.csv \
+  --xlsx /home/amir/Downloads/clinical_qa_bank_212.xlsx \
+  --mode both --limit 100 --json /tmp/clinical-bank-report.json
+```
+
+### ۴۹.۳ ایرادهای ریشه‌ای کشف‌شده و قواعد عمومی اضافه‌شده
+
+| # | ایراد ریشه‌ای | اصلاح عمومی | فایل |
+|---|---|---|---|
+| ۱ | `persian.analyze` intentهای لغت‌نامه را با نام‌هایی مثل `dosing`، `renal`، `adverse`، `warnings` برمی‌گرداند ولی `question_profile.OBJECTIVES` نام‌های `dose`، `renal_dose`، `adverse_effects`، `contraindications` را می‌شناسد؛ در نتیجه پروفایل خودکار سؤال دوز، objective را از دست می‌داد و `regimen_requested=False` می‌شد. | افزودن نگاشت واحد `_INTENT_OBJECTIVE` و `analysis_objectives()`؛ `analysis_profile` اکنون دوز/کلیه/کنترااندیکاسیون/تعامل/مونیتورینگ را درست به objective تبدیل می‌کند. | `apps/ai_lab/persian.py` |
+| ۲ | `analysis_profile` می‌توانست بیش از ۴ شرط بسازد و سپس `validate` کل پروفایل را رد می‌کرد (مثلاً سؤال با ۵ شرط → `INVALID_SEARCH_TOOL_ARGUMENTS` و سقوط به مسیر بدون پروفایل). | محدودسازی `conditions[:4]`, `medications[:4]`, `constraints[:6]`, `objectives[:4]` در `analysis_profile`. | `apps/ai_lab/persian.py` |
+| ۳ | واژه‌های انگلیسی موجود در سؤال فارسی (مثل `T. gondii`، `TMP-SMX`، `GOLD`، `CD4`) که لغت‌نامه نمی‌شناخت در query از دست می‌رفتند. | افزودن استخراج توکن‌های لاتین خام از متن سؤال به `english_terms/query` (سقف ۲۰ term). | `apps/ai_lab/persian.py` |
+| ۴ | `lookup_kind` برای سؤال‌های دارو در بیماری/دوز/تداخل همیشه `topic` بود یا با یک شرط ساده بیش‌ازحد `drug` می‌شد؛ در نتیجه مونوگراف دارو (مثل Rivaroxaban، Dapagliflozin، Metformin) در شواهد نمی‌آمد. | قاعدهٔ `analysis_lookup_kind(profile, analysis, question)`: پروفایل دارویی با objective دارویی یا constraint جمعیتی/کلیوی → `drug`؛ سؤال «نقش/جایگاه دارو در درمان بیماری» → `topic`؛ ضمناً در scope/candidates همیشه مونوگراف‌های نام‌برده‌شده نیز اضافه می‌شوند. | `apps/ai_lab/persian.py`, `apps/ai_retrieval/retrieval.py` |
+| ۵ | مونوگراف‌های ترکیبی (مثل `Sacubitril and valsartan`، `Amoxicillin and clavulanate`، `Taurolidine and heparin`، `Insulin glargine and lixisenatide`) با نام داروی اول شناسایی نمی‌شدند؛ ترتیب داروهای پروفایل هم با `source_id` قاطی می‌شد و مونوگراف داروی اول سهم بخش‌ها را از دست می‌داد. | `monographs.matched_candidates`: تطبیق exact تک‌داروها به ترتیب `medications` و سپس تطبیق ترکیب‌ها بر پایهٔ همهٔ توکن‌های ریشهٔ عنوان مونوگراف در متن سؤال/داروها. | `apps/ai_lab/monographs.py` |
+| ۶ | `_monograph_chunks` با فیلتر `audience != 'adult' → exclude adult` برای مونوگراف‌های general باعث می‌شد بخش‌های `Dosing: Kidney/Liver/Adult` که heading آن‌ها adult است حذف شوند و fallback اشتباهی chunkهای Adverse Reactions را بردارد. | اصلاح فیلتر audience (`pediatric` فقط `adult` را حذف می‌کند، `adult` فقط `pediatric` را؛ general هر دو را نگه می‌دارد؛ pediatric همیشه کنار گذاشته می‌شود) و fallback فقط زیر heading `dosing|dosage`. | `apps/ai_retrieval/retrieval.py` |
+| ۷ | در مسیر fast، هیچ معادلی برای `source_context`/`complete_mentioned_drugs`/بخش‌های Summary/جدول‌ها نبود؛ سؤال‌های اول‌خط/درمان بیماری فقط تعدادی chunk پراکنده از vector top-k می‌گرفتند و دوز/دسته دارویی/خط اول در شواهد نبود. | افزودن غنی‌سازی هدفمند و bounded در `search_fast`: (a) chunkهای بخش‌های مونوگراف داروی نام‌برده‌شده بر اساس aspect/جمعیت، (b) `complete_mentioned_drugs` با سقف جدید `AI_LAB_FAST_DRUG_COMPLETION_MAX=4` برای دوز داروهای توصیه‌شده، (c) بخش‌های `Summary and Recommendations` مقاله‌های درمانی (حداکثر ۶ chunk، با نگه‌داشتن کل بخش برای ۲ مقالهٔ اول)، (d) chunkهای `What's new / Practice Changing Updates` برای سؤال‌های به‌روزرسانی، (e) جست‌وجوی implicit جدول‌های `ReferenceMedia` (حداکثر ۲). همهٔ این‌ها score/priority تضمین‌شده می‌گیرند تا در سقف evidence حذف نشوند؛ audit با `monograph_sections`, `update_sections`, `drug_fact_completion`, `selected_media` کامل شد. | `apps/ai_retrieval/fast_retrieval.py` |
+| ۸ | تضمین دوز فقط وقتی فعال بود که `regimen_evidence(profile)` یا ورودی/الزام `drug_regimen` وجود داشت؛ سؤال‌های پروفایل `general/diagnosis` با داروی صریح (مثل «وضعیت مصرف Dapagliflozin در CKD») دوز/بخش مونوگراف را تضمین نمی‌کردند. | `regimens.regimen_roles` و `hybrid_agent.ordered_evidence` و `fast_retrieval._regimen_drug_names` اکنون وجود `profile.medications` را نیز سیگنال رژیم می‌دانند؛ در نتیجه دوز داروی صریح حتی با objective کلی تضمین می‌شود. | `apps/ai_retrieval/regimens.py`, `apps/ai_lab/hybrid_agent.py`, `apps/ai_retrieval/fast_retrieval.py` |
+| ۹ | الگوهای aspectهای مونوگراف (kidney/liver/contraindication/interaction/adverse/older/pregnancy/monitoring/warning) از متن سؤال ساخته می‌شدند اما ترتیبشان باعث می‌شد مثلاً پرسش تداخل Finerenone فقط Dosing Kidney را بیاورد و Contraindications نرسد؛ همچنین پرسش «حداقل فاصله زمانی ایمن» به‌اشتباه contraindicat را trigger می‌کرد. | بازنویسی `_monograph_section_patterns` با اولویت: objectives صریح → جمعیت/ارگان → واژه‌های امنیت/تداخل → Dosing Adult؛ الگوی ترکیبی از `combination` انگلیسی حذف و به عبارت‌های مشخص (`concomitant/coadmin/combination therapy/combined with/together`) محدود شد؛ `_monograph_chunks` به‌ازای هر دارو سهم جدا و به‌ازای هر pattern سقف ۲–۴ chunk می‌دهد. | `apps/ai_retrieval/retrieval.py` |
+| ۱۰ | سؤال‌های به‌روزرسانی (What's new / Practice Changing Updates / کارآزمایی ۲۰۲۶) به مقالهٔ به‌روزرسانی نمی‌رسیدند؛ مخصوصاً چون ارقام فارسی «۲۰۲۶» با الگوی لاتین تشخیص داده نمی‌شدند. | `persian.is_update_question()` با نرمال‌سازی ارقام فارسی و الگوهای ماه+سال/تأییدیه/کارآزمایی؛ افزودن `update_ids` به candidates/scope و preferred؛ `_update_article_ids` و `_update_chunks` با FTS فیلترشده روی مقاله‌های `What's new*|Practice Changing Updates` (حذف واژه‌های عمومی و OR ranking) و تزریق مستقیم chunkهای مرتبط در هر دو مسیر legacy/fast. | `apps/ai_lab/persian.py`, `apps/ai_retrieval/retrieval.py`, `apps/ai_retrieval/fast_retrieval.py` |
+| ۱۱ | `phase_c.passage_is_citable` جدول/رسانه را نامعتبر می‌شمرد چون `sectionId/searchAnchor` نداشت. | پذیرفتن media citation معتبر با `mediaKey` و `mediaContentHash` و `content_hash` hex. | `apps/ai_lab/phase_c.py` |
+| ۱۲ | پرامپت writer/planner: دستور صریح برای نام‌بردن دسته دارویی/عامل ارجح/خط اول، استفاده از مقدار جدول در سؤال بالینی (نه فقط درخواست صریح جدول)، و استفاده از مقالهٔ به‌روزرسانی نبود؛ ضمناً پرامپت باید ≤۱۵۰۰ توکن می‌ماند. | به‌روزرسانی فشردهٔ `AGENT_PROMPT` با حفظ همهٔ قواعد و سقف ۱۵۰۰ توکن (`1500 tokens` تست می‌شود). | `apps/ai_lab/hybrid_agent.py` |
+| ۱۳ | تغییر رفتار غنی‌سازی fast با تنظیم جدید کنترل نمی‌شد. | افزودن `AI_LAB_FAST_DRUG_COMPLETION_MAX=4` به `config/settings/base.py`، `.env.example` و `response_cache.rollout_inputs()` تا تغییر آن کش را باطل کند. | `config/settings/base.py`, `.env.example`, `apps/ai_lab/response_cache.py` |
+
+### ۴۹.۴ نتایج قبل/بعد (deterministic، بدون LLM)
+
+**الف) ۶۳ سؤال CSV با نمونه‌گیری سیستماتیک (`cases[::8]`) — مسیر fast:**
+
+| متریک | قبل از اصلاحات کالیبراسیون | بعد از اصلاحات |
+|---|---|---|
+| article recall@5 | 0.778 | **0.857** |
+| section_hit | 0.635 | **0.683** |
+| fact_coverage | 0.783 | **0.878** |
+| dose_coverage | 0.693 | **0.832** |
+| p50 / p95 (ms) | 4438 / 6398 | **3598 / 6148** |
+
+**ب) ۸ سؤال `first_line_therapy` (همان سؤالات خط اول/دسته دارویی):**
+
+| متریک | نتیجهٔ نهایی fast |
+|---|---|
+| article recall@5 | **0.875** (۷ از ۸؛ یک مورد topic «Resistant hypertension» در top5 نیامد ولی شواهد آن در top10/پذیرش هست) |
+| section_hit | **1.0** |
+| fact_coverage | **1.0** (قبلاً ۰٫625) |
+| dose_coverage | **1.0** |
+| p50 / p95 (ms) | 3593 / 7643 |
+
+**ج) ۲۰ سؤال اول CSV (شامل renal_dosing، drug_interaction، pediatric و …) — مسیر legacy:**
+
+| متریک | نتیجهٔ نهایی legacy |
+|---|---|
+| article recall@5 | **1.0** |
+| section_hit | **0.95** |
+| fact_coverage | **0.942** |
+| dose_coverage | **0.943** |
+| p50 / p95 (ms) | 3220 / 9911 |
+
+**د) گیت Phase C (۱۰۰ سؤال، مسیر fast، `AI_LAB_DECOMPOSE_QUERIES=True`):**
+
+| متریک | فاز ۷ (قبلی) | بعد از کالیبراسیون | گیت |
+|---|---|---|---|
+| recall@5 | 0.805 | **0.821** | ≥۰٫۷۰ ✅ |
+| fact_coverage | 0.711 | **0.744** | ≥۰٫۶۰ ✅ |
+| dose_coverage | 0.665 | 0.615 | ≥۰٫۴۵ ✅ |
+| completeness | 0.568 | **0.579** | ≥۰٫۴۵ ✅ |
+| citation_validity | 1.0 | **1.0** | ≥۰٫۹۵ ✅ |
+| quote_validity | — | (فعال نبود) | — |
+| p50 / p95 (ms) | 2631 / 4396 | **1830 / 4078** | ≤۳۰۰۰۰/≤۶۰۰۰۰ ✅ |
+| gate | GATE OK | **GATE OK** | — |
+
+**هـ) XLSX 212 (۱۰ سؤال اول به‌عنوان smoke test؛ منبع مرجع نسخهٔ قدیمی UpToDate):**
+fast: recall@5 0.4، section_hit 0.5، fact_coverage 0.75، keyword_coverage 0.576. محدودیت اصلی این فایل نگاشت عنوان مقاله‌های نسخهٔ قدیمی به عنوان فعلی شاخص و نبود planner LLM در سنجش deterministic است (سؤال‌های فارسی با نام‌های لاتین/نامنظم). فرمان `evaluate_clinical_bank` برای اجرای کامل و مقایسه آماده است.
+
+### ۴۹.۵ محدودیت‌ها و قدم بعدی روی سرور
+
+1. **در این محیط کلید chat LLM موجود نبود** (`AI_LAB_CREDENTIALS_FILE=/home/amir/Desktop/api_key_gapgpt` وجود نداشت)؛ بنابراین کالیبراسیون بالا روی **شواهد تحویلی به writer** و **پرامپت planner/writer** انجام شده، نه پاسخ نهایی LLM. مسیر embedding محلی فعال بود و همهٔ اعداد deterministic هستند.
+2. **اجرای واقعی روی سرور** (کلید و دیتابیس production موجود است):
+   - ابتدا `python manage.py check && python manage.py diagnose_smart_search --check-config`.
+   - سپس بنچمارک شواهد: `python manage.py evaluate_clinical_bank --csv ... --xlsx ... --mode both --limit 200` و بررسی `dose_coverage / fact_coverage / section_hit / keyword_coverage` (برای xlsx).
+   - گیت رگرسیون: `python manage.py evaluate_smart_search --mode fast --gates apps/ai_lab/benchmark/phase_c_gates.json --json /tmp/phase-c.json`.
+   - تست end-to-end واقعی با LLM: همان اسکریپت `services.answer` (با `provider.evaluation_budget`) روی چند سؤال نمونه از هر دو فایل؛ پاسخ نهایی باید شامل «دسته دارویی + عامل ارجح/خط اول + دوز و مسیر و دفعات» باشد و `part.retrieval.answer_audit` / `dose_validation` / `quote_grounding` را در trace ببینید. برای سؤال‌های به‌روزرسانی، `update_sections` و حضور مقالهٔ What's new در `evidence_articles` بررسی شود.
+3. **نکتهٔ تنظیمات:** `AI_LAB_FAST_DRUG_COMPLETION_MAX` پیش‌فرض 4 است؛ نیازی به تغییر env نیست. `AI_LAB_FAST_PATH_ENABLED=True` و `AI_LAB_DECOMPOSE_QUERIES=True` طبق rollout قبلی. تغییر کد پرامپت/ retrieval، امضای کش پاسخ را به‌طور خودکار عوض می‌کند (code_signature).
+4. **نتیجهٔ کلی:** مشکل «نمایش ندادن دوز/دسته دارویی/خط اول» از نبود محتوا نبود؛ در index همهٔ ۳۲۶ مقاله و ۹۹٫۷٪ facts و ۸۴٫۸٪ doses موجود بود. اصلاحات این بخش مسیر رساندن آن‌ها به writer را برای هر دو مسیر legacy و fast تضمین می‌کند (مونوگراف دارو/ترکیب، بخش‌های دوز/کنترااندیکاسیون/تعامل، Summary and Recommendations، جدول‌های ReferenceMedia، مقاله‌های به‌روزرسانی). گام بعدی، اجرای LLM واقعی روی سرور و بررسی پاسخ‌های gold است.

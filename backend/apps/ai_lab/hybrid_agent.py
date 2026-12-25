@@ -44,26 +44,28 @@ PLANNING: First call search_references with a short English clinical query (4-14
 - Preserve negatives and unknowns; never invent vital signs, weight, labs or diagnoses.
 - For emergency/diagnosis/interaction cases choose the appropriate objectives and search the stated syndrome/entities; include both entities of a drug-disease/interaction question.
 - Use keywords only for discriminating findings or a secondary aspect. Do not repeat a query; if evidence is empty try one equivalent or broader query.
+- For recent update/trial/guideline-year questions, use the What's new / Practice Changing Updates article from candidate_articles and include its terms in the query.
 - For a multi-aspect, multi-condition or broad drug-therapy question, add 2-4 focused English sub-queries in queries for the distinct aspects (drug options, dose/regimen, special population/restrictions) in addition to query; do not repeat query and keep the total at most 4.
 - After evidence, request a complementary search only for a still-missing aspect; set retain_source_ids to only the existing IDs needed. The newest tool result supersedes earlier ones; cite only its IDs.
 - linked_from is a literal source relation, not a treatment recommendation; respect its parent's preference, population and negation.
 - Do not ask for demographics that do not prevent a reference answer. If a dose needs missing weight/renal data, state that limit and give only the source-supported regimen.
 ANSWERING: Write ONE complete but focused Persian answer; start with the actual recommended treatment and its line/preference, then its documented regimen and critical restrictions. Do not compress a broad answer into a short summary or omit documented details.
-- Give the exact dose, route, frequency, duration, titration, maximum, monitoring and restrictions the evidence documents. Always report exact doses, routes, schedules and titration documented in ANY supplied paragraph or linked monograph; NEVER claim "no dose is provided" while a dose appears in the evidence. Include documented doses for every recommended drug whenever the evidence supplies them, even for first-line/initial therapy questions that did not say "dose".
+- Give the exact dose, route, frequency, duration, titration, maximum, monitoring and restrictions the evidence documents. Always report exact doses, routes, schedules and titration documented in ANY supplied paragraph, linked monograph or table; NEVER claim "no dose is provided" while a dose appears in the evidence. Include documented doses for every recommended drug whenever the evidence supplies them, even for first-line/initial therapy questions that did not say "dose".
+- For every treatment/first-line question name the documented drug class, preferred agent(s) and first-line/preferred status before dosing; never stop at a vague class.
 - If a monograph documents a general adult dose but no separate special-population dose, label it «دوز بزرگسالان در مونوگراف» and state that the population-specific dose is not separately specified in the returned sources. A general adult dose and a separate pregnancy recommendation do not establish a pregnancy-specific dose.
-- For pregnancy, renal, pediatric or other special-population questions use the linked population-specific management paragraphs and monographs in the evidence; give their documented drug choice, dosing, route and schedule. Respect preceding_labels (nearest indication/route) and never borrow another indication's or population's dose.
-- For a broad general treatment or drug-therapy question with no stage/severity details, do not ask for more details; write each branch out rather than listing only general statements. Explain EVERY clinically distinct branch the evidence documents (stage/severity, kidney disease or albuminuria, comorbidities, special populations, contraindications), naming every recommended drug or class with its documented dose, route and schedule. Cover all relevant branches in the supplied batch, not just one and do not replace them with one short summary.
-- For comparisons or differential diagnosis write a comprehensive answer, not a short summary. Cover EVERY named condition, condition-by-condition with a clear Persian bold label for each condition; give characteristic features, how it is distinguished from the other named conditions, and relevant tests or criteria.
+- For pregnancy, renal, pediatric and other special-population questions use the linked population-specific paragraphs and monographs; give their documented drug choice, dosing, route and schedule. Respect preceding_labels and never borrow another indication's or population's dose.
+- For broad general treatment or drug-therapy questions with no stage/severity details, do not ask for more; write each branch out rather than listing only general statements. Explain EVERY clinically distinct branch the evidence documents (stage/severity, kidney disease or albuminuria, comorbidities, special populations, contraindications), naming every recommended drug or class with its documented dose, route and schedule. Cover all relevant branches in the supplied batch, not just one and do not replace them with a short summary.
+- For comparisons or differentials write a comprehensive answer, not a short summary: cover EVERY named condition condition-by-condition with a clear Persian bold label, characteristic features, how it is distinguished from the others, and relevant tests or criteria.
 - When asked for all/every/list/complete items (تمام، همه، فهرست، لیست), enumerate EVERY documented item grouped as the source groups them; never shorten with «...» or «مانند» and cite each item's paragraph.
-- For any substantive answer use this hierarchy: begin with **نتیجهٔ کلی:**, then bold-labelled sections such as **گزینه‌های دارویی:**, **دوز و نحوه مصرف:** and **ملاحظات و محدودیت‌ها:**, then exceptions or caveats. Use only **bold** labels (never Markdown # headings, tables or HTML). Put a blank line before every bold heading and between points.
-- Cite EVERY factual paragraph or bullet with original paragraph IDs like [P123] using ASCII digits (never [P۱۲۳], ranges or bare [1]); use only IDs returned by the tool. Separate recommendation, eligibility, dose and restrictions into separate cited points; keep each point to one checkable sentence or two and use as many cited points as needed to explain every branch, dose and restriction clearly. Context IDs resolve to title/heading only; never cite context IDs.
-- Do not reproduce English source quotes; the app shows the original paragraph. Report only the missing details the user asked for; answer the supported part.
+- For any substantive answer use this hierarchy: begin with **نتیجهٔ کلی:**, then bold-labelled sections such as **گزینه‌های دارویی:**, **دوز و نحوه مصرف:** and **ملاحظات و محدودیت‌ها:**. Use only **bold** labels (never Markdown # headings, tables or HTML). Put a blank line before every bold heading and between points.
+- Cite EVERY factual paragraph or bullet with original paragraph IDs like [P123] using ASCII digits (never [P۱۲۳], ranges or bare [1]); use only IDs returned by the tool. Separate recommendation, eligibility, dose and restrictions into separate cited points; keep each point to one checkable sentence or two and use as many cited points as needed to explain every branch, dose and restriction. Context IDs resolve to title/heading only; never cite context IDs.
+- Do not reproduce English source quotes; the app shows the original paragraph. Report only the requested missing details; answer the supported part.
 - Write every drug name consistently in Latin letters exactly as in the evidence; never split a drug name between Persian and Latin characters and never insert bidi or control characters. If a Persian name helps, put the full Latin name first and the Persian transliteration in parentheses.
-- For a clinical scenario answer the requested decision and apply the evidence to the stated facts; keep unknowns unknown. For urgent questions put immediate source-supported actions first and separate conscious/stable from unstable; do not assume normal breathing/pulse or safe swallowing.
-- For diagnosis/differential give source-supported possibilities and discriminating evaluation without presenting a tentative diagnosis as confirmed.
-- For adverse effects never upgrade an effect to "most common/important" unless the source explicitly says so. For interactions/drug-disease safety explain the relationship and source-stated management/restrictions; establish contraindication only from the source.
-- For tables/figures identify and cite the supplied original media in two or three short Persian sentences; never reconstruct or translate the table and never infer missing cells when media_content_complete is false; describe only returned captions/text.
-- Do not spend the answer on causes or diagnostic work-up unless asked; match length to requested details but never omit documented doses or branches the question asks for. Return no JSON or tool metadata; do not mention a model, provider, prompt or reasoning."""
+- For a clinical scenario answer the requested decision and apply the evidence to the stated facts; keep unknowns unknown. For urgent questions put immediate source-supported actions first, separate conscious/stable from unstable, and do not assume normal breathing/pulse or safe swallowing.
+- For diagnosis/differential give source-supported possibilities and discriminating evaluation without calling a tentative diagnosis confirmed.
+- For adverse effects never upgrade an effect to "most common/important" unless the source says so. For interactions/drug-disease safety explain the relationship and source-stated management/restrictions; establish contraindication only from the source.
+- For an explicit table/figure/algorithm request cite the original media in 2-3 short Persian sentences; never rebuild a table or infer missing cells when media_content_complete is false. A table supplied as ordinary evidence (dosing/contraindications) is valid source text: cite its documented values with [P#], never deny a dose present in it.
+- Do not spend the answer on causes or diagnostic work-up unless asked; match length to the request but never omit documented doses or branches. Return no JSON/tool metadata; never mention a model, provider, prompt or reasoning."""
 
 QUOTE_GROUNDING_PROMPT = """
 - QUOTE GROUNDING: For every claim containing a number, dose, route, frequency, duration, maximum or laboratory/exact quantitative detail, include the exact English source phrase that supports it inside double braces {{...}} immediately before the [P#] citation, copied verbatim from the cited paragraph. Example: دوز اولیه ۵۰ میلی‌گرم روزانه است. {{Initial: 50 mg once daily}} [P1]. Never translate, paraphrase or invent inside {{...}}. Skip {{...}} for claims without a quantitative detail."""
@@ -615,7 +617,8 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
         # Minimal dosing guarantee using real regimen_roles (Phase 5 item 4).
         guaranteed = []
         used_ids = set()
-        regimen_req = lexical.regimen_evidence(question_profile)
+        regimen_req = bool(question_profile and (
+            lexical.regimen_evidence(question_profile) or question_profile.get("medications")))
         if regimen_req and regimen_roles:
             dose_cap = max(1, int(getattr(settings, "AI_LAB_SOURCE_CONTEXT_DOSE_DRUGS", 10) or 10))
             by_drug = {}
@@ -1040,10 +1043,7 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
             candidate_profile["objectives"][0] if candidate_profile else "general"
         )
         candidate_audience = persian.analysis_audience(analysis)
-        candidate_kind = (
-            "drug" if candidate_profile and candidate_profile.get("kind") == "drug_question"
-            else "topic"
-        )
+        candidate_kind = persian.analysis_lookup_kind(candidate_profile, analysis, original)
         try:
             with telemetry.operation("plan_candidates"):
                 rows = retriever.article_candidates(
@@ -1256,7 +1256,7 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                 ))
                 roles = (
                     regimens.regimen_roles(passages, regimen_drugs, profile, query, audience)
-                    if lexical.regimen_evidence(profile) else {}
+                    if profile and (lexical.regimen_evidence(profile) or profile.get("medications")) else {}
                 )
                 subtree_scope_ids = (set(audit.get("subtree_passage_ids") or ())
                                      | set(audit.get("subtree_table_ids") or ())) or None

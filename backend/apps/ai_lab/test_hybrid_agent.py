@@ -248,3 +248,36 @@ class HybridAgentTests(SimpleTestCase):
             ],
         )
         self.assertTrue(uncited)
+
+
+class MonographMatchingTests(SimpleTestCase):
+    def test_combination_monograph_precedes_single_ingredient_monograph(self):
+        from unittest.mock import patch
+        from . import monographs
+        rows = (
+            ("8676", "Amoxicillin and clavulanate: Drug information"),
+            ("8673", "Amoxicillin: Drug information"),
+            ("9000", "Unrelated: Drug information"),
+        )
+        with patch.object(monographs, "_catalog", return_value=rows), \
+                patch.object(monographs, "title_candidates", side_effect=[
+                    (("8673", "Amoxicillin: Drug information"),), ()
+                ]):
+            result = monographs.matched_candidates(
+                "generation", "amoxicillin clavulanate renal dosing", ["amoxicillin"])
+        self.assertEqual(result[0][0], "8676")
+        self.assertEqual([row[0] for row in result], ["8676", "8673"])
+
+    def test_first_named_medication_keeps_its_monograph_order(self):
+        from unittest.mock import patch
+        from . import monographs
+        with patch.object(monographs, "_catalog", return_value=()), \
+                patch.object(monographs, "title_candidates", side_effect=[
+                    (("9630", "Methotrexate: Drug information"),),
+                    (("9548", "Leucovorin: Drug information"),),
+                    (),
+                ]):
+            result = monographs.matched_candidates(
+                "generation", "methotrexate leucovorin dosing",
+                ["methotrexate", "leucovorin"])
+        self.assertEqual([row[0] for row in result], ["9630", "9548"])

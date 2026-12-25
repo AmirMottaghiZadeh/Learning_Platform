@@ -246,7 +246,7 @@ def _regimen_drug_names(generation, passages, question_profile):
     if not question_profile:
         return []
     from apps.ai_lab import lexical
-    if not lexical.regimen_evidence(question_profile):
+    if not (lexical.regimen_evidence(question_profile) or question_profile.get("medications")):
         return []
     try:
         from . import regimens
@@ -401,6 +401,133 @@ def search_fast(retriever, queries, *, question="", audience="general", intent="
             vector_scores_value = vector_scores.get(row.pk, 0.0)
             passage_vector_scores[identifier] = max(
                 passage_vector_scores.get(identifier, 0.0), vector_scores_value)
+
+    # Fast path must not lose the monograph's requested dosing/safety section
+    # or a guideline's Summary and Recommendations simply because chunk-level
+    # cosine top-k missed it. These rules are deterministic and bounded.
+    primary_query = queries[0]
+    named = []
+    if question_profile and question_profile.get("medications"):
+        try:
+            named = retriever._named_monographs(
+                f"{primary_query} {question}", question_profile, audience, limit=4)
+        except Exception:
+            named = []
+    base_paragraph = max(paragraph_scores.values(), default=1.0) or 1.0
+    extra_ids = []
+    def add_rows(extra_rows, priority=0.0):
+        nonlocal passages, extra_ids
+        if not extra_rows:
+            return []
+        existing = {passage.id: passage for passage in passages}
+        made = list(retriever.passages(extra_rows, consume=False))
+        added = []
+        for passage in made:
+            # A chunk already retrieved by cosine still needs the guarantee:
+            # its top-k score must not keep a requested dosing/summary block
+            # below the evidence ceiling.
+            if passage.id in existing:
+                paragraph_scores[passage.id] = max(paragraph_scores.get(passage.id, 0.0), priority)
+                passage_vector_scores.setdefault(passage.id, 0.0)
+                continue
+            paragraph_scores[passage.id] = max(paragraph_scores.get(passage.id, 0.0), priority)
+            passage_vector_scores.setdefault(passage.id, 0.0)
+            extra_ids.append(passage.id)
+            added.append(passage)
+            existing[passage.id] = passage
+        passages.extend(added)
+        return added
+    # A named drug's requested monograph section is the answer; a drug named
+    # only inside a guideline has no such priority (its dose rows are pulled
+    # through the normal regimen guarantee below).
+    diagnostic_kind = lookup_kind == "drug"
+    monograph_sections = getattr(retriever, "_monograph_chunks", None)
+    if monograph_sections is not None:
+        try:
+            add_rows(monograph_sections(
+                named, primary_query, question_profile, audience, intent,
+                question=question or primary_query, limit=8),
+                priority=(base_paragraph + 1.0) if diagnostic_kind else 0.0)
+        except Exception:
+            logger.warning("fast_monograph_sections_failed", exc_info=True)
+    try:
+        # A drug named only in a guideline recommendation needs its monograph
+        # dose rows, exactly as the legacy source-context dose sweep does. Keep
+        # the added set small so it cannot crowd out the recommendation chunk.
+        complete_drugs = getattr(retriever, "complete_mentioned_drugs", None)
+        if complete_drugs is None:
+            completed, drug_audit = list(passages), {"enabled": False}
+        else:
+            completed, drug_audit = complete_drugs(
+                passages, question=question or primary_query, query=primary_query,
+                intent=intent, question_profile=question_profile, audience=audience,
+                vector_scores=passage_vector_scores or None)
+        original_ids = {passage.id for passage in passages}
+        cap = max(1, int(getattr(settings, "AI_LAB_FAST_DRUG_COMPLETION_MAX", 4) or 4))
+        additions = [passage for passage in completed if passage.id not in original_ids][:cap]
+        if additions:
+            for passage in additions:
+                paragraph_scores[passage.id] = max(paragraph_scores.get(passage.id, 0.0), 0.0)
+                passage_vector_scores.setdefault(passage.id, 0.0)
+                extra_ids.append(passage.id)
+            passages.extend(additions)
+    except Exception:
+        drug_audit = {"enabled": False}
+        logger.warning("fast_drug_completion_failed", exc_info=True)
+    try:
+        topics = [row.source_id for row in rows if getattr(row, "source_kind", "") != "drug"]
+        article_best = {}
+        for passage in passages:
+            if passage.media:
+                continue
+            score = max(float(paragraph_scores.get(passage.id, 0.0) or 0.0),
+                        float(passage_vector_scores.get(passage.id, 0.0) or 0.0))
+            article_best[passage.article_id] = max(article_best.get(passage.article_id, 0.0), score)
+        ranked_articles = sorted(article_best, key=lambda aid: (-article_best[aid], aid))
+        topic_ids = list(dict.fromkeys([
+            *ranked_articles[:4],
+            *[str(item) for item in (scoped_sources or ())],
+            *topics,
+        ]))
+        recommendation = getattr(retriever, "_recommendation_chunks", None)
+        if recommendation is not None:
+            add_rows(recommendation(
+                topic_ids[:6], primary_query, question or primary_query,
+                question_profile, audience, intent, limit=6),
+                priority=base_paragraph + 1.0)
+    except Exception:
+        logger.warning("fast_recommendation_sections_failed", exc_info=True)
+    update_sections = []
+    try:
+        update_method = getattr(retriever, "_update_chunks", None)
+        if update_method is not None:
+            update_rows = update_method(primary_query, question or primary_query, audience, limit=4)
+            added = add_rows(update_rows, priority=base_paragraph + 1.5)
+            update_sections = [passage.id for passage in added]
+    except Exception:
+        logger.warning("fast_update_sections_failed", exc_info=True)
+    selected_media = 0
+    try:
+        from . import media
+        media_articles = list(dict.fromkeys(passage.article_id for passage in passages if not passage.media))
+        if media_articles:
+            found_media = media.search(
+                retriever.generation, primary_query, article_ids=media_articles,
+                audience=audience, kinds=media.requested_kinds(question or primary_query),
+                scoped=True, implicit=True)
+            permitted = [passage for passage in found_media if retriever.permitted(passage.article_id)]
+            existing = {passage.id for passage in passages}
+            added_media = [passage for passage in permitted if passage.id not in existing][:2]
+            if added_media:
+                selected_media = len(added_media)
+                add_rows([], 0.0)
+                for passage in added_media:
+                    paragraph_scores[passage.id] = max(paragraph_scores.get(passage.id, 0.0), base_paragraph * 0.5)
+                    passage_vector_scores.setdefault(passage.id, 0.0)
+                    extra_ids.append(passage.id)
+                passages.extend(added_media)
+    except Exception:
+        logger.warning("fast_media_search_failed", exc_info=True)
     passage_ids = [passage.id for passage in passages]
     audit = {
         "engine": FAST_ENGINE,
@@ -409,7 +536,7 @@ def search_fast(retriever, queries, *, question="", audience="general", intent="
         "degraded": None,
         "selected_chunks": len(rows),
         "selected_passages": len(passages),
-        "selected_media": 0,
+        "selected_media": selected_media,
         "context_tokens": sum(token_count(passage.text or "") for passage in passages),
         "chunk_context_tokens": sum(token_count(row.text or "") for row in rows),
         "embedding": {
@@ -426,6 +553,9 @@ def search_fast(retriever, queries, *, question="", audience="general", intent="
         },
         "subtree_passage_ids": passage_ids,
         "subtree_table_ids": [],
+        "monograph_sections": extra_ids[:8],
+        "update_sections": update_sections,
+        "drug_fact_completion": drug_audit if isinstance(drug_audit, dict) else {"enabled": False},
         "source_context": {
             "enabled": False,
             "regimen_drugs": _regimen_drug_names(

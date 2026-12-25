@@ -250,7 +250,7 @@ def treatment_drugs(passage, catalog, class_follow):
 
 def regimen_roles(passages, drugs, profile, query="", audience="general", *, source_parents=None):
     """Map original paragraph IDs to (drug, component) pairs for the asked indication."""
-    if not profile or not lexical.regimen_evidence(profile):
+    if not profile or not (lexical.regimen_evidence(profile) or profile.get("medications")):
         return {}
     names = {normalize(name) for name in drugs} or {""}
     conditions = [normalize(c["name"]) for c in profile.get("conditions", ()) if c["status"] != "excluded"]

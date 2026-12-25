@@ -103,14 +103,19 @@ def passage_is_citable(passage):
     params = target.get("params")
     if not isinstance(params, dict):
         return False
-    if not str(params.get("id") or "").strip() or not str(params.get("sectionId") or "").strip():
-        return False
-    if not str(params.get("searchAnchor") or "").strip():
+    if not str(params.get("id") or "").strip():
         return False
     content_hash = str(getattr(passage, "content_hash", "") or "")
     if not re.fullmatch(r"[0-9a-f]{64}", content_hash):
         return False
-    return bool(getattr(passage, "text", None) or getattr(passage, "media", None))
+    if getattr(passage, "media", None):
+        return bool(str(params.get("mediaKey") or "").strip()
+                    and str(params.get("mediaContentHash") or "").strip())
+    if not str(params.get("sectionId") or "").strip():
+        return False
+    if not str(params.get("searchAnchor") or "").strip():
+        return False
+    return bool(getattr(passage, "text", None))
 
 
 def quote_is_valid(quote, passages):

@@ -223,3 +223,42 @@ class LexiconCacheTests(SimpleTestCase):
             persian._prune_cached()
         self.assertEqual(sorted(path.name for path in directory.iterdir()),
                          ["persian-lexicon-1.pickle", "persian-lexicon-2.pickle"])
+
+
+class AnalysisProfileMappingTests(SimpleTestCase):
+    def test_lexicon_dosing_intent_maps_to_profile_objective_and_regimen(self):
+        self.assertEqual(persian.analysis_objectives({"intents": ["dosing", "renal"]}),
+                         ["dose", "renal_dose"])
+        profile = persian.analysis_profile({
+            "available": True,
+            "subjects": [{"fa": "متفورمین", "en": "metformin", "kind": "drug"}],
+            "intents": ["dosing"], "contexts": ["kidney"], "population": [], "query": "metformin kidney dosing",
+        })
+        self.assertEqual(profile["objectives"], ["dose"])
+        self.assertTrue(profile["regimen_requested"])
+        self.assertEqual(persian.analysis_lookup_kind(profile), "drug")
+
+    def test_analysis_profile_caps_conditions_to_the_planner_schema_limit(self):
+        subjects = [{"fa": f"بیماری {n}", "en": f"condition {n}", "kind": "condition"} for n in range(6)]
+        profile = persian.analysis_profile({
+            "available": True, "subjects": subjects, "intents": [], "contexts": [], "population": [],
+            "query": "conditions",
+        })
+        self.assertEqual(len(profile["conditions"]), 4)
+
+    def test_lookup_kind_keeps_disease_role_questions_on_the_topic_article(self):
+        profile = {
+            "kind": "drug_disease", "objectives": ["general"],
+            "medications": ["colchicine"], "conditions": [{"name": "gout", "status": "reported"}],
+            "constraints": [],
+        }
+        self.assertEqual(persian.analysis_lookup_kind(
+            profile, question="کلشی‌سین در درمان حمله نقرس چه جایگاهی دارد؟"), "topic")
+        self.assertEqual(persian.analysis_lookup_kind(
+            profile, question="حداقل فاصله زمانی ایمن پس از تزریق چقدر است؟"), "drug")
+
+    def test_update_question_detection_handles_persian_digits_and_english_months(self):
+        self.assertTrue(persian.is_update_question("بر اساس شواهد آوریل ۲۰۲۶ چه تغییری رخ داده است؟"))
+        self.assertTrue(persian.is_update_question("What's new in cardiovascular medicine?"))
+        self.assertTrue(persian.is_update_question("گزارش کارآزمایی تصادفی‌شده جدید"))
+        self.assertFalse(persian.is_update_question("دوز وانکومایسین در نارسایی کلیه چیست؟"))

@@ -153,6 +153,7 @@ class Command(BaseCommand):
                     profile = None
             audience = persian.analysis_audience(analysis) or "general"
             intent = (profile or {}).get("objectives", ["general"])[0]
+            lookup_kind = persian.analysis_lookup_kind(profile, analysis, question)
             semantic_queries = persian.clinical_queries(query, analysis, profile)
             retriever = HybridRetriever(request, generation=generation)
             with trace.activate():
@@ -163,7 +164,7 @@ class Command(BaseCommand):
                         query, question=search_question,
                         semantic_query=semantic_queries[0] if semantic_queries else query,
                         semantic_queries=semantic_queries,
-                        question_profile=profile, intent=intent, lookup_kind="topic",
+                        question_profile=profile, intent=intent, lookup_kind=lookup_kind,
                         audience=audience, keywords=[],
                     )
 
@@ -177,7 +178,7 @@ class Command(BaseCommand):
                         with telemetry.operation("retrieval"):
                             passages, audit = fast_retrieval.search_fast(
                                 retriever, fast_queries, question=search_question,
-                                audience=audience, intent=intent, lookup_kind="topic",
+                                audience=audience, intent=intent, lookup_kind=lookup_kind,
                                 question_profile=profile,
                             )
                         if not passages:
@@ -197,7 +198,7 @@ class Command(BaseCommand):
                 ))
                 roles = (
                     regimens.regimen_roles(passages, regimen_drugs, profile, query, audience)
-                    if profile and lexical.regimen_evidence(profile) else {}
+                    if profile and (lexical.regimen_evidence(profile) or profile.get("medications")) else {}
                 )
                 subtree_scope_ids = (
                     set(audit.get("subtree_passage_ids") or ())
@@ -209,7 +210,7 @@ class Command(BaseCommand):
                 )
                 ordered = agent.ordered_evidence(
                     passages, query, requirements, question,
-                    question_profile=profile, intent=intent, lookup_kind="topic",
+                    question_profile=profile, intent=intent, lookup_kind=lookup_kind,
                     audience=audience, keywords=[],
                     regimen_roles=roles or None,
                     vector_scores=vector_scores,

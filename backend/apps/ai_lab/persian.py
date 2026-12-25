@@ -331,6 +331,67 @@ def english_phrase(text):
     return " ".join(dict.fromkeys(label for label in labels if label))
 
 
+
+# The lexicon emits fine-grained intent labels; question_profile.OBJECTIVES is
+# the typed vocabulary the retrieval and ordering code understand. Keep this
+# mapping in one place so a dose/contraindication question reaches the same
+# regimen/safety guarantees on the deterministic path as a planner profile.
+_INTENT_OBJECTIVE = {
+    "dosing": "dose", "dosage": "dose", "dosage_forms": "dose", "administration": "dose",
+    "renal": "renal_dose",
+    "contraindications": "contraindications", "warnings": "contraindications",
+    "adverse": "adverse_effects",
+    "interaction": "interaction", "food_interaction": "interaction",
+    "pregnancy": "pregnancy", "monitoring": "monitoring", "comparison": "comparison",
+    "prevention": "prevention", "diagnosis": "diagnosis", "differential": "differential",
+    "clinical_features": "diagnosis", "screening": "prevention",
+    "treatment": "treatment", "drug_therapy": "drug_therapy", "alternative": "treatment",
+    "mechanism": "mechanism", "pharmacokinetics": "mechanism", "indications": "indications",
+    "overdose": "emergency_care",
+}
+
+
+def analysis_objectives(analysis):
+    """Map lexicon intent labels to bounded question-profile objectives."""
+    result = []
+    for intent in ((analysis or {}).get("intents") or ()):
+        objective = _INTENT_OBJECTIVE.get(intent, intent if intent in {
+            "emergency_care", "diagnosis", "differential", "drug_therapy", "treatment",
+            "dose", "renal_dose", "adverse_effects", "contraindications", "interaction",
+            "pregnancy", "mechanism", "indications", "monitoring", "comparison",
+            "prevention", "general"} else None)
+        if objective and objective not in result:
+            result.append(objective)
+    return result
+
+
+def analysis_lookup_kind(profile, analysis=None, question=""):
+    """Choose a monograph lookup only when the named drug is the subject.
+
+    A disease-therapy/guideline question can mention a medication in its
+    vignette; it still needs the topic article. A dose, renal/hepatic,
+    contraindication, adverse-effect, interaction, pregnancy or monitoring
+    question about a named drug needs the drug monograph.
+    """
+    if not profile or not (profile.get("medications") or ()):
+        return "topic"
+    objectives = set(profile.get("objectives") or ())
+    drug_objectives = {"dose", "renal_dose", "contraindications", "adverse_effects",
+                       "interaction", "pregnancy", "monitoring", "indications", "mechanism"}
+    if profile.get("kind") == "drug_question" or objectives & drug_objectives:
+        return "drug"
+    constraints = " ".join(str(item) for item in (profile.get("constraints") or ()))
+    if constraints and re.search(
+            r"kidney|renal|dialysis|hepatic|liver|pregnan|lactat|breastfeed|older|geriatric|pediatric|neonat",
+            constraints, re.I):
+        return "drug"
+    # A general/diagnosis profile can still be a drug-adjustment or safety
+    # question ("minimum interval", "is this form allowed?", "status of use").
+    text = question or (analysis or {}).get("query") or ""
+    if re.search(r"دوز|دوزینگ|فاصله زمانی|حداقل|حداکثر|کاندید|وضعیت مصرف|مجاز|تنظیم دوز|عوارض|تداخل|منع مصرف|پایش|سطح دارو|ایمنی دارو", text, re.I):
+        return "drug"
+    return "topic"
+
 def analysis_profile(analysis):
     """Minimal retrieval profile built from the deterministic Persian analysis.
 
@@ -364,13 +425,7 @@ def analysis_profile(analysis):
             *(analysis.get("population") or ()),
         ] if isinstance(value, str) and str(value).strip()
     ))[:6]
-    objectives = list(dict.fromkeys(
-        intent for intent in (analysis.get("intents") or ())
-        if intent in {"emergency_care", "diagnosis", "differential", "drug_therapy", "treatment",
-                      "dose", "renal_dose", "adverse_effects", "contraindications", "interaction",
-                      "pregnancy", "mechanism", "indications", "monitoring", "comparison",
-                      "prevention", "general"}
-    ))[:4]
+    objectives = analysis_objectives(analysis)[:4]
     if not objectives:
         objectives = ["general"]
     kind = "drug_question" if medications and not conditions else (
@@ -378,12 +433,12 @@ def analysis_profile(analysis):
     )
     return {
         "kind": kind,
-        "objectives": objectives,
+        "objectives": objectives[:4],
         "focus": str(analysis.get("query") or "").strip(),
         "regimen_requested": bool({"treatment", "drug_therapy", "dose", "renal_dose"} & set(objectives)),
-        "conditions": conditions,
-        "medications": medications,
-        "constraints": constraints,
+        "conditions": conditions[:4],
+        "medications": medications[:4],
+        "constraints": constraints[:6],
     }
 
 
@@ -461,6 +516,22 @@ def enrich_profile(profile, analysis):
     return result
 
 
+UPDATE_QUESTION = re.compile(
+    r"what['’]?s new|practice changing|به[\s\u200c]?روزرسانی|به[\s\u200c]?روز شده|"
+    r"آخرین\s+(?:راهنما|توصیه|شواهد|به[\s\u200c]?روزرسانی)|جدیدترین\s+(?:راهنما|شواهد|توصیه)|"
+    r"(?:ژانویه|فوریه|مارس|آوریل|مه|ژوئن|جولای|اوت|سپتامبر|اکتبر|نوامبر|دسامبر|january|february|march|april|may|june|july|august|september|october|november|december)"
+    r"[^\n]{0,40}20(?:2[4-9]|3\d)|20(?:2[4-9]|3\d)[^\n]{0,30}(?:guideline|update|trial|approval|warning)|"
+    r"کارآزمایی|مطالعه\s+(?:بالینی|تصادفی)|randomi[sz]ed\s+trial|\btrial\b|\bFDA\b|"
+    r"تأییدیه|تاییدیه|approval|whats new", re.I)
+
+
+_FA_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+
+
+def is_update_question(text):
+    return bool(UPDATE_QUESTION.search(str(text or "").translate(_FA_DIGITS)))
+
+
 def analyze(question):
     """Resolve the Persian question to canonical English concepts.
 
@@ -510,7 +581,24 @@ def analyze(question):
     terms = [row["en"] for row in subjects] + contexts
     terms += [hint for name in intents for hint in _INTENT_HINTS.get(name, "").split()]
     terms += [name for name in population if name in _POPULATIONS and name not in {"prehospital"}]
-    terms = list(dict.fromkeys(term for term in terms if term))[:16]
+    # Persian clinical questions often carry the exact English drug/test/trial
+    # name (T. gondii, TMP-SMX, GOLD, CD4). The lexicon only resolves what it
+    # knows; keep the unrecognized Latin terms so retrieval still sees them.
+    latin_words = re.findall(r"[A-Za-z][A-Za-z0-9]*(?:[./-][A-Za-z0-9]+)*", question)
+    known = {term.casefold() for term in terms if isinstance(term, str)}
+    for word in latin_words:
+        cleaned = word.strip(".-/").lower()
+        if (len(cleaned) >= 2 and cleaned not in {"the", "and", "with", "for", "from", "that", "this", "are", "was", "not", "but", "may"}
+                and cleaned not in known):
+            terms.append(word.strip(".-/"))
+            known.add(cleaned)
+            if len(terms) >= 20:
+                break
+    if is_update_question(question):
+        # Recent-update questions are answered by the source's What's new /
+        # Practice Changing Updates articles; expose those terms to retrieval.
+        terms.extend(["what's new", "practice changing updates"])
+    terms = list(dict.fromkeys(term for term in terms if term))[:22]
     result.update(subjects=subjects, contexts=contexts, intents=intents, population=population,
                   english_terms=terms, query=" ".join(terms),
                   unknown_fa=list(tagging.unknown)[:8], confirmed=confirmed and bool(subjects),

@@ -410,6 +410,11 @@ class HybridRetriever:
         # "hemorrhagic stroke"), which is how a scope ended up searching only
         # the ordinary hypertension chapter.
         by_id = {article.source_id: article for article in rows}
+        # The caller's explicit medication/title picks keep a root slot before
+        # broad condition chapters fill the whole scope.
+        for identifier in preferred:
+            if identifier in by_id:
+                take(by_id[identifier])
         # A population/context-specific article whose title names the condition
         # and the requested context (pregnancy/renal/…) is a primary source;
         # take it before alias-group roots can fill the whole scope. Exclude
@@ -472,8 +477,10 @@ class HybridRetriever:
         is then a prior and an expansion start point, never a three-article
         filter that makes every other article unreachable.
         """
+        named_monographs = self._named_monographs(query, profile, audience)
+        update_ids = self._update_article_ids(query, audience)
         if lookup_kind == "drug" or not settings.AI_LAB_TAG_SCOPED_SEARCH:
-            return list(dict.fromkeys(identifiers))
+            return list(dict.fromkeys([*update_ids, *identifiers, *named_monographs]))
         if connections[indexing.alias()].vendor != "postgresql":
             # lexical_ids raises HYBRID_REQUIRES_POSTGRESQL with a clear code;
             # the shortlist must not fail first with a backend error.
@@ -505,6 +512,7 @@ class HybridRetriever:
         if conditions:
             result.extend(source_id for source_id, _ in title_condition_candidates(
                 self.generation.source_generation, conditions=conditions, limit=40))
+        result.extend([*update_ids, *named_monographs])
         return list(dict.fromkeys(result))
 
     def article_candidates(self, query, *, audience="general", intent="general", lookup_kind="topic",
@@ -520,9 +528,13 @@ class HybridRetriever:
         query = query.strip()
         limit = max(1, min(60, limit or settings.AI_LAB_PLAN_CANDIDATE_ARTICLES))
         catalog = self.catalog_ids(query, audience, intent, lookup_kind, profile)
-        identifiers = self.article_shortlist(catalog, query, audience, intent, lookup_kind, profile)
+        named_monographs = self._named_monographs(query, profile, audience)
+        update_ids = self._update_article_ids(query, audience)
+        identifiers = self.article_shortlist(
+            [*update_ids, *named_monographs, *catalog], query, audience, intent, lookup_kind, profile)
         roots = self._choose_roots(identifiers, query, audience, lookup_kind, intent, profile,
-                                   groups=getattr(self, "_catalog_groups", ()), limit=limit)
+                                   groups=getattr(self, "_catalog_groups", ()), limit=limit,
+                                   preferred=(*update_ids, *named_monographs))
         rows = {row.source_id: row for row in ReferenceArticle.objects.filter(
             generation_id=self.generation.source_generation, source_id__in=roots, is_directory=False)}
         return [{"id": identifier, "title": rows[identifier].title} for identifier in roots if identifier in rows]
@@ -562,8 +574,304 @@ class HybridRetriever:
         self.validate()
         return focused
 
+    def _update_article_ids(self, query, audience="general", limit=4):
+        """Rank the source's What's new / Practice Changing Updates articles."""
+        from apps.ai_lab import persian
+        if not persian.is_update_question(query or ""):
+            return []
+        candidates = list(ReferenceArticle.objects.filter(
+            generation_id=self.generation.source_generation, is_directory=False,
+            title__iregex=r"what['’]?s new|practice changing updates",
+        ).values_list("source_id", "title")[:80])
+        if not candidates:
+            return []
+        identifiers = [source_id for source_id, _ in candidates]
+        generic = {"what", "whats", "s", "new", "practice", "changing", "update", "updates",
+                   "clinical", "medicine", "drug", "therapy", "disease", "diseases", "treatment",
+                   "management", "dosing", "diagnosis", "guideline", "guidelines", "trial",
+                   "trials", "study", "january", "february", "march", "april", "may", "june",
+                   "july", "august", "september", "october", "november", "december"}
+        terms = [word for word in lexical.tokens(query)
+                 if word not in lexical.STOP_WORDS and word not in generic
+                 and not word.isdigit() and len(word) > 2][:12]
+        if not terms:
+            return identifiers[:limit]
+        expression = SearchQuery(" OR ".join(terms), config="english", search_type="websearch")
+        base = SearchChunk.objects.filter(generation=self.generation, source_id__in=identifiers)
+        if audience == "pediatric":
+            base = base.exclude(audience="adult")
+        elif audience == "adult":
+            base = base.exclude(audience="pediatric")
+        rows = list(base.filter(search_document=expression).annotate(
+            score=SearchRank(F("search_document"), expression)).order_by("-score", "pk")[:30])
+        ranked = []
+        for row in rows:
+            if row.source_id not in ranked:
+                ranked.append(row.source_id)
+            if len(ranked) >= limit:
+                break
+        return ranked
+
+    def _update_chunks(self, query, question="", audience="general", limit=4):
+        """Exact source-update chunks for a question about a recent update/trial."""
+        from apps.ai_lab import persian
+        text = f"{question or ''} {query or ''}"
+        if not persian.is_update_question(text):
+            return []
+        articles = list(ReferenceArticle.objects.filter(
+            generation_id=self.generation.source_generation, is_directory=False,
+            title__iregex=r"what['’]?s new|practice changing updates",
+        ).values_list("source_id", flat=True)[:80])
+        if not articles:
+            return []
+        generic = {"what", "whats", "s", "new", "practice", "changing", "update", "updates",
+                   "clinical", "medicine", "drug", "therapy", "disease", "diseases", "treatment",
+                   "management", "dosing", "diagnosis", "guideline", "guidelines", "trial",
+                   "trials", "study", "january", "february", "march", "april", "may", "june",
+                   "july", "august", "september", "october", "november", "december"}
+        terms = [word for word in lexical.tokens(query)
+                 if word not in lexical.STOP_WORDS and word not in generic
+                 and not word.isdigit() and len(word) > 2][:12]
+        if not terms:
+            return []
+        expression = SearchQuery(" OR ".join(terms), config="english", search_type="websearch")
+        base = SearchChunk.objects.filter(generation=self.generation, source_id__in=articles)
+        if audience == "pediatric":
+            base = base.exclude(audience="adult")
+        elif audience == "adult":
+            base = base.exclude(audience="pediatric")
+        rows = list(base.filter(search_document=expression).annotate(
+            score=SearchRank(F("search_document"), expression)).order_by("-score", "pk")[:40])
+        selected, seen = [], set()
+        per_article = {}
+        for row in rows:
+            if per_article.get(row.source_id, 0) >= 2:
+                continue
+            if row.pk in seen:
+                continue
+            per_article[row.source_id] = per_article.get(row.source_id, 0) + 1
+            seen.add(row.pk); selected.append(row)
+            if len(selected) >= limit:
+                break
+        return selected
+
+    def _named_monographs(self, query, profile, audience="general", limit=4):
+        """Exact/combination monographs for the medications named in the question."""
+        if not profile or not profile.get("medications"):
+            return []
+        key = (query, tuple(str(name) for name in profile.get("medications", ())), audience, limit)
+        cached = self.__dict__.setdefault("_named_monograph_cache", {}).get(key)
+        if cached is not None:
+            return list(cached)
+        try:
+            rows = monographs.matched_candidates(
+                self.generation.source_generation, query,
+                profile.get("medications", ()), audience, limit=limit)
+        except Exception:
+            rows = ()
+        result = [identifier for identifier, _ in rows if self.permitted(identifier)]
+        self.__dict__["_named_monograph_cache"][key] = result
+        return list(result)
+
+    def _monograph_section_patterns(self, query, profile, audience, intent):
+        """Source headings for the aspect/population the question asks about.
+
+        Explicitly requested aspect patterns come before population-context
+        patterns and the default adult dosing block, so a limited section
+        budget cannot drop the asked contraindication/interaction section.
+        """
+        profile = profile or {}
+        objectives = set(profile.get("objectives") or ()) | ({intent} if intent else set())
+        constraints = " ".join(str(item) for item in (profile.get("constraints") or ()))
+        text = " ".join((query or "", constraints))
+        patterns = []
+
+        def add(pattern):
+            if pattern not in patterns:
+                patterns.append(pattern)
+
+        # 1) Explicit planner/lexicon objectives.
+        if "renal_dose" in objectives:
+            add(r"dosing[^\n]*kidney|kidney impairment|renal impairment|dialysis")
+        if "contraindications" in objectives:
+            add(r"contraindicat")
+            add(r"boxed warning|warnings/precautions")
+        if "interaction" in objectives:
+            add(r"drug interactions")
+            add(r"contraindicat")
+        if "adverse_effects" in objectives:
+            add(r"adverse reactions")
+        if "pregnancy" in objectives:
+            add(r"pregnancy considerations|breastfeeding considerations")
+        if "monitoring" in objectives:
+            add(r"monitoring parameters")
+        # 2) Population/organ constraints and query population words.
+        if re.search(r"kidney|renal|dialysis|crcl|egfr|کلیوی|کلیه|دیالیز", text, re.I):
+            add(r"dosing[^\n]*kidney|kidney impairment|renal impairment|dialysis")
+        if re.search(r"hepatic|liver|cirrhos|کبد|سیروز", text, re.I):
+            add(r"dosing[^\n]*liver|liver impairment|hepatic impairment")
+        if audience == "pediatric" or re.search(r"pediatric|child|infant|neonat|اطفال|کودک", text, re.I):
+            add(r"dosing[^\n]*pediatric|pediatric drug information")
+        if re.search(r"older|geriatric|elderly|سالمند|(?:≥|>=)\s*7[05]\b|۷[05]\s*سال", text, re.I):
+            add(r"dosing[^\n]*older")
+        if re.search(r"obesity|bariatric|چاقی", text, re.I):
+            add(r"dosing[^\n]*obesity")
+        # 3) Question wording for safety/interaction/adverse/monitoring/warnings.
+        if re.search(r"contraindication|منع مصرف|ممنوعیت|آیا\s+(?:می\s?توان|مجاز|باید)|وضعیت مصرف|کاندید|ایمنی|بی.?خطر|سازگار|"
+                     r"\b(?:safe|suitab\w*|eligible|can\s+(?:start|use|receive|continue)|should\s+(?:start|use|continue))\b", text, re.I):
+            add(r"contraindicat")
+            add(r"boxed warning|warnings/precautions")
+        if re.search(r"interaction|تداخل|ترکیب|هم.?زمان|همراه|concomitant|coadmin|coadministr\w*|combination therapy|combined with|together", text, re.I):
+            add(r"drug interactions")
+            add(r"contraindicat")
+        if re.search(r"adverse|side effect|عوارض", text, re.I):
+            add(r"adverse reactions")
+        if re.search(r"pregnan|lactat|breastfeed|باردار|شیرده", text, re.I):
+            add(r"pregnancy considerations|breastfeeding considerations")
+        if re.search(r"monitoring|پایش|پیگیری", text, re.I):
+            add(r"monitoring parameters")
+        if re.search(r"boxed warning|هشدار جعبه|warning|هشدار", text, re.I):
+            add(r"boxed warning|warnings/precautions")
+        # 4) Default adult dosing for dose/treatment/named-medication questions.
+        if objectives & {"dose", "renal_dose", "treatment", "drug_therapy"} or profile.get("medications"):
+            add(r"dosing:\s*adult|dosing[^\n]*adult|\bdosing\b")
+        return patterns
+
+    def _monograph_chunks(self, identifiers, query, profile, audience, intent, *, question="", limit=8):
+        """Read the requested monograph section directly from the chunk index.
+
+        A drug-in-disease question can carry a low cosine score on the
+        monograph's dosing block; the named-drug guarantee must not depend on
+        that score. These rows enter normal ordering/admission as original
+        chunks with normal citations.
+        """
+        identifiers = [str(identifier) for identifier in dict.fromkeys(identifiers or ()) if identifier]
+        if not identifiers:
+            return []
+        patterns = self._monograph_section_patterns(question or query, profile, audience, intent)
+        if not patterns:
+            return []
+        base = SearchChunk.objects.filter(generation=self.generation, source_id__in=identifiers[:8])
+        # General monographs tag a heading "Dosing: Adult" as adult; only a
+        # pediatric question excludes adult chunks, and only an adult question
+        # excludes pediatric chunks. General must keep both.
+        if audience == "pediatric":
+            base = base.exclude(audience="adult")
+        elif audience == "adult":
+            base = base.exclude(audience="pediatric")
+        else:
+            base = base.exclude(audience="pediatric")
+        rows, seen = [], set()
+        identifiers = [str(identifier) for identifier in identifiers if identifier][:6]
+        per_article = max(2, limit // max(1, min(len(identifiers), 4)))
+        # Allocate by named medication order, then by requested aspect, so the
+        # first-named drug and the asked section both keep a share.
+        for identifier in identifiers:
+            article = base.filter(source_id=identifier)
+            taken_article = 0
+            for pattern in patterns:
+                matched = list(article.filter(Q(heading__iregex=pattern) | Q(heading_path__iregex=pattern))
+                               .order_by("ordinal")[:40])
+                for row in matched:
+                    if row.pk in seen:
+                        continue
+                    seen.add(row.pk); rows.append(row); taken_article += 1
+                    if len(rows) >= limit:
+                        return rows
+                    if taken_article >= per_article:
+                        break
+                if taken_article >= per_article:
+                    break
+        if not rows:
+            # Dosing text sometimes has a non-standard heading; keep only rows
+            # under a dosing/dosage heading that carry a dose number.
+            dosing = base.filter(Q(heading__iregex=r"dosing|dosage") | Q(heading_path__iregex=r"dosing|dosage"))
+            for row in dosing.order_by("source_id", "ordinal")[:80]:
+                if re.search(lexical.DOSE_NUMBER_PATTERN, row.text or "", re.I):
+                    if row.pk not in seen:
+                        seen.add(row.pk); rows.append(row)
+                    if len(rows) >= limit:
+                        break
+        return rows
+
+    def _recommendation_chunks(self, identifiers, query, question, profile, audience, intent, *, limit=6):
+        """Original Summary/Recommendations chunks for an asked therapy question.
+
+        A guideline's recommendation section is split across two or three
+        adjacent chunks and is often the only place naming the first-line drug
+        class and its preferred agent; a vector top-k over chunks can miss it
+        while returning many secondary treatment chunks.
+        """
+        profile = profile or {}
+        objectives = set(profile.get("objectives") or ()) | ({intent} if intent else set())
+        topical = (profile.get("kind") in {"disease_question", "clinical_scenario", "drug_disease"}
+                   and (profile.get("conditions") or profile.get("kind") != "drug_question"))
+        if not (objectives & {"treatment", "drug_therapy", "dose", "renal_dose"}
+                or lexical.regimen_evidence(profile) or topical):
+            return []
+        query_tokens = {word for word in lexical.tokens(f"{query} {question}")
+                        if word not in lexical.STOP_WORDS and len(word) > 2}
+        rows, seen = [], set()
+        base = SearchChunk.objects.filter(generation=self.generation, source_id__in=[
+            str(identifier) for identifier in dict.fromkeys(identifiers or ()) if identifier][:6])
+        if audience == "adult":
+            base = base.exclude(audience="pediatric")
+        else:
+            base = base.exclude(audience="pediatric")
+
+        def score_chunk(row):
+            text = f"{row.heading} {row.text}"
+            overlap = len(query_tokens & set(lexical.tokens(text)))
+            recommendation = bool(re.search(
+                r"we (?:recommend|suggest|prefer)|first[- ]line|preferred|treatment of choice",
+                row.text or "", re.I))
+            return (-(2 * int(recommendation) + overlap), row.ordinal)
+
+        for position, identifier in enumerate([str(item) for item in dict.fromkeys(identifiers or ())][:6]):
+            article = base.filter(source_id=identifier)
+            summary_rows = list(article.filter(
+                Q(heading__iregex=r"summary and recommendations?|recommendations?")
+                | Q(heading_path__iregex=r"summary and recommendations?|recommendations?")
+            ).order_by("ordinal")[:4])
+            if summary_rows:
+                # Keep the whole recommendation section of the leading
+                # article(s); a partial summary splits one recommendation
+                # sentence across chunks and loses its dose/class qualifier.
+                for row in summary_rows[:3 if position < 2 else 1]:
+                    if row.pk not in seen:
+                        seen.add(row.pk); rows.append(row)
+            else:
+                matched = list(article.filter(
+                    Q(heading__iregex=r"initial (?:treatment|therapy)|first[- ]line|management|treatment|approach")
+                    | Q(heading_path__iregex=r"initial (?:treatment|therapy)|first[- ]line|management|treatment|approach")
+                ).order_by("ordinal")[:60])
+                for row in sorted(matched, key=score_chunk)[:1]:
+                    if row.pk not in seen:
+                        seen.add(row.pk); rows.append(row)
+            if len(rows) >= limit:
+                break
+        return rows[:limit]
+
     def _bind_scope(self, query, audience, intent, lookup_kind, profile, *, preferred=()):
         if self.scope.established:
+            return
+        named_monographs = self._named_monographs(query, profile, audience,
+            limit=max(1, min(4, settings.AI_LAB_SOURCE_CONTEXT_START_ARTICLES)))
+        update_ids = self._update_article_ids(query, audience)
+        if lookup_kind == "drug" and named_monographs:
+            # An interaction, combination or drug-in-disease question can need
+            # both the monograph and the disease topic. Bind every matched
+            # monograph instead of letting the first name hide the subject.
+            roots = list(named_monographs[:4])
+            if profile and profile.get("conditions"):
+                topic_catalog = self.catalog_ids(query, audience, intent, lookup_kind, profile)
+                topic_roots = self._choose_roots(
+                    self.article_shortlist(topic_catalog, query, audience, intent, lookup_kind, profile),
+                    query, audience, "topic", intent, profile,
+                    groups=getattr(self, "_catalog_groups", ()),
+                    limit=settings.AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES)
+                roots.extend(identifier for identifier in topic_roots if identifier not in roots)
+            self.scope.bind(roots[:max(4, settings.AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES)])
             return
         if lookup_kind == "drug":
             names = []
@@ -611,11 +919,12 @@ class HybridRetriever:
         # No exact alias is still a fallback scope, even when the global
         # shortlist finds the article: the rebind rule keys off this flag.
         fallback = not catalog and settings.AI_LAB_INITIAL_SEARCH_FALLBACK
+        catalog = list(dict.fromkeys([*update_ids, *catalog, *named_monographs]))
         identifiers = self.article_shortlist([*preferred, *catalog], query, audience, intent, lookup_kind, profile)
         roots = self._choose_roots(identifiers, query, audience, lookup_kind, intent, profile,
                                    groups=getattr(self, "_catalog_groups", ()),
                                    limit=settings.AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES,
-                                   preferred=preferred)
+                                   preferred=(*update_ids, *preferred, *named_monographs))
         if fallback and not roots:
             # Cheap title metadata first. Never OR/rank the complete paragraph corpus.
             terms = concept_terms(query, intent)
@@ -1859,6 +2168,30 @@ class HybridRetriever:
                 vector_scores=passage_vector_scores or None,
                 paragraph_scores=(hierarchy_audit.get("paragraph_scores") or None),
                 regimen_drug_order=drugs or None)
+        named_monographs_after = self._named_monographs(query, question_profile, audience)
+        monograph_rows = self._monograph_chunks(
+            named_monographs_after, query, question_profile, audience, intent,
+            question=question or query, limit=max(2, min(8, settings.AI_LAB_SOURCE_CONTEXT_MAX_PASSAGES)))
+        if monograph_rows:
+            existing_ids = {passage.id for passage in passages}
+            extra_passages = [passage for passage in self.passages(monograph_rows, consume=False)
+                              if passage.id not in existing_ids]
+            if extra_passages:
+                passages.extend(extra_passages)
+                for passage in extra_passages:
+                    passage_vector_scores.setdefault(passage.id, 0.0)
+        update_rows = self._update_chunks(query, question or query, audience, limit=4)
+        update_sections = []
+        if update_rows:
+            existing_ids = {passage.id for passage in passages}
+            added_update = [passage for passage in self.passages(update_rows, consume=False)
+                            if passage.id not in existing_ids]
+            if added_update:
+                top = max(passage_vector_scores.values(), default=1.0) or 1.0
+                for passage in added_update:
+                    passages.append(passage)
+                    passage_vector_scores[passage.id] = top
+                    update_sections.append(passage.id)
         if not supplement:
             with telemetry.operation("section_expansion"):
                 passages, section_audit = self.expand_evidence_sections(
@@ -1950,6 +2283,8 @@ class HybridRetriever:
             "selected_link_enrichment":selected_link_audit,
             "drug_fact_completion":drug_audit,
             "regimen_supplement_chunks":supplemented,"selected_media":media_count,"source_context":source_audit,
+            "monograph_sections":[p.id for p in extra_passages] if monograph_rows else [],
+            "update_sections":update_sections,
             "hierarchy":hierarchy_audit,
             "subtree_passage_ids":sorted(subtree_ids),
             "subtree_table_ids":sorted(subtree_tables),
