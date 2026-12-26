@@ -277,7 +277,7 @@ class HybridRetriever:
             return True
         return self.scope.follow(parent, target, limit=max(1, settings.AI_LAB_SOURCE_CONTEXT_LINKED_ARTICLES), kind=kind)
 
-    def _choose_roots(self, identifiers, query, audience, lookup_kind, intent, profile, *, groups=(), limit=None, preferred=()):
+    def _choose_roots(self, identifiers, query, audience, lookup_kind, intent, profile, *, groups=(), limit=None, preferred=(), tag_order=None):
         rows = list(ReferenceArticle.objects.filter(generation_id=self.generation.source_generation,
             source_id__in=list(dict.fromkeys(identifiers))[:200], is_directory=False).only(
                 "source_id", "title", "content_hash", "related_topics", "is_directory", "generation_id"))
@@ -288,7 +288,9 @@ class HybridRetriever:
         entities = [words for words in entities if words]
         context = query_context(query, lookup_kind=lookup_kind, audience=audience,
                                 intent=intent, question_profile=profile)
-        preferred = set(preferred)
+        preferred_order = list(dict.fromkeys(preferred))
+        preferred = set(preferred_order)
+        tag_order = dict(tag_order or {})
         query_stems = {_title_stem(token) for token in (
             set(concepts) | set(context.aspects) | {token for entity in entities for token in entity})}
         entity_stems = [frozenset(_title_stem(token) for token in entity) for entity in entities]
@@ -327,6 +329,10 @@ class HybridRetriever:
             return (lookup_kind == "drug" and not drug, lookup_kind == "drug" and not exact_drug,
                 audience == "pediatric" and not pediatric,
                 (audience == "adult" or (lookup_kind == "drug" and audience == "general")) and pediatric,
+                # search.db tag order is the primary topic-discovery ranking;
+                # title heuristics below only order articles without a tag rank.
+                article.source_id not in tag_order,
+                tag_order.get(article.source_id, 10 ** 6),
                 not context_match,
                 not primary_match,
                 hierarchy.unwanted_title_penalty(article.title, query, profile, intent=intent),
@@ -370,6 +376,8 @@ class HybridRetriever:
             def relevant(article):
                 if article.source_id in preferred:
                     return True
+                if tag_order and article.source_id in tag_order:
+                    return True
                 if any(article.source_id in group for group in groups):
                     return True
                 words = set(lexical.tokens(article.title))
@@ -412,7 +420,9 @@ class HybridRetriever:
         by_id = {article.source_id: article for article in rows}
         # The caller's explicit medication/title picks keep a root slot before
         # broad condition chapters fill the whole scope.
-        for identifier in preferred:
+        # Preserve caller order: tag topic order (and planner article_ids)
+        # must reach the writer in the same order they were ranked.
+        for identifier in preferred_order:
             if identifier in by_id:
                 take(by_id[identifier])
         # A population/context-specific article whose title names the condition
@@ -516,25 +526,48 @@ class HybridRetriever:
         return list(dict.fromkeys(result))
 
     def article_candidates(self, query, *, audience="general", intent="general", lookup_kind="topic",
-                           profile=None, limit=None):
+                           profile=None, limit=None, tag_queries=()):
         """Titles the planner may choose from, before any scope is bound.
 
         It uses the same union as the scope shortlist but never binds the scope,
         so the planning call and the retrieval call share one deterministic
-        catalog view. No embedding and no model call happen here.
+        catalog view. No embedding and no model call happen here. Validated
+        tag queries supply the primary article order straight from search.db.
         """
         if not isinstance(query, str) or not query.strip():
             return []
         query = query.strip()
         limit = max(1, min(60, limit or settings.AI_LAB_PLAN_CANDIDATE_ARTICLES))
-        catalog = self.catalog_ids(query, audience, intent, lookup_kind, profile)
+        tag_queries = tuple(dict.fromkeys(
+            normalize(item) for item in (tag_queries or ())
+            if isinstance(item, str) and normalize(item)
+        ))[:8]
+        tag_ids = []
+        if tag_queries:
+            try:
+                tag_ids, _ = self.tag_topic_ids(tag_queries, audience)
+            except Exception:
+                tag_ids = []
+        tag_order = {identifier: position for position, identifier in enumerate(tag_ids)}
+        if tag_ids:
+            catalog = tag_ids
+            self._catalog_groups = []
+        else:
+            catalog = self.catalog_ids(query, audience, intent, lookup_kind, profile,
+                                       tag_queries=tag_queries)
         named_monographs = self._named_monographs(query, profile, audience)
         update_ids = self._update_article_ids(query, audience)
         identifiers = self.article_shortlist(
             [*update_ids, *named_monographs, *catalog], query, audience, intent, lookup_kind, profile)
+        if lookup_kind == "drug":
+            preferred = (*update_ids, *named_monographs, *tag_ids[:limit])
+        elif update_ids:
+            preferred = (*update_ids, *tag_ids[:limit], *named_monographs)
+        else:
+            preferred = (*tag_ids[:limit], *update_ids, *named_monographs)
         roots = self._choose_roots(identifiers, query, audience, lookup_kind, intent, profile,
                                    groups=getattr(self, "_catalog_groups", ()), limit=limit,
-                                   preferred=(*update_ids, *named_monographs))
+                                   preferred=preferred, tag_order=tag_order)
         rows = {row.source_id: row for row in ReferenceArticle.objects.filter(
             generation_id=self.generation.source_generation, source_id__in=roots, is_directory=False)}
         return [{"id": identifier, "title": rows[identifier].title} for identifier in roots if identifier in rows]
@@ -852,9 +885,20 @@ class HybridRetriever:
                 break
         return rows[:limit]
 
-    def _bind_scope(self, query, audience, intent, lookup_kind, profile, *, preferred=()):
+    def _bind_scope(self, query, audience, intent, lookup_kind, profile, *, preferred=(), tag_queries=()):
         if self.scope.established:
             return
+        tag_queries = tuple(dict.fromkeys(
+            normalize(item) for item in (tag_queries or ())
+            if isinstance(item, str) and normalize(item)
+        ))[:8]
+        tag_ids = []
+        if tag_queries:
+            try:
+                tag_ids, _ = self.tag_topic_ids(tag_queries, audience)
+            except Exception:
+                tag_ids = []
+        tag_order = {identifier: position for position, identifier in enumerate(tag_ids)}
         named_monographs = self._named_monographs(query, profile, audience,
             limit=max(1, min(4, settings.AI_LAB_SOURCE_CONTEXT_START_ARTICLES)))
         update_ids = self._update_article_ids(query, audience)
@@ -864,12 +908,14 @@ class HybridRetriever:
             # monograph instead of letting the first name hide the subject.
             roots = list(named_monographs[:4])
             if profile and profile.get("conditions"):
-                topic_catalog = self.catalog_ids(query, audience, intent, lookup_kind, profile)
+                topic_catalog = self.catalog_ids(query, audience, intent, lookup_kind, profile,
+                                                 tag_queries=tag_queries)
                 topic_roots = self._choose_roots(
                     self.article_shortlist(topic_catalog, query, audience, intent, lookup_kind, profile),
                     query, audience, "topic", intent, profile,
                     groups=getattr(self, "_catalog_groups", ()),
-                    limit=settings.AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES)
+                    limit=settings.AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES,
+                    tag_order=tag_order)
                 roots.extend(identifier for identifier in topic_roots if identifier not in roots)
             self.scope.bind(roots[:max(4, settings.AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES)])
             return
@@ -887,7 +933,12 @@ class HybridRetriever:
                     if self.permitted(identifier):
                         self.scope.bind([identifier])
                         return
-        catalog = self.catalog_ids(query, audience, intent, lookup_kind, profile)
+        if tag_ids:
+            catalog = tag_ids
+            self._catalog_groups = []
+        else:
+            catalog = self.catalog_ids(query, audience, intent, lookup_kind, profile,
+                                       tag_queries=tag_queries)
         # A population/context qualifier (pregnancy, renal, pediatric, …) often
         # lives in a dedicated management article whose title does not repeat
         # the question's exact alias. Add title-metadata candidates matching
@@ -921,10 +972,14 @@ class HybridRetriever:
         fallback = not catalog and settings.AI_LAB_INITIAL_SEARCH_FALLBACK
         catalog = list(dict.fromkeys([*update_ids, *catalog, *named_monographs]))
         identifiers = self.article_shortlist([*preferred, *catalog], query, audience, intent, lookup_kind, profile)
+        if lookup_kind == "drug":
+            preferred_roots = (*update_ids, *preferred, *named_monographs, *tag_ids)
+        else:
+            preferred_roots = (*update_ids, *preferred, *tag_ids, *named_monographs)
         roots = self._choose_roots(identifiers, query, audience, lookup_kind, intent, profile,
                                    groups=getattr(self, "_catalog_groups", ()),
                                    limit=settings.AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES,
-                                   preferred=(*update_ids, *preferred, *named_monographs))
+                                   preferred=preferred_roots, tag_order=tag_order)
         if fallback and not roots:
             # Cheap title metadata first. Never OR/rank the complete paragraph corpus.
             terms = concept_terms(query, intent)
@@ -1119,19 +1174,103 @@ class HybridRetriever:
         except ProviderError:
             return {}
 
-    def catalog_ids(self, query, audience, intent="general", lookup_kind="topic", question_profile=None):
+    def tag_topic_ids(self, tag_queries, audience="general", *, limit=120):
+        """Rank articles directly from search.db tags for validated queries.
+
+        Returns ``(ordered_source_ids, groups)``. Each query is resolved to its
+        exact alias (or the longest alias inside it), its audience-specific
+        topic list is read, and the lists are merged by weighted reciprocal
+        rank. A topic appearing near the top of several tag lists (condition +
+        modifier + treatment) rises naturally; modifiers are never hard
+        filters, so an unusual combination still keeps the curated base list.
+        No embedding or paragraph search happens here.
+        """
+        queries = list(dict.fromkeys(
+            normalize(query) for query in (tag_queries or ())
+            if isinstance(query, str) and normalize(query)
+        ))[:8]
+        if not queries:
+            return [], []
+        cache_key = "tag-topic-ids:v1:" + salted_hmac("tag-topic-ids", json.dumps([
+            str(self.generation.pk), audience, queries], ensure_ascii=False)).hexdigest()
+        try:
+            saved = caches["ai_lab"].get(cache_key)
+        except Exception:
+            saved = None
+        if (isinstance(saved, dict) and isinstance(saved.get("ids"), list)
+                and all(isinstance(item, str) for item in saved["ids"])
+                and isinstance(saved.get("groups"), list)
+                and all(isinstance(group, list) and all(isinstance(i, str) for i in group)
+                        for group in saved["groups"])):
+            return list(saved["ids"]), [list(group) for group in saved["groups"]]
+        by_alias = {}
+        exact = SearchAlias.objects.filter(
+            generation=self.generation, alias__in=queries
+        ).select_related("concept").order_by("-weight")
+        for row in exact:
+            by_alias.setdefault(row.alias, []).append(row)
+        unresolved = [query for query in queries if query not in by_alias]
+        if unresolved:
+            phrase_map = {}
+            for query in unresolved:
+                words = query.split()[:16]
+                for size in range(len(words), 0, -1):
+                    for start in range(len(words) - size + 1):
+                        phrase_map.setdefault(
+                            " ".join(words[start:start + size]), []
+                        ).append((query, size))
+            found = {}
+            for row in SearchAlias.objects.filter(
+                    generation=self.generation, alias__in=list(phrase_map)
+            ).select_related("concept").order_by("-weight"):
+                for query, size in phrase_map.get(row.alias, ()):
+                    rank = (size, row.weight)
+                    if query not in found or rank > found[query][0]:
+                        found[query] = (rank, row)
+            for query, (_, row) in found.items():
+                by_alias.setdefault(query, []).append(row)
+        suffix = {"pediatric": " children", "adult": " adult", "patient": " patient education"}.get(audience, "")
+        scores, first_seen, groups = {}, {}, []
+        for position, query in enumerate(queries):
+            rows = sorted(by_alias.get(query, ()), key=lambda row: (-row.weight, row.alias))[:2]
+            hits = []
+            for row in rows:
+                hits.extend(SearchCatalog([], {row.concept.source_id: row.concept.topic_lists}).hits(
+                    row.concept.source_id, query + suffix))
+            hits = list(dict.fromkeys(hits))
+            groups.append(hits[:40])
+            weight = 1.0 / (1.0 + 0.15 * position)
+            for rank, topic in enumerate(hits):
+                if topic not in first_seen:
+                    first_seen[topic] = len(first_seen)
+                scores[topic] = scores.get(topic, 0.0) + weight / (rank + 1.0)
+        identifiers = sorted(scores, key=lambda topic: (-scores[topic], first_seen[topic]))[:max(1, limit)]
+        result = (identifiers, groups)
+        try:
+            caches["ai_lab"].set(cache_key, {"ids": identifiers, "groups": groups}, 86400)
+        except Exception:
+            pass
+        return result
+
+    def catalog_ids(self, query, audience, intent="general", lookup_kind="topic", question_profile=None,
+                    tag_queries=()):
         """Memoized per-request wrapper around _catalog_ids_uncached.
 
         One search asks for the same alias catalog from scope binding, the
         hierarchy block and lexical_ids; computing it three times spent
-        seconds of pure Python per query.
+        seconds of pure Python per query. Validated tag queries take the
+        primary path: they resolve straight to search.db topic lists.
         """
         cache = getattr(self, "_catalog_cache", None)
         if cache is None:
             cache = self._catalog_cache = {}
+        tag_queries = tuple(dict.fromkeys(
+            normalize(item) for item in (tag_queries or ())
+            if isinstance(item, str) and normalize(item)
+        ))[:8]
         key = salted_hmac("catalog-ids", json.dumps([
             str(self.generation.pk), query, audience, intent, lookup_kind,
-            question_profile or {},
+            question_profile or {}, list(tag_queries),
         ], ensure_ascii=False, sort_keys=True, default=str), algorithm="sha256").hexdigest()
         cached = cache.get(key)
         if cached is not None:
@@ -1140,8 +1279,12 @@ class HybridRetriever:
             if correction:
                 self.spell_correction = correction
             return list(result)
-        result = self._catalog_ids_uncached(
-            query, audience, intent, lookup_kind, question_profile)
+        if tag_queries:
+            result = self._catalog_ids_uncached(
+                query, audience, intent, lookup_kind, question_profile, tag_queries)
+        else:
+            result = self._catalog_ids_uncached(
+                query, audience, intent, lookup_kind, question_profile)
         cache[key] = (
             list(result),
             [list(group) for group in (self._catalog_groups or ())],
@@ -1149,10 +1292,16 @@ class HybridRetriever:
         )
         return result
 
-    def _catalog_ids_uncached(self, query, audience, intent="general", lookup_kind="topic", question_profile=None):
+    def _catalog_ids_uncached(self, query, audience, intent="general", lookup_kind="topic", question_profile=None,
+                              tag_queries=()):
         # The topic list of each alias-matched concept, in match order. Root
         # selection reads it so every named entity keeps a root of its own.
         self._catalog_groups = []
+        if tag_queries:
+            tag_ids, _tag_groups = self.tag_topic_ids(tag_queries, audience)
+            if tag_ids:
+                self._tag_groups = _tag_groups
+                return tag_ids
         if lookup_kind == "drug" and not settings.AI_LAB_TAG_SCOPED_SEARCH:
             exact = monographs.title_candidates(self.generation.source_generation, query, audience)
             if exact:
@@ -1313,7 +1462,9 @@ class HybridRetriever:
             fallback.extend(ranked(relaxed_base, fallback_query, cover=False))
         if fallback:
             relaxed = list(dict.fromkeys([*relaxed, *fallback]))[:count]
-        sources = list(self.scope.ids) if scoped else self.catalog_ids(query, audience, intent, lookup_kind, question_profile)
+        sources = list(self.scope.ids) if scoped else self.catalog_ids(
+            query, audience, intent, lookup_kind, question_profile,
+            tag_queries=getattr(self, "_active_tag_queries", ()))
         curated = []
         if sources:
             tagged = base.filter(source_id__in=sources)
@@ -1581,7 +1732,7 @@ class HybridRetriever:
         self._label_cache.clear()
         return True
 
-    def search(self, query, *, lookup_kind="topic", audience="general", intent="general", keywords=(), question=None, question_profile=None, supplement=False, on_candidates=None, article_ids=(), semantic_query=None, semantic_queries=None, _rebinding=False):
+    def search(self, query, *, lookup_kind="topic", audience="general", intent="general", keywords=(), question=None, question_profile=None, supplement=False, on_candidates=None, article_ids=(), semantic_query=None, semantic_queries=None, tag_queries=(), _rebinding=False):
         from . import media
 
         if not _rebinding:
@@ -1593,19 +1744,26 @@ class HybridRetriever:
         if not isinstance(query, str) or len(query.strip()) < 2:
             raise ProviderError("INVALID_SEARCH_TOOL_ARGUMENTS")
         query = query.strip()
+        tag_queries = tuple(dict.fromkeys(
+            normalize(item) for item in (tag_queries or ())
+            if isinstance(item, str) and normalize(item)
+        ))[:8]
+        self._active_tag_queries = tag_queries
         if settings.AI_LAB_TAG_SCOPED_SEARCH:
             query = query_text(query)
             with telemetry.operation("scope_bind"):
                 self._bind_scope(media.catalog_query(query) if media.requested(question or query) else query,
                                  audience, intent, lookup_kind, question_profile,
-                                 preferred=tuple(article_ids) if not self.scope.established else ())
+                                 preferred=tuple(article_ids) if not self.scope.established else (),
+                                 tag_queries=tag_queries)
         followup = self.search_count > 0 and not _rebinding
         self.search_count += 1
         if settings.AI_LAB_TAG_SCOPED_SEARCH and not self.scope.ids:
             if not _rebinding and self._rebind_scope(query, audience, intent, lookup_kind, question_profile,
                                                       reason="empty_scope", semantic_query=semantic_query):
                 return self.search(query, lookup_kind=lookup_kind, audience=audience, intent=intent,
-                    keywords=keywords, question=question, question_profile=question_profile, _rebinding=True)
+                    keywords=keywords, question=question, question_profile=question_profile,
+                    tag_queries=tag_queries, _rebinding=True)
             if self._quota_error is not None:
                 raise self._quota_error
             return [], {"engine":"scoped", "scope":self.scope.audit(), "selected_passages":0,
@@ -1755,7 +1913,8 @@ class HybridRetriever:
                 # search: it must not reselect the catalog or reinterpret scope.
                 shortlist = list(self.scope.ids) if settings.AI_LAB_TAG_SCOPED_SEARCH else []
             else:
-                catalog = self.catalog_ids(query, audience, intent, lookup_kind, question_profile)
+                catalog = self.catalog_ids(query, audience, intent, lookup_kind, question_profile,
+                                           tag_queries=getattr(self, "_active_tag_queries", ()))
                 condition_catalog = self.condition_catalog_ids(
                     [
                         str(row.get("name", "") if isinstance(row, dict) else row)
@@ -2268,7 +2427,8 @@ class HybridRetriever:
             if reason and self._rebind_scope(query, audience, intent, lookup_kind, question_profile, reason=reason,
                                              semantic_query=semantic_query):
                 return self.search(query, lookup_kind=lookup_kind, audience=audience, intent=intent,
-                    keywords=keywords, question=question, question_profile=question_profile, _rebinding=True)
+                    keywords=keywords, question=question, question_profile=question_profile,
+                    tag_queries=tag_queries, _rebinding=True)
         if not passages and not supplement and self._quota_error is not None:
             raise self._quota_error
         media_count=sum(bool(p.media) for p in passages)
@@ -2290,6 +2450,7 @@ class HybridRetriever:
             "subtree_table_ids":sorted(subtree_tables),
             "vector_scores":passage_vector_scores,
             "semantic_queries":used_semantic_queries,
+            "tag_queries":list(tag_queries),
             "score_mode":"cosine" if real_vector_scores else "lexical",
             "generation":str(self.generation.pk), "degraded":degraded, "embedding":embedding_metadata,
             "spell_correction":self.spell_correction,

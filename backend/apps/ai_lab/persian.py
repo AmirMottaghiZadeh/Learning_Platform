@@ -438,8 +438,169 @@ def analysis_profile(analysis):
         "regimen_requested": bool({"treatment", "drug_therapy", "dose", "renal_dose"} & set(objectives)),
         "conditions": conditions[:4],
         "medications": medications[:4],
+        "findings": [],
         "constraints": constraints[:6],
+        "care_setting": "general",
     }
+
+
+# Contexts that qualify a condition in the source's own tagging vocabulary.
+# They must stay attached to the tag queries ("severe depression"), not be
+# reduced to a generic word at the end of a bag-of-words query.
+_TAG_MODIFIERS = ("acute", "chronic", "severe", "mild")
+_TREATMENT_PREFIXES = ("medications for ", "drug therapy for ", "drug treatment for ",
+                       "treatment of ", "treatment for ", "management of ", "pharmacotherapy for ")
+_TREATMENT_SUFFIXES = (" treatment", " therapy", " pharmacotherapy", " management",
+                       " medications", " drugs")
+
+
+def _catalog_alias(lex, phrase):
+    """True when the normalized English phrase is a real search.db alias."""
+    normalized = search_concepts.normalize(phrase)
+    if not normalized:
+        return False
+    entries = lex.forms.get(normalized) or ()
+    return any(entry.source == "search.db" and entry.role == "subject" for entry in entries)
+
+
+def _contains_catalog_alias(lex, phrase):
+    words = search_concepts.normalize(phrase).split()
+    for size in range(len(words), 0, -1):
+        for start in range(len(words) - size + 1):
+            if _catalog_alias(lex, " ".join(words[start:start + size])):
+                return True
+    return False
+
+
+def _tag_variants(label):
+    value = " ".join(str(label or "").strip().lower().split())
+    if not value:
+        return []
+    variants = [value]
+    for prefix in _TREATMENT_PREFIXES:
+        if value.startswith(prefix) and len(value) > len(prefix):
+            variants.append(value[len(prefix):].strip())
+    for suffix in _TREATMENT_SUFFIXES:
+        if value.endswith(suffix) and len(value) > len(suffix):
+            variants.append(value[:-len(suffix)].strip())
+    return list(dict.fromkeys(var for var in variants if var))
+
+
+def normalize_tag_queries(values, *, limit=8):
+    """Validate model-proposed tag queries against the live search catalog.
+
+    Only phrases that resolve to a real search.db alias (exactly or as the
+    longest alias inside the phrase) survive; modifiers are never stripped.
+    """
+    if not isinstance(values, (list, tuple)):
+        return []
+    lex = lexicon()
+    if lex is None:
+        return []
+    result = []
+    for raw in values:
+        if not isinstance(raw, str):
+            continue
+        text = raw.strip()
+        if len(text) < 2 or len(text) > 120 or re.search(r"sk-[A-Za-z0-9_-]{16,}", text):
+            continue
+        if not _ASCII.search(text):
+            text = english_phrase(text) or text
+        normalized = search_concepts.normalize(text)
+        if not normalized or not _contains_catalog_alias(lex, normalized):
+            continue
+        if normalized not in result:
+            result.append(normalized)
+        if len(result) >= limit:
+            break
+    return result
+
+
+def tag_queries(analysis, question="", profile=None, *, limit=8):
+    """Deterministic fallback tag queries for search.db topic discovery.
+
+    The LLM planner's structured tag_queries have priority; this builder keeps
+    the same contract when the model is unavailable or omits them. Every
+    condition keeps its severity/modifier and treatment intent as separate,
+    catalog-validated aliases ("severe depression", "severe depression
+    treatment", "major depressive disorder treatment").
+    """
+    if not isinstance(analysis, dict) or not analysis.get("available"):
+        return []
+    lex = lexicon()
+    if lex is None:
+        return []
+    profile = profile or {}
+    subjects = [row for row in (analysis.get("subjects") or ())
+                if isinstance(row, dict) and isinstance(row.get("en"), str) and row["en"].strip()
+                and not row.get("confirm")]
+    disease_labels, class_labels, other_labels = [], [], []
+
+    def add_label(target, value):
+        text = " ".join(str(value or "").strip().lower().split())
+        if text and text not in target:
+            target.append(text)
+
+    for row in (profile.get("conditions") or ()):
+        name = row.get("name") if isinstance(row, dict) else row
+        if isinstance(row, dict) and row.get("status") == "excluded":
+            continue
+        add_label(disease_labels, name)
+    for row in subjects:
+        kind = row.get("kind")
+        if kind in {"condition", "symptom"}:
+            add_label(disease_labels, row["en"])
+        elif kind == "class" or any(str(row["en"]).lower().startswith(p) for p in _TREATMENT_PREFIXES):
+            add_label(class_labels, row["en"])
+        elif kind in {"drug", "test", "organism", "anatomy"}:
+            add_label(other_labels, row["en"])
+    for name in (profile.get("medications") or ()):
+        if isinstance(name, str):
+            add_label(other_labels, name)
+
+    intents = set(analysis.get("intents") or ())
+    objectives = set(profile.get("objectives") or ())
+    treatment = bool(class_labels or ({"drug_therapy", "treatment", "dosing", "dosage", "alternative"} & intents)
+                     or ({"treatment", "drug_therapy", "dose", "renal_dose"} & objectives))
+    modifiers = [value for value in _TAG_MODIFIERS
+                 if value in {str(item).lower() for item in (analysis.get("contexts") or ())}
+                 or value in {str(it).lower() for it in (analysis.get("population") or ())}][:2]
+
+    result = []
+
+    def add(phrase):
+        normalized = search_concepts.normalize(phrase)
+        if not normalized or normalized in result:
+            return
+        if not _catalog_alias(lex, normalized):
+            return
+        result.append(normalized)
+
+    def add_for(label):
+        variants = _tag_variants(label)
+        for variant in variants[1:]:
+            for modifier in (modifiers or []):
+                if treatment:
+                    add(f"{modifier} {variant} treatment")
+                add(f"{modifier} {variant}")
+            if treatment:
+                add(f"{variant} treatment")
+                add(f"{variant} pharmacotherapy")
+            add(variant)
+        for modifier in (modifiers or []):
+            if treatment:
+                add(f"{modifier} {label} treatment")
+            add(f"{modifier} {label}")
+        if treatment:
+            add(f"{label} treatment")
+            add(f"{label} pharmacotherapy")
+        add(label)
+
+    for label in disease_labels + class_labels + other_labels:
+        add_for(label)
+        if len(result) >= limit:
+            break
+    return result[:limit]
 
 
 def analysis_audience(analysis):

@@ -107,6 +107,47 @@ class HybridRetrievalTests(TestCase):
         consumed=[call.kwargs["item"] for call in permission.call_args_list if call.kwargs.get("consume")]
         self.assertEqual(consumed,["3851"])
 
+    def test_tag_queries_merge_topic_lists_and_boost_shared_topics(self):
+        for alias, topics in [
+            ("major depressive disorder treatment", ["3852", "3851", "3853"]),
+            ("severe depression treatment", ["3852", "3854", "3851"]),
+        ]:
+            concept = SearchConcept.objects.create(
+                generation=self.generation, source_id="tag-" + alias.split()[0],
+                topic_lists=[",".join(topics), "", "", ""])
+            SearchAlias.objects.create(generation=self.generation, concept=concept, alias=alias, weight=10)
+        ids, groups = self.retriever().tag_topic_ids(
+            ["major depressive disorder treatment", "severe depression treatment"], "general")
+        # 3852 is the top result of both lists, so it outranks either list's
+        # unique tail; every tag query keeps its own ordered group for auditing.
+        self.assertEqual(ids[0], "3852")
+        self.assertEqual(len(groups), 2)
+        self.assertEqual(groups[0][0], "3852")
+        self.assertEqual(groups[1][0], "3852")
+
+    def test_tag_queries_are_the_primary_article_order_before_title_heuristics(self):
+        for alias, topics in [
+            ("major depressive disorder treatment", ["3852", "3851"]),
+            ("severe depression treatment", ["3851", "3852"]),
+        ]:
+            concept = SearchConcept.objects.create(
+                generation=self.generation, source_id="order-" + alias.split()[0],
+                topic_lists=[",".join(topics), "", "", ""])
+            SearchAlias.objects.create(generation=self.generation, concept=concept, alias=alias, weight=10)
+        retriever = self.retriever()
+        identifiers = retriever.catalog_ids(
+            "depression treatment", "general",
+            tag_queries=["major depressive disorder treatment", "severe depression treatment"])
+        self.assertEqual(identifiers[:2], ["3852", "3851"])
+        rows = retriever.article_candidates(
+            "depression treatment", audience="general", intent="drug_therapy", lookup_kind="topic",
+            profile={"kind": "disease_question", "objectives": ["drug_therapy"], "focus": "treatment",
+                     "regimen_requested": True, "conditions": [{"name": "major depressive disorder",
+                     "status": "reported"}], "medications": [], "findings": [], "constraints": [],
+                     "care_setting": "general"},
+            limit=2, tag_queries=["major depressive disorder treatment", "severe depression treatment"])
+        self.assertEqual([row["id"] for row in rows], ["3852", "3851"])
+
     def test_tag_only_synonym_reaches_article_without_loading_the_snapshot_catalog_at_runtime(self):
         concept = SearchConcept.objects.create(generation=self.generation, source_id="alias", topic_lists=["3851", "", "", "", ""])
         SearchAlias.objects.create(generation=self.generation, concept=concept, alias="unusual synonym", weight=10)

@@ -32,7 +32,8 @@ def code_signature():
     retrieval = directory.parent / "ai_retrieval"
     return sha256(b"".join((directory / name).read_bytes() for name in names) + b"".join(
         (retrieval / name).read_bytes() for name in ["retrieval.py", "fast_retrieval.py", "hierarchy.py", "query_terms.py", "scope.py", "evidence.py", "media.py", "media_catalog.py", "embeddings.py", "local_embeddings.py", "chunking.py", "vectors.py", "source_links.py", "source_context.py", "regimens.py"])
-        +(directory.parent/"uptodate"/"media.py").read_bytes()).hexdigest()
+        +(directory.parent/"uptodate"/"media.py").read_bytes()
+        +(directory.parent/"uptodate"/"search_concepts.py").read_bytes()).hexdigest()
 
 
 def state(value):
@@ -68,6 +69,7 @@ def rollout_inputs():
         "dose_repair": bool(getattr(settings, "AI_LAB_DOSE_REPAIR_ENABLED", False)),
         "enrichment_mode": getattr(settings, "AI_LAB_ENRICHMENT_MODE", "legacy"),
         "fast_drug_completion_max": int(getattr(settings, "AI_LAB_FAST_DRUG_COMPLETION_MAX", 4) or 4),
+        "planner_reasoning_effort": str(getattr(settings, "AI_LAB_PLANNER_REASONING_EFFORT", "low") or "").strip().lower(),
     }
 
 

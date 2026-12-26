@@ -62,7 +62,8 @@ def response_events(response):
 
 @sensitive_variables()
 def stream_chat(messages, *, tools=(), tool_choice="auto", max_tokens=2400,
-                on_delta=lambda _: None, check_cancelled=lambda: None, response_format=None):
+                on_delta=lambda _: None, check_cancelled=lambda: None, response_format=None,
+                reasoning_effort=None):
     if loadtest.active():
         return loadtest.stream_reply(messages, tools=tools, on_delta=on_delta,
                                      response_format=response_format)
@@ -74,9 +75,11 @@ def stream_chat(messages, *, tools=(), tool_choice="auto", max_tokens=2400,
     secret = provider.credentials().get("luna")
     if not secret:
         raise ProviderError("KEY_NOT_CONFIGURED")
-    effort = settings.AI_LAB_REASONING_EFFORT
+    effort = reasoning_effort
     if effort is None:
-        effort = settings.AI_LAB_LUNA_REASONING_EFFORT
+        effort = settings.AI_LAB_REASONING_EFFORT
+        if effort is None:
+            effort = settings.AI_LAB_LUNA_REASONING_EFFORT
     effort = provider.normalize_effort(effort)
     if effort not in {"", "none", "low", "medium", "high", "xhigh", "max"}:
         raise ProviderError("INVALID_REASONING_EFFORT")

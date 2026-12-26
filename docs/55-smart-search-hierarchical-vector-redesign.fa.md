@@ -1,7 +1,7 @@
 # بازطراحی سرچ هوشمند فارمنتا: بازیابی سلسله‌مراتبی، بردارمحور و اصلاح دوزینگ
 
 **تاریخ:** ۱۴۰۵/۱۰/۰۱ (`2026-12-22`)  
-**وضعیت:** فازهای ۱–۳ پیاده‌سازی شدند؛ راستی‌آزمایی مستقل ۲۰۲۶-۱۲-۲۲ دو شکست تست و چند مغایرت را ثبت کرد (بخش ۷) و اصلاحات در ۳ فاز بعدی برنامه‌ریزی شدند (بخش ۹). راستی‌آزمایی معماری ۲۰۲۶-۱۲-۲۴ (بخش ۲۸) و فازبندی A–D (بخش ۲۹) ثبت شد و **فاز A + گیت معنایی (بخش‌های ۳۰–۳۱)، فاز B (بخش ۳۲)، فاز C (بخش ۳۳) و فاز D (بخش ۳۴)** اجرا شدند. تحلیل نمونهٔ واقعی پروداکشن دربارهٔ کوتاهی/ناقص‌بودن پاسخ و کندی (بخش ۳۵) ثبت شد؛ اصلاحات پیشنهادی آن هنوز اعمال نشده‌اند. مقایسهٔ خواندنی با UpToGPT (uptogpt.ir) و فناوری‌های جاافتاده (بخش ۳۶) و فازبندی کم‌ریسک تغییرات (بخش ۳۷) نیز ثبت شد؛ **فاز ۰ (فلگ‌های خاموش و ابزار baseline) در بخش ۳۸ اجرا و ثبت شد** و **فاز ۱ (دوز مستند در الزامات/رتبه‌بندی بدون تغییر وضعیت partial) در بخش ۳۹ اجرا و ثبت شد** و **فاز ۲ (بازگرداندن کامل‌نویسی به پرامپت فشرده) در بخش ۴۰ اجرا و ثبت شد** و **فاز ۳ (پاسخ نقل‌قول‌محور با اعتبارسنجی substring و نمایش در UI) در بخش ۴۱ اجرا و ثبت شد** و **فاز ۴ (مسیر سریع chunk-level hybrid؛ recall@5 0.805، completeness 0.547، p50 2.2s) در بخش ۴۲ اجرا و ثبت شد** و **فاز ۵ (تجزیهٔ سؤال به چند query هدفمند؛ recall@5 0.805، dose 0.665، retrieval p95 3.7s) در بخش ۴۳ اجرا و ثبت شد** و **فاز ۶ (مسیریابی شرطی، rerank اختیاری و اعتبارسنجی/ترمیم دوز) در بخش ۴۴ اجرا و ثبت شد** و **فاز ۷ (انتشار زودهنگام منابع، کالیبراسیون گیت‌ها و رول‌اوت) در بخش ۴۵ اجرا و ثبت شد** — همهٔ فازهای ۰–۷ کامل شدند (گیت نهایی deterministic: `GATE OK`؛ ۷۷۹/۷۷۹ تست). سپس دو مرحله پاک‌سازی کدهای قدیمی در بخش‌های ۴۷ و ۴۸ انجام شد؛ در بخش ۴۸ موتور `outline`، ماژول قدیمی `ai_lab/retrieval.py`، فرمان‌های قدیمی و تست‌های outline‑محور کاملاً حذف شدند و تست کامل چهار اپ به **۶۰۲/۶۰۲** رسید (تست‌های حذف‌شده صرفاً outline‑محور/قدیمی بودند). سپس کالیبراسیون با بانک‌های سؤال/جواب واقعی (بخش ۴۹) انجام شد؛ تست کامل چهار اپ به **۶۱۱/۶۱۱** و گیت Phase C مسیر fast دوباره `GATE OK` رسید.
+**وضعیت:** فازهای ۱–۳ پیاده‌سازی شدند؛ راستی‌آزمایی مستقل ۲۰۲۶-۱۲-۲۲ دو شکست تست و چند مغایرت را ثبت کرد (بخش ۷) و اصلاحات در ۳ فاز بعدی برنامه‌ریزی شدند (بخش ۹). راستی‌آزمایی معماری ۲۰۲۶-۱۲-۲۴ (بخش ۲۸) و فازبندی A–D (بخش ۲۹) ثبت شد و **فاز A + گیت معنایی (بخش‌های ۳۰–۳۱)، فاز B (بخش ۳۲)، فاز C (بخش ۳۳) و فاز D (بخش ۳۴)** اجرا شدند. تحلیل نمونهٔ واقعی پروداکشن دربارهٔ کوتاهی/ناقص‌بودن پاسخ و کندی (بخش ۳۵) ثبت شد؛ اصلاحات پیشنهادی آن هنوز اعمال نشده‌اند. مقایسهٔ خواندنی با UpToGPT (uptogpt.ir) و فناوری‌های جاافتاده (بخش ۳۶) و فازبندی کم‌ریسک تغییرات (بخش ۳۷) نیز ثبت شد؛ **فاز ۰ (فلگ‌های خاموش و ابزار baseline) در بخش ۳۸ اجرا و ثبت شد** و **فاز ۱ (دوز مستند در الزامات/رتبه‌بندی بدون تغییر وضعیت partial) در بخش ۳۹ اجرا و ثبت شد** و **فاز ۲ (بازگرداندن کامل‌نویسی به پرامپت فشرده) در بخش ۴۰ اجرا و ثبت شد** و **فاز ۳ (پاسخ نقل‌قول‌محور با اعتبارسنجی substring و نمایش در UI) در بخش ۴۱ اجرا و ثبت شد** و **فاز ۴ (مسیر سریع chunk-level hybrid؛ recall@5 0.805، completeness 0.547، p50 2.2s) در بخش ۴۲ اجرا و ثبت شد** و **فاز ۵ (تجزیهٔ سؤال به چند query هدفمند؛ recall@5 0.805، dose 0.665، retrieval p95 3.7s) در بخش ۴۳ اجرا و ثبت شد** و **فاز ۶ (مسیریابی شرطی، rerank اختیاری و اعتبارسنجی/ترمیم دوز) در بخش ۴۴ اجرا و ثبت شد** و **فاز ۷ (انتشار زودهنگام منابع، کالیبراسیون گیت‌ها و رول‌اوت) در بخش ۴۵ اجرا و ثبت شد** — همهٔ فازهای ۰–۷ کامل شدند (گیت نهایی deterministic: `GATE OK`؛ ۷۷۹/۷۷۹ تست). سپس دو مرحله پاک‌سازی کدهای قدیمی در بخش‌های ۴۷ و ۴۸ انجام شد؛ در بخش ۴۸ موتور `outline`، ماژول قدیمی `ai_lab/retrieval.py`، فرمان‌های قدیمی و تست‌های outline‑محور کاملاً حذف شدند و تست کامل چهار اپ به **۶۰۲/۶۰۲** رسید (تست‌های حذف‌شده صرفاً outline‑محور/قدیمی بودند). سپس کالیبراسیون با بانک‌های سؤال/جواب واقعی (بخش ۴۹) انجام شد؛ تست کامل چهار اپ به **۶۱۱/۶۱۱** و گیت Phase C مسیر fast دوباره `GATE OK` رسید. سپس بازطراحی کشف مقالهٔ بر پایهٔ تگ‌های `search.db` و تحلیل زندهٔ فارسی با LLM (بخش ۵۰) پیاده‌سازی شد و تست کامل سه اپ به **۶۴۳/۶۴۳** رسید.
 **آمار کل تغییرات:** ۲۴ فایل تغییر‌یافته/حذف‌شده (`+913 / -1853` خط، خالص `−940` خط) + ۴ فایل جدید (`hierarchy.py` و ۳ مجموعه تست فاز ۱–۳)
 
 ---
@@ -2180,3 +2180,48 @@ fast: recall@5 0.4، section_hit 0.5، fact_coverage 0.75، keyword_coverage 0.5
    - تست end-to-end واقعی با LLM: همان اسکریپت `services.answer` (با `provider.evaluation_budget`) روی چند سؤال نمونه از هر دو فایل؛ پاسخ نهایی باید شامل «دسته دارویی + عامل ارجح/خط اول + دوز و مسیر و دفعات» باشد و `part.retrieval.answer_audit` / `dose_validation` / `quote_grounding` را در trace ببینید. برای سؤال‌های به‌روزرسانی، `update_sections` و حضور مقالهٔ What's new در `evidence_articles` بررسی شود.
 3. **نکتهٔ تنظیمات:** `AI_LAB_FAST_DRUG_COMPLETION_MAX` پیش‌فرض 4 است؛ نیازی به تغییر env نیست. `AI_LAB_FAST_PATH_ENABLED=True` و `AI_LAB_DECOMPOSE_QUERIES=True` طبق rollout قبلی. تغییر کد پرامپت/ retrieval، امضای کش پاسخ را به‌طور خودکار عوض می‌کند (code_signature).
 4. **نتیجهٔ کلی:** مشکل «نمایش ندادن دوز/دسته دارویی/خط اول» از نبود محتوا نبود؛ در index همهٔ ۳۲۶ مقاله و ۹۹٫۷٪ facts و ۸۴٫۸٪ doses موجود بود. اصلاحات این بخش مسیر رساندن آن‌ها به writer را برای هر دو مسیر legacy و fast تضمین می‌کند (مونوگراف دارو/ترکیب، بخش‌های دوز/کنترااندیکاسیون/تعامل، Summary and Recommendations، جدول‌های ReferenceMedia، مقاله‌های به‌روزرسانی). گام بعدی، اجرای LLM واقعی روی سرور و بررسی پاسخ‌های gold است.
+
+
+---
+
+## ۵۰. اصلاح ریشه‌ای تحلیل فارسی و کشف مقاله بر پایهٔ تگ‌های `search.db`
+
+### ۵۰.۱ مسئله‌ای که در trace واقعی دیده شد
+
+در سؤال نمونهٔ «دارودرمانی افسردگی اساسی شدید رو به طور کامل توضیح بده»:
+
+1. `Lexicon.tag()` با longest-match عبارت `دارودرمانی افسردگی` را می‌گرفت و توکن `افسردگی` را مصرف می‌کرد؛ در نتیجه `افسردگی اساسی` (که به `major depressive disorder` نگاشت می‌شود) هرگز دیده نمی‌شد، `اساسی` در `unknown_fa` می‌افتاد، `شدید` فقط به یک context کلی تبدیل می‌شد و قصد `drug_therapy` درون عبارت تصویری گم می‌شد. خروجی `persian.analyze` فقط `medications for depression` و `query=medications for depression severe` بود.
+2. `persian.analysis_profile` کلیدهای `findings` و `care_setting` را نداشت؛ در نتیجه فراخوانی `retriever.article_candidates()` در مرحلهٔ `plan_candidates` با `KeyError: 'findings'` شکست می‌خورد و `candidate_articles` به planner نمی‌رسید (خطای بلعیده‌شده، حدود ۴–۵ ثانیه در trace).
+3. کشف و رتبه‌بندی مقاله‌ها به‌جای استفاده از تگ‌های آمادهٔ UpToDate، به n-gram alias + امتیاز عنوان/عنوان‌های پرنمایش و در مسیرهای بعدی embedding وابسته بود؛ در حالی که `search.db` تگ‌های `query`/`query_topic`/`topic` را با ترتیب مقاله‌های هر مفهوم دارد.
+
+### ۵۰.۲ اصلاحات پیاده‌سازی‌شده (قواعد عمومی، نه سؤال‌محور)
+
+| # | تغییر | فایل |
+|---|---|---|
+| ۱ | **حفظ مفهوم تودرتو و intent درونی:** در `Lexicon.tag` برای هر span چندتوکنی، termهای درونی (intent/context/population) استخراج و در `embedded` نگه داشته می‌شوند (`دارودرمانی` → `intent:drug_therapy`). سپس برای هر توکن داخل یک span موجود، عبارت‌های subject که از مرز span بیرون می‌زنند جست‌وجو می‌شوند (`افسردگی اساسی` → `major depressive disorder`) و به‌عنوان span هم‌پوشان اضافه می‌شوند؛ unknownهای پوشش‌داده‌شده حذف می‌شوند. | `apps/uptodate/search_concepts.py` |
+| ۲ | **اصلاح اسکیمای پروفایل خودکار:** `analysis_profile` کلیدهای `findings: []` و `care_setting: "general"` را دارد و خروجی آن مستقیماً از `question_profile.validate` می‌گذرد؛ `plan_candidates` دیگر شکست نمی‌خورد. | `apps/ai_lab/persian.py` |
+| ۳ | **تولید tag query های ساختاریافته:** `persian.tag_queries(analysis, question, profile)` از مفاهیم، صفت‌ها/شدت (`severe`, `mild`, `acute`, `chronic`) و intent درمان، عبارت‌های چندگانه می‌سازد و هر عبارت را با alias واقعی کاتالوگ (`search.db` در `ConceptLexicon.forms`) اعتبارسنجی می‌کند. برای سؤال نمونه خروجی: `major depressive disorder treatment`, `major depressive disorder`, `severe depression treatment`, `severe depression`, `depression treatment`, `depression pharmacotherapy`, `depression`, `medications for depression`. `normalize_tag_queries()` نیز tagهای پیشنهادی LLM را normalize و در برابر aliasهای واقعی اعتبارسنجی می‌کند (عبارت ناموجود حذف؛ صفت‌ها حذف نمی‌شوند). | `apps/ai_lab/persian.py` |
+| ۴ | **اولویت LLM برای تحلیل زنده + fallback لغت‌نامه:** ابزار `search_references` فیلد `tag_queries` (۱–۸ عبارت کوتاه انگلیسی) را در اسکیما و `_arguments` گرفت؛ rule آن در `AGENT_PROMPT` اضافه شد (با حفظ سقف ۱۴۹۷ توکن). اگر planner `tag_queries` معتبر بدهد اولویت دارد؛ اگر ندهد/همه‌شان با کاتالوگ تطبیق نداشته باشند، `persian.tag_queries` deterministic جایگزین می‌شود. `AI_LAB_PLANNER_REASONING_EFFORT=low` (پیش‌فرض) فقط برای فراخوانی planning به `stream_chat` داده می‌شود؛ writer از تنظیم کلی خودش استفاده می‌کند. `queries` planner هم دست‌نخورده باقی است. | `apps/ai_lab/hybrid_agent.py`, `apps/ai_lab/streaming.py`, `config/settings/base.py`, `.env.example`, `apps/ai_lab/response_cache.py` |
+| ۵ | **کشف/رنکینگ مقاله مستقیماً از تگ‌ها:** `HybridRetriever.tag_topic_ids(tag_queries, audience)` هر tag query را به alias دقیق (یا طولانی‌ترین alias داخل عبارت) در `SearchAlias`/`SearchConcept` نگاشت می‌کند، لیست موضوعی مخصوص جمعیت (`x/a/p/i`) را می‌خواند و لیست‌ها را با weighted reciprocal rank ادغام می‌کند؛ موضوعی که در چند لیست بالا است امتیاز بیشتری می‌گیرد. `catalog_ids()` وقتی `tag_queries` دارد مستقیم از همین مسیر می‌رود (بدون embedding/alias n-gram اضافه). `_choose_roots` با `tag_order` و `preferred_order` ترتیب تگ را حفظ می‌کند و title heuristic فقط برای مقاله‌های بدون رتبهٔ تگ استفاده می‌شود. `article_candidates`, `_bind_scope`, `search`, `fast_retrieval.search_fast` و مسیر rebinding همگی `tag_queries` را عبور می‌دهند؛ audit هر دو مسیر فیلد `tag_queries` دارد. | `apps/ai_retrieval/retrieval.py`, `apps/ai_retrieval/fast_retrieval.py` |
+
+### ۵۰.۳ نتیجهٔ probe روی دیتابیس واقعی محلی
+
+روی generation فعال (`73f89df9-…`، ۲۱٬۲۷۳ مقاله) بدون فراخوانی LLM و بدون embedding برای کشف مقاله:
+
+```
+analysis.subjects = [medications for depression (class), major depressive disorder (condition)]
+analysis.contexts = [severe]   analysis.intents = [drug_therapy]   unknown_fa = []
+tag_queries = [major depressive disorder treatment, major depressive disorder,
+               severe depression treatment, severe depression, depression treatment,
+               depression pharmacotherapy, depression, medications for depression]
+scope roots = [1725, 118269, 1231, 14685, 146389, 1721, 118280, 1703, 1719, 101250, 1227, 90155, 14693, 88582, 14674, 91774]
+```
+
+اولین ریشه‌ها همان مقالات بالای لیست تگ `search.db` هستند: `Major depressive disorder in adults: Approach to initial management`، `Initial treatment with antidepressants`، `Treatment-resistant major depressive disorder`، `Management of treatment-resistant, severe major depression`. انتخاب پاراگراف/بخش برای مراحل بعدی باقی می‌ماند (طبق توافق).
+
+### ۵۰.۴ تست و وضعیت
+
+- تست‌های جدید: `NestedTagQueryTests` (تحلیل تودرتو، ساخت/اعتبارسنجی tag queryها)، تست ادغام تگ و اولویت ترتیب تگ در `HybridRetrievalTests`، و تست اعتبارسنجی/عبور `tag_queries` در ابزار planner.
+- `python manage.py test apps.ai_lab apps.ai_retrieval apps.uptodate` → **۶۴۳/۶۴۳ OK** (۱۲۰ ثانیه).
+- `AGENT_PROMPT` همچنان **۱۴۹۷ توکن** (< ۱۵۰۰) و ۷۳۲۱ کاراکتر است.
+- اجرای trace واقعی LLM محلی در این مرحله تکرار نشد چون فایل credential چت محلی موجود نیست؛ probe بالا روی همان generation و کد مسیر retrieval انجام شد. گام بعدی: اجرای همان دو سؤال نمونه روی سرور/با کلید چت و مقایسهٔ `audit.tag_queries` و ریشه‌های scope.

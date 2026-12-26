@@ -63,6 +63,34 @@ class HybridAgentTests(SimpleTestCase):
         self.assertEqual(result["parts"][0]["intent"],"drug_therapy")
         self.assertEqual(len(result["parts"][0]["items"]),2)
 
+    def test_validated_planner_tag_queries_reach_the_retriever(self):
+        r = self.retriever([[reference(1)]])
+        messages = [
+            tool("major depressive disorder treatment",
+                 tag_queries=["major depressive disorder treatment", "severe depression treatment"]),
+            {"role": "assistant", "content": "پاسخ فارسی مستند با توضیح کافی. [P1]"},
+        ]
+        with patch.object(agent.persian, "normalize_tag_queries",
+                          return_value=["major depressive disorder treatment", "severe depression treatment"]), \
+                patch.object(agent, "stream_chat", side_effect=[(m, {}) for m in messages]):
+            agent.answer_hybrid("دارودرمانی افسردگی اساسی شدید", [], None, retriever=r)
+        self.assertEqual(
+            r.search.call_args.kwargs["tag_queries"],
+            ["major depressive disorder treatment", "severe depression treatment"])
+
+    def test_tag_queries_shape_is_validated_by_the_search_tool(self):
+        call = {"function": {"name": "search_references", "arguments": json.dumps({
+            "query": "depression treatment", "tag_queries": ["severe depression"],
+        })}}
+        self.assertEqual(agent._arguments(call)["tag_queries"], ["severe depression"])
+        for bad in ([], [""], ["x"], ["a"] * 9,
+                    ["sk-" + "a" * 20]):
+            call = {"function": {"name": "search_references", "arguments": json.dumps({
+                "query": "depression treatment", "tag_queries": bad,
+            })}}
+            with self.assertRaisesMessage(ProviderError, "INVALID_SEARCH_TOOL_ARGUMENTS"):
+                agent._arguments(call)
+
     def test_an_invented_citation_is_dropped_without_failing_the_search(self):
         r=self.retriever([[reference(1)]])
         with patch.object(agent,"stream_chat",side_effect=[(tool(),{}),({"content":"پاسخ جعلی. [P999]"},{})]),patch.object(agent,"chat") as verify:

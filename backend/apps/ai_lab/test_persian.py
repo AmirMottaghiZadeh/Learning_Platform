@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from django.test import SimpleTestCase, override_settings
 
-from apps.ai_lab import lexical, persian
+from apps.ai_lab import lexical, persian, question_profile
 from apps.uptodate import search_concepts
 
 
@@ -237,6 +237,9 @@ class AnalysisProfileMappingTests(SimpleTestCase):
         self.assertEqual(profile["objectives"], ["dose"])
         self.assertTrue(profile["regimen_requested"])
         self.assertEqual(persian.analysis_lookup_kind(profile), "drug")
+        validated = question_profile.validate(profile)
+        self.assertEqual(validated["findings"], [])
+        self.assertEqual(validated["care_setting"], "general")
 
     def test_analysis_profile_caps_conditions_to_the_planner_schema_limit(self):
         subjects = [{"fa": f"بیماری {n}", "en": f"condition {n}", "kind": "condition"} for n in range(6)]
@@ -262,3 +265,69 @@ class AnalysisProfileMappingTests(SimpleTestCase):
         self.assertTrue(persian.is_update_question("What's new in cardiovascular medicine?"))
         self.assertTrue(persian.is_update_question("گزارش کارآزمایی تصادفی‌شده جدید"))
         self.assertFalse(persian.is_update_question("دوز وانکومایسین در نارسایی کلیه چیست؟"))
+
+
+class NestedTagQueryTests(SimpleTestCase):
+    """A class phrase must not swallow a qualified inner condition or modifier."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        write(self.directory.name, "concepts_fa.csv", ["fa", "en", "kind", "status", "note"], [
+            ["افسردگی", "depression", "condition", "proposed", ""],
+            ["افسردگی اساسی", "major depressive disorder", "condition", "proposed", ""],
+            ["دارودرمانی افسردگی", "medications for depression", "class", "proposed", ""],
+        ])
+        write(self.directory.name, "drugs_fa.csv", ["fa", "en", "key", "article_id", "method", "status"], [])
+        write(self.directory.name, "terms.csv", ["key", "role", "forms", "status", "note"], [
+            ["severe", "context", "شدید|severe", "proposed", ""],
+            ["drug_therapy", "intent", "دارودرمانی|drug therapy", "proposed", ""],
+        ])
+        (Path(self.directory.name) / "common_fa.txt").write_text("", encoding="utf-8")
+        queries = [
+            ("depression", "1", 5000), ("major depressive disorder", "2", 3000),
+            ("major depressive disorder treatment", "3", 1600),
+            ("severe depression", "4", 140), ("severe depression treatment", "5", 160),
+            ("medications for depression", "6", 30), ("depression treatment", "7", 5000),
+            ("depression pharmacotherapy", "8", 29),
+        ]
+        topics = {identifier: ["1725", "118269", "14685", ""] for _, identifier, _ in queries}
+        self.lexicon = search_concepts.ConceptLexicon.from_catalog(
+            queries, topics, set(), directory=self.directory.name)
+        self.patch = patch.object(persian, "lexicon", return_value=self.lexicon)
+        self.patch.start()
+
+    def tearDown(self):
+        self.patch.stop()
+        self.directory.cleanup()
+
+    def test_nested_condition_modifier_and_inner_intent_are_preserved(self):
+        analysis = persian.analyze("دارودرمانی افسردگی اساسی شدید")
+        labels = {row["en"] for row in analysis["subjects"]}
+        self.assertIn("medications for depression", labels)
+        self.assertIn("major depressive disorder", labels)
+        self.assertIn("severe", analysis["contexts"])
+        self.assertIn("drug_therapy", analysis["intents"])
+        self.assertEqual(analysis["unknown_fa"], [])
+        profile = persian.analysis_profile(analysis)
+        self.assertEqual(profile["conditions"][0]["name"], "major depressive disorder")
+
+    def test_tag_queries_keep_condition_modifier_and_treatment_variants(self):
+        question = "دارودرمانی افسردگی اساسی شدید"
+        analysis = persian.analyze(question)
+        profile = persian.analysis_profile(analysis)
+        tags = persian.tag_queries(analysis, question, profile)
+        self.assertIn("medications for depression", tags)
+        self.assertIn("major depressive disorder", tags)
+        self.assertIn("major depressive disorder treatment", tags)
+        self.assertIn("severe depression", tags)
+        self.assertIn("severe depression treatment", tags)
+        self.assertEqual(len(tags), len(set(tags)))
+
+    def test_llm_tags_are_validated_against_catalog_aliases(self):
+        self.assertEqual(
+            persian.normalize_tag_queries([
+                "Major depressive disorder treatment", "severe depression",
+                "not a real catalog phrase", "افسردگی اساسی",
+            ]),
+            ["major depressive disorder treatment", "severe depression", "major depressive disorder"],
+        )

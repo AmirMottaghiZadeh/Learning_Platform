@@ -779,18 +779,45 @@ class ConceptLexicon:
                 unknown.append(i)
                 i += 1
                 continue
-            if span.entries[0].source == "search.db" and span.end - span.start > 1:
+            if span.end - span.start > 1:
                 inner = self._terms_within(tokens, span)
-                if sum(s.end - s.start for s in inner) == span.end - span.start:
+                if (span.entries[0].source == "search.db"
+                        and sum(s.end - s.start for s in inner) == span.end - span.start):
                     # e.g. "renal dose": UpToDate stores it as a concept, but
                     # every word is query vocabulary, so it is not a subject.
                     spans.extend(inner)
                     i = span.end
                     continue
+                # A curated Persian phrase can contain a role word: «دارودرمانی
+                # افسردگی» carries the drug-therapy intent inside the subject
+                # span. Keep the inner intent/context terms even when the outer
+                # phrasing is a single concept.
                 embedded.extend(inner)
             embedded.extend(filter(None, (self._lookup(tokens[:g + 1], g, terms_only=True) for g in span.gaps)))
             spans.append(span)
             i = span.end
+        # A longer concept can begin inside an already-matched phrase. Greedy
+        # longest-match consumes «دارودرمانی افسردگی» and would never try the
+        # inner «افسردگی اساسی»; the modifier is clinically decisive, so keep
+        # every subject phrase that crosses out of an existing span.
+        taken = {span.entries[0].key for span in spans
+                 if span.entries and span.entries[0].role == "subject"}
+        extra = []
+        for position in range(len(tokens)):
+            containing = [span for span in spans if span.start < position < span.end]
+            if not containing:
+                continue
+            found = self._lookup(tokens[:seg_end[position]], position, gapped=True)
+            if not found or found.entries[0].role != "subject":
+                continue
+            if found.entries[0].key in taken:
+                continue
+            if not any(found.start < span.start or found.end > span.end for span in containing):
+                continue
+            extra.append(found)
+            taken.add(found.entries[0].key)
+            unknown = [index for index in unknown if not found.start <= index < found.end]
+        spans.extend(extra)
         # Unknown Persian words: try transliterated drug names, longest first,
         # then (only when nothing else is the subject) disease names. A run never
         # crosses punctuation and holds Persian words only («سرم > 1000» is no name).

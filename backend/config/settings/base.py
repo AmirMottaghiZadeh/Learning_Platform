@@ -675,6 +675,9 @@ AI_LAB_RESPONSE_MODEL_ALIASES = tuple(
 )
 AI_LAB_API_KEY = config("AI_LAB_API_KEY", default="")
 AI_LAB_REASONING_EFFORT = config("AI_LAB_REASONING_EFFORT", default=None)
+# Live question analysis (first planning call) uses reasoning_effort=low even
+# when the writer uses no reasoning; the source tag queries benefit from it.
+AI_LAB_PLANNER_REASONING_EFFORT = config("AI_LAB_PLANNER_REASONING_EFFORT", default="low").strip().lower()
 AI_LAB_LUNA_API_KEY = config("AI_LAB_LUNA_API_KEY", default="")
 AI_LAB_LUNA_REASONING_EFFORT = config("AI_LAB_LUNA_REASONING_EFFORT", default="low").strip().lower()
 AI_LAB_BASE_URL = config("AI_LAB_BASE_URL", default="https://api.gapgpt.app/v1").strip()

@@ -282,7 +282,7 @@ def _regimen_drug_names(generation, passages, question_profile):
 
 
 def search_fast(retriever, queries, *, question="", audience="general", intent="general",
-                lookup_kind="topic", question_profile=None, source_ids=()):
+                lookup_kind="topic", question_profile=None, source_ids=(), tag_queries=()):
     """Chunk-level hybrid search for the Phase 4 fast path.
 
     Returns ``(passages, audit)``; an empty passage list means the caller
@@ -311,11 +311,18 @@ def search_fast(retriever, queries, *, question="", audience="general", intent="
     scoped_sources = [str(identifier) for identifier in (source_ids or ()) if identifier]
     if not scoped_sources:
         try:
-            rows = retriever.article_candidates(
-                queries[0], audience=audience, intent=intent, lookup_kind=lookup_kind,
-                profile=question_profile,
-                limit=int(getattr(settings, "AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES", 16) or 16),
-            )
+            candidate_kwargs = {
+                "audience": audience, "intent": intent, "lookup_kind": lookup_kind,
+                "profile": question_profile,
+                "limit": int(getattr(settings, "AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES", 16) or 16),
+            }
+            if tag_queries:
+                candidate_kwargs["tag_queries"] = tag_queries
+            try:
+                rows = retriever.article_candidates(queries[0], **candidate_kwargs)
+            except TypeError:
+                candidate_kwargs.pop("tag_queries", None)
+                rows = retriever.article_candidates(queries[0], **candidate_kwargs)
             scoped_sources = [
                 str(row["id"]) for row in rows
                 if isinstance(row, dict) and row.get("id")
@@ -530,6 +537,7 @@ def search_fast(retriever, queries, *, question="", audience="general", intent="
         logger.warning("fast_media_search_failed", exc_info=True)
     passage_ids = [passage.id for passage in passages]
     audit = {
+        "tag_queries": list(tag_queries or ()),
         "engine": FAST_ENGINE,
         "fast_path": True,
         "score_mode": "rrf_fast",
