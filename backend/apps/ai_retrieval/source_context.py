@@ -660,11 +660,34 @@ class SourceContext:
         # a dosing paragraph.
         self.regimen_attempts.update(candidates)
         self.r.check_cancelled()
-        rows = []
+        # Batch immutable metadata for all candidate monographs: one article
+        # query and one section query instead of a round-trip per drug.
+        missing_ids = [identifier for identifier in candidates
+                       if identifier not in self.r._article_cache]
+        if missing_ids:
+            with telemetry.operation("source_context_query"):
+                for article in ReferenceArticle.objects.filter(
+                        generation_id=self.r.generation.source_generation,
+                        source_id__in=missing_ids):
+                    self.r._article_cache[article.source_id] = article
+        candidate_articles = []
         for identifier, parent in candidates.items():
             monograph = self.article(identifier)
             if monograph is not None:
-                rows.extend(self.monograph_dose_rows(monograph, parent, audience=self.audience))
+                candidate_articles.append((identifier, parent, monograph))
+        missing_pks = [monograph.pk for _, _, monograph in candidate_articles
+                       if monograph.pk not in self.r._section_cache]
+        if missing_pks:
+            grouped = {}
+            with telemetry.operation("source_context_query"):
+                for section in ReferenceSection.objects.filter(
+                        article_id__in=missing_pks).order_by("article_id", "ordinal"):
+                    grouped.setdefault(section.article_id, []).append(section)
+            for article_pk, sections in grouped.items():
+                self.r._section_cache[article_pk] = sections
+        rows = []
+        for identifier, parent, monograph in candidate_articles:
+            rows.extend(self.monograph_dose_rows(monograph, parent, audience=self.audience))
         if not rows:
             return
         passages = self.passages(rows)

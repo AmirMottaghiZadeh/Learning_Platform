@@ -2331,3 +2331,51 @@ AI_LAB_SCOPE_FALLBACK_MAX_ROOTS=5
 - اجرای مجدد trace هر دو سؤال: `scope_fallback=False`، `scope_rebind_attempts=0`، `scope_violation_count=0`، `lexical_scoped=True`، `semantic_source_ids` برابر scope roots، هر دو پاسخ `answered`.
 - traceهای جدید: `.private/qa-traces/stage2_q1_fallback.json` و `stage2_q2_fallback.json`.
 - تست کامل سه اپ: **۶۵۴/۶۵۴ OK** (۱۲۷ ثانیه).
+
+
+---
+
+## ۵۳. بهینه‌سازی سرعت بدون تغییر رفتار و مقایسهٔ پاسخ نهایی قبل/بعد (۲۰۲۶-۱۲-۲۶)
+
+هدف این مرحله کاهش زمان مراحل غیرLLM (انتخاب scope، metadata، غنی‌سازی) بدون حذف یا ساده‌سازی شواهد و بدون تغییر منطق کیفیت بود. سنجش‌ها با ترِیس‌های واقعی همان دو سؤال و یک میکروبنچمارک مستقیم انجام شد.
+
+### ۵۳.۱ تغییرات
+
+1. **کش کاتالوگ عنوان‌ها و آماده‌سازی شرط** (`retrieval.py`، `lexical.py`):
+   - `article_title_catalog` علاوه بر استم‌های عنوان، `prepare_scope` هر عنوان را یک بار (به‌ازای هر generation در هر پروسه) نگه می‌دارد.
+   - `title_condition_candidates` به‌جای `condition_matches` (که برای هر عنوان `prepare_scope` را از نو می‌ساخت) از `condition_matches_prepared` استفاده می‌کند.
+   - `title_condition_candidates` و `_title_stem_matches_cached` با `lru_cache` بر اساس generation + شرایط نرمال‌شده/استم‌ها کش می‌شوند.
+   - `lexical.title_stem` با `lru_cache(maxsize=65536)` کش شد؛ چون برای ۲۱٬۲۷۳ عنوان صدها هزار بار صدا زده می‌شد.
+2. **موازی‌سازی metadata مستقل scope** (`retrieval.py`): در `_bind_scope` سه فراخوانی مستقل `tag_topic_ids`، `_named_monographs` و `_update_article_ids` با `ThreadPoolExecutor` و `copy_context()` هم‌زمان اجرا می‌شوند (در تست‌ها به‌دلیل `RUNNING_TESTS` غیرفعال است).
+3. **دسته‌ای‌کردن خواندن مونوگراف‌ها** (`source_context.py`): در `complete_regimens` مقاله‌ها و سکشن‌های همهٔ کاندیداها با یک کوئری `source_id__in` و یک کوئری `article_id__in` پیش‌بارگذاری می‌شوند؛ تعداد `source_context_query` به‌شدت کم شد.
+4. **ابزار اندازه‌گیری**: مراحل `scope_metadata`، `scope_shortlist` و `scope_roots` به `STAGES` در `telemetry.py` اضافه شدند تا سهم هر بخش در ترِیس دیده شود.
+5. **آزمایش حذف‌شده**: prefetch وکتورهای گیت معنایی برای همهٔ مقالات scope آزمایش شد، اما به‌دلیل ایجاد یک فراخوانی embedding اضافه (~۵–۶ ثانیه) و عدم استفادهٔ کش آن در گیت hierarchy (تفاوت query/شرایط)، حذف شد.
+6. **هم‌راستایی متن تست پرامپت**: عبارت «A general adult dose and a separate pregnancy recommendation…» در پرامپت با تست رگرسیون یکسان شد و با حذف یک واژه، سقف ۱۵۰۰ توکن حفظ شد.
+
+### ۵۳.۲ نتیجهٔ میکروبنچمارک (۲۱٬۲۷۳ عنوان)
+
+| اندازه‌گیری | قبل | بعد |
+|---|---:|---:|
+| ساختن `article_title_catalog` (سرد، هر پروسه) | ۸۴۷ms | ۱۰۵۰ms |
+| اولین تطبیق شرط (`title_condition_candidates`) | ۱۶۸۸ms | ۷۴ms |
+| مجموع اولین بار | ۲۵۳۵ms | ۱۱۲۵ms (≈۵۶٪ کمتر) |
+| تطبیق یک شرط جدید در پروسهٔ گرم | ~۱۶۰۰ms (تخمینی از همان مسیر) | ~۷۰ms |
+
+نکته: `article_title_catalog` حالا کار `prepare_scope` را هم انجام می‌دهد، بنابراین بار سرد آن کمی بیشتر است، اما مجموع اولین بار و همهٔ فراخوانی‌های بعدی شرط‌ها بسیار کمتر است.
+
+### ۵۳.۳ مقایسهٔ ترِیس واقعی دو سؤال (قبل/بعد)
+
+با کد یکسان از نظر منطق (فقط تغییرات سرعت)، هر دو پاسخ `answered` ماندند:
+
+| سؤال | نسخه | آیتم‌های ارجاع‌شده | طول متن پاسخ (کاراکتر) | داروهای پوشش‌داده‌شده |
+|---|---|---:|---:|---|
+| دارودرمانی افسردگی اساسی شدید | قبل | ۱۲ | ۸۳۹۳ | venlafaxine, duloxetine, sertraline, escitalopram, citalopram, mirtazapine |
+| دارودرمانی افسردگی اساسی شدید | بعد | ۱۳ | ۸۸۱۱ | venlafaxine, duloxetine, sertraline, escitalopram, citalopram, mirtazapine |
+| درمان فشار خون بالا در بارداری | قبل | ۱۶ | ۷۸۹۶ | labetalol, nifedipine, methyldopa, hydralazine, nicardipine, esmolol |
+| درمان فشار خون بالا در بارداری | بعد | ۱۵ | ۸۰۱۷ | labetalol, nifedipine, methyldopa, hydralazine, nicardipine, esmolol |
+
+- دوزها در هر دو نسخه حفظ شدند (در پاسخ دوم نسخهٔ بعد، مدل بخشی از دوزها را با ارقام فارسی نوشته است؛ صفر بودن الگوی `mg` به معنی حذف دوز نیست).
+- در ترِیس‌های میانی، `scope_bind` سؤال اول از ۲۴۹۵ms به ۱۳۱۶ms و سؤال دوم از 3854ms به 2513ms کاهش یافت؛ `source_context_query` سؤال دوم از ۴۰ فراخوانی/۱۹۸ms به ۱۴ فراخوانی/۹۳ms رسید.
+- زمان کل end-to-end تحت تأثیر تعداد و تأخیر فراخوانی‌های LLM و نوسان FTS/PostgreSQL است (در اجراهای محلی بین ~۲۸ تا ~۳۹ ثانیه نوسان داشت)؛ بنابراین مقایسهٔ سرعت باید بر breakdown عملیات و میکروبنچمارک بالا تکیه کند، نه فقط یک اجرای کامل.
+- فایل‌های ترِیس: `.private/qa-traces/perf_q1_before.json`، `perf_q2_before.json`، `perf_q1_final.json`، `perf_q2_final.json` و پاسخ‌های متنی استخراج‌شده در `perf_answer_q1_before2.md`، `perf_answer_q1_after2.md`، `perf_answer_q2_before2.md`، `perf_answer_q2_after2.md`.
+- تست کامل سه اپ پس از تغییرات: **۶۵۶/۶۵۶ OK**.

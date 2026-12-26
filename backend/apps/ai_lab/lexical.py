@@ -522,6 +522,7 @@ _STEM_RULES = (("ations", ""), ("ation", ""), ("ically", "ic"), ("ical", "ic"), 
                ("es", ""), ("s", ""), ("e", ""))
 
 
+@lru_cache(maxsize=65536)
 def title_stem(token):
     token = (token or "").lower()
     for suffix, replacement in _STEM_RULES:

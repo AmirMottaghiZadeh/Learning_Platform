@@ -12,7 +12,7 @@ _current = ContextVar("reference_search_trace", default=None)
 _stage = ContextVar("reference_search_stage", default="unclassified")
 _attempt = ContextVar("reference_search_attempt", default=None)
 STAGES = frozenset({"planning", "article_selection", "search_repair", "retrieval", "lexical_retrieval", "rerank", "source_context", "source_links", "source_read", "extraction", "index_read",
-                    "scope_bind", "hierarchy_scope", "candidate_fetch", "candidate_rank", "plan_candidates", "entitlement", "passage_build", "evidence_focus", "media_search", "section_expansion", "source_link_enrichment", "drug_fact_completion",
+                    "scope_bind", "scope_metadata", "scope_shortlist", "scope_roots", "hierarchy_scope", "candidate_fetch", "candidate_rank", "plan_candidates", "entitlement", "passage_build", "evidence_focus", "media_search", "section_expansion", "source_link_enrichment", "drug_fact_completion",
                     "section_selection", "answering", "verification", "embedding", "cache_lookup", "cache_validation", "cache_write", "unclassified",
                     # Source-context expansion, one stage per phase. One coarse
                     # "source_context" total hid which phase spent the seconds.

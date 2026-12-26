@@ -150,45 +150,76 @@ _title_stem = lexical.title_stem
 
 @lru_cache(maxsize=2)
 def article_title_catalog(source_generation):
-    """Normalized title tokens per article, loaded once per generation."""
-    return tuple((source_id, title, frozenset(_title_stem(token) for token in lexical.tokens(title)))
-                 for source_id, title in ReferenceArticle.objects.filter(
-                     generation_id=source_generation, is_directory=False
-                 ).values_list("source_id", "title"))
+    """Normalized title tokens and prepared condition scope per article.
 
-
-def title_condition_candidates(source_generation, conditions=(), terms=(), *,
-                               limit=40, min_ratio=0.5):
-    """``(source_id, title)`` rows whose titles match conditions/terms by stems.
-
-    Replaces raw ``title__icontains`` filters: plural/singular and word-order
-    differences ("focal seizures" vs "Seizures and epilepsy in adults:
-    Treatment") still match, while a condition written in a different form is
-    not silently missed. Ordered by full condition match, stem overlap ratio,
-    term overlap, shorter title and source id.
+    Loaded once per generation. ``prepare_scope`` is computed here instead of
+    per condition call: condition matching runs over every title, and
+    re-tokenizing all titles for each new condition cost seconds.
     """
-    clean_conditions = [str(cond).strip() for cond in conditions if str(cond).strip()]
+    rows = []
+    for source_id, title in ReferenceArticle.objects.filter(
+            generation_id=source_generation, is_directory=False
+    ).values_list("source_id", "title"):
+        scope = regimens.prepare_scope(title)
+        if scope is None:
+            continue
+        rows.append((source_id, title, scope[1], scope))
+    return tuple(rows)
+
+
+@lru_cache(maxsize=64)
+def _title_condition_candidates_cached(source_generation, clean_conditions, term_stems, limit, min_ratio):
     condition_groups = []
     for cond in clean_conditions:
         group = {_title_stem(token) for token in lexical.tokens(cond)
                  if token not in lexical.STOP_WORDS and not token.isdigit()}
         if group:
             condition_groups.append(group)
-    term_stems = {_title_stem(token) for token in terms
-                  if token and token not in lexical.STOP_WORDS}
     if not clean_conditions and not term_stems:
-        return []
+        return ()
+    prepared_conditions = [
+        regimens.prepare_condition(cond) for cond in clean_conditions]
     scored = []
-    for source_id, title, title_stems in article_title_catalog(source_generation):
-        strong = sum(1 for cond in clean_conditions if regimens.condition_matches(cond, title))
+    for source_id, title, title_stems, scope in article_title_catalog(source_generation):
+        strong = sum(
+            1 for prepared in prepared_conditions
+            if regimens.condition_matches_prepared(prepared, scope))
         ratio = max((len(group & title_stems) / len(group) for group in condition_groups), default=0.0)
         term_overlap = len(term_stems & title_stems)
         if strong == 0 and ratio < min_ratio and term_overlap == 0:
             continue
         scored.append((-strong, -ratio, -term_overlap, len(title), source_id, title))
     scored.sort()
-    rows = [(source_id, title) for *_, source_id, title in scored]
+    rows = tuple((source_id, title) for *_, source_id, title in scored)
     return rows[:limit] if limit else rows
+
+
+def title_condition_candidates(source_generation, conditions=(), terms=(), *,
+                               limit=40, min_ratio=0.5):
+    """``(source_id, title)`` rows whose titles match conditions/terms by stems.
+
+    Results are cached per generation and normalized terms; title metadata is
+    immutable for a generation.
+    """
+    clean_conditions = tuple(dict.fromkeys(
+        str(cond).strip() for cond in conditions if str(cond).strip()))
+    term_stems = frozenset(
+        _title_stem(token) for token in terms
+        if token and token not in lexical.STOP_WORDS)
+    return list(_title_condition_candidates_cached(
+        str(source_generation), clean_conditions, term_stems,
+        int(limit) if limit else 0, float(min_ratio)))
+
+
+@lru_cache(maxsize=128)
+def _title_stem_matches_cached(source_generation, stems, limit):
+    matches = []
+    for source_id, title, title_stems, _scope in article_title_catalog(source_generation):
+        overlap = len(stems & title_stems)
+        if overlap:
+            matches.append((-overlap, len(title), source_id))
+    matches.sort()
+    return tuple(source_id for _, _, source_id in matches[:limit])
 
 
 def inherit_subtree_scores(passages, subtree_ids, passage_vector_scores, *, article_scores=None):
@@ -648,13 +679,8 @@ class HybridRetriever:
         terms.update(concept_terms(query, intent))
         stems = {_title_stem(token) for token in terms if token.isascii()}
         if stems:
-            matches = []
-            for source_id, title, title_stems in article_title_catalog(self.generation.source_generation):
-                overlap = len(stems & title_stems)
-                if overlap:
-                    matches.append((-overlap, len(title), source_id))
-            matches.sort()
-            result.extend(source_id for _, _, source_id in matches[:limit])
+            result.extend(_title_stem_matches_cached(
+                str(self.generation.source_generation), frozenset(stems), limit))
         conditions = [row["name"] for row in (profile or {}).get("conditions", ())
                       if row.get("status") != "excluded"]
         if conditions:
@@ -1031,15 +1057,36 @@ class HybridRetriever:
             if isinstance(item, str) and normalize(item)
         ))[:8]
         tag_ids = []
-        if tag_queries:
-            try:
-                tag_ids, _ = self.tag_topic_ids(tag_queries, audience)
-            except Exception:
-                tag_ids = []
+        named_limit = max(1, min(4, settings.AI_LAB_SOURCE_CONTEXT_START_ARTICLES))
+        if tag_queries and not getattr(settings, "RUNNING_TESTS", False):
+            # Independent catalog/metadata reads: run them concurrently before
+            # the retrieval channels start.
+            with telemetry.operation("scope_metadata"):
+                with ThreadPoolExecutor(max_workers=3, thread_name_prefix="scope-meta") as pool:
+                    tag_future = pool.submit(copy_context().run, self.tag_topic_ids, tag_queries, audience)
+                    named_future = pool.submit(
+                        copy_context().run, self._named_monographs, query, profile, audience,
+                        limit=named_limit)
+                    update_future = pool.submit(
+                        copy_context().run, self._update_article_ids, query, audience)
+                    try:
+                        tag_ids, _ = tag_future.result()
+                    except Exception:
+                        tag_ids = []
+                    named_monographs = named_future.result()
+                    update_ids = update_future.result()
+        else:
+            with telemetry.operation("scope_metadata"):
+                if tag_queries:
+                    try:
+                        tag_ids, _ = self.tag_topic_ids(tag_queries, audience)
+                    except Exception:
+                        tag_ids = []
+                named_monographs = self._named_monographs(query, profile, audience, limit=named_limit)
+                update_ids = self._update_article_ids(query, audience)
+        if tag_ids:
+            self._tag_candidate_ids = list(tag_ids)
         tag_order = {identifier: position for position, identifier in enumerate(tag_ids)}
-        named_monographs = self._named_monographs(query, profile, audience,
-            limit=max(1, min(4, settings.AI_LAB_SOURCE_CONTEXT_START_ARTICLES)))
-        update_ids = self._update_article_ids(query, audience)
         if lookup_kind == "drug" and named_monographs:
             # An interaction, combination or drug-in-disease question can need
             # both the monograph and the disease topic. Bind every matched
@@ -1113,7 +1160,8 @@ class HybridRetriever:
         # shortlist finds the article: the rebind rule keys off this flag.
         fallback = not catalog and settings.AI_LAB_INITIAL_SEARCH_FALLBACK
         catalog = list(dict.fromkeys([*update_ids, *catalog, *named_monographs]))
-        identifiers = self.article_shortlist([*preferred, *catalog], query, audience, intent, lookup_kind, profile)
+        with telemetry.operation("scope_shortlist"):
+            identifiers = self.article_shortlist([*preferred, *catalog], query, audience, intent, lookup_kind, profile)
         if lookup_kind == "drug":
             preferred_roots = (*update_ids, *preferred, *named_monographs)
         else:
@@ -1123,10 +1171,11 @@ class HybridRetriever:
             # One tag scope is a bounded set of curated roots, not all 16
             # aliases: keep top entries and reject low-rank noise.
             root_limit = min(root_limit, max(4, settings.AI_LAB_SOURCE_CONTEXT_START_ARTICLES * 3))
-        roots = self._choose_roots(identifiers, query, audience, lookup_kind, intent, profile,
-                                   groups=getattr(self, "_catalog_groups", ()),
-                                   limit=root_limit,
-                                   preferred=preferred_roots, tag_order=tag_order)
+        with telemetry.operation("scope_roots"):
+            roots = self._choose_roots(identifiers, query, audience, lookup_kind, intent, profile,
+                                       groups=getattr(self, "_catalog_groups", ()),
+                                       limit=root_limit,
+                                       preferred=preferred_roots, tag_order=tag_order)
         if fallback and not roots:
             # Cheap title metadata first. Never OR/rank the complete paragraph corpus.
             terms = concept_terms(query, intent)
