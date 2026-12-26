@@ -274,6 +274,45 @@ class HybridAgentTests(SimpleTestCase):
                          [("داروی خط اول مطابق منبع.", ["P1"]), ("متن دوم.", ["P2"])])
         self.assertFalse(uncited)
 
+    def test_repeated_group_heading_is_hoisted_once_from_consecutive_bullets(self):
+        claims = [
+            {"text": "**نتیجهٔ کلی:** متن اول.", "source_ids": ["P1"], "quotes": []},
+            {"text": "- **ارزیابی کنار تخت در ناپایداری پایدار:** اکوکاردیوگرافی.",
+             "source_ids": ["P2"], "quotes": ["Echo phrase"]},
+            {"text": "- **ارزیابی کنار تخت در ناپایداری پایدار:** سونوگرافی.",
+             "source_ids": ["P3"], "quotes": []},
+            {"text": "**ملاحظات مهم:** یک نکته.", "source_ids": ["P4"], "quotes": []},
+        ]
+        collapsed = agent.collapse_repeated_headings(claims)
+        self.assertEqual([(item["text"], item["source_ids"]) for item in collapsed], [
+            ("**نتیجهٔ کلی:** متن اول.", ["P1"]),
+            ("**ارزیابی کنار تخت در ناپایداری پایدار:**", []),
+            ("- اکوکاردیوگرافی.", ["P2"]),
+            ("- سونوگرافی.", ["P3"]),
+            ("**ملاحظات مهم:** یک نکته.", ["P4"]),
+        ])
+        # The content claim keeps its quotes; the hoisted heading has none.
+        self.assertEqual(collapsed[2]["quotes"], ["Echo phrase"])
+        self.assertEqual(collapsed[1]["quotes"], [])
+
+    def test_single_or_different_heading_prefixes_are_not_changed(self):
+        claims = [
+            {"text": "**عنوان یک:** متن یک.", "source_ids": ["P1"], "quotes": []},
+            {"text": "**عنوان دو:** متن دو.", "source_ids": ["P2"], "quotes": []},
+        ]
+        self.assertEqual(agent.collapse_repeated_headings(claims), claims)
+        self.assertEqual(agent.collapse_repeated_headings(claims[:1]), claims[:1])
+
+    def test_existing_standalone_heading_is_not_duplicated_by_the_group(self):
+        claims = [
+            {"text": "**ارزیابی کنار تخت:**", "source_ids": [], "quotes": []},
+            {"text": "ارزیابی کنار تخت: اکوکاردیوگرافی.", "source_ids": ["P2"], "quotes": []},
+            {"text": "ارزیابی کنار تخت: سونوگرافی.", "source_ids": ["P3"], "quotes": []},
+        ]
+        collapsed = agent.collapse_repeated_headings(claims)
+        self.assertEqual([item["text"] for item in collapsed],
+                         ["**ارزیابی کنار تخت:**", "اکوکاردیوگرافی.", "سونوگرافی."])
+
     def test_persian_digits_variants_and_ranges_become_real_clickable_source_ids(self):
         sources = [reference(1), reference(2), reference(3)]
         blocks, uncited = agent._claims(

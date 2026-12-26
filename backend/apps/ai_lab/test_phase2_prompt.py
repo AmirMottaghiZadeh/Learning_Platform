@@ -21,6 +21,17 @@ class Phase2PromptTests(SimpleTestCase):
         ):
             self.assertIn(required, prompt)
 
+    def test_prompt_keeps_general_translation_and_heading_rules(self):
+        prompt = agent.AGENT_PROMPT
+        for required in (
+            "Translate faithfully into standard Persian medical wording",
+            "«پایدار» only for stable",
+            "«ناپایدار/همچنان» for unstable/persistent",
+            "Translate headings accurately",
+            "write a group heading once, not before each bullet",
+        ):
+            self.assertIn(required, prompt)
+
     def test_prompt_stays_compact_after_restoration(self):
         self.assertLessEqual(token_count(agent.AGENT_PROMPT), 1500)
         self.assertLess(len(agent.AGENT_PROMPT), 7500)
