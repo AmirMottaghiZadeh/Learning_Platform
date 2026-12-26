@@ -1,0 +1,238 @@
+<!doctype html>
+<html dir="rtl" lang="fa">
+<head>
+<meta charset="utf-8">
+<title>۶ — برچسب بالینی</title>
+<link rel="stylesheet" href="base.css">
+<style>
+  :root{
+    --bg:#EFECE4; --card:#FFFFFF; --ink:#14201D; --muted:#5F6B68; --accent:#0F5C52;
+    --brass:#A8792F; --brassInk:#8A6316; --brassBg:#FBF3DF; --soft:#F7F5EF;
+  }
+  .p{background:var(--bg);color:var(--ink)}
+  .p .statusbar{color:var(--ink)}
+  .bar{padding:2px 18px 0}
+  .chip{height:34px;min-width:34px;padding:0 11px;border-radius:12px;background:var(--soft);
+        display:grid;place-items:center;font-size:12px;font-weight:700;box-shadow:0 1px 3px rgba(20,32,29,.12)}
+  .chiptitle{flex:1;text-align:center;font-size:12.5px;font-weight:800;color:#3A4542}
+  .head{padding:20px 20px 0;display:flex;align-items:center;gap:14px}
+  .tile{width:54px;height:54px;border-radius:16px;display:grid;place-items:center;flex-shrink:0;
+        background:#DCEBE2;box-shadow:0 6px 14px rgba(15,92,82,.14)}
+  .title{font-size:29px;font-weight:900;letter-spacing:-.6px;line-height:1.15}
+  .subt{font-size:10.5px;font-weight:800;color:var(--brassInk);margin-top:5px}
+  .search{margin:16px 20px 0;height:48px;background:var(--card);border-radius:16px;display:flex;align-items:center;
+          gap:10px;padding:0 14px;font-size:13px;color:#7A857F;box-shadow:0 6px 18px rgba(20,32,29,.10)}
+  .lbl{font-size:10.5px;font-weight:800;color:var(--brassInk)}
+  .sec{padding:18px 20px 0}
+  .rowcard{background:var(--card);border-radius:16px;padding:12px 14px;margin-top:8px;display:flex;align-items:center;gap:12px;
+           box-shadow:0 5px 16px rgba(20,32,29,.09)}
+  .sq{width:38px;height:38px;border-radius:12px;display:grid;place-items:center;flex-shrink:0}
+  .nm{font-size:14px;font-weight:800}
+  .mt{font-size:10.5px;color:var(--muted);font-weight:600;margin-top:1px}
+  .count{font-size:12px;font-weight:800;color:var(--accent);background:var(--soft);border-radius:9px;padding:4px 8px}
+  .track{height:4px;border-radius:2px;background:#E6E1D6;margin-top:7px;overflow:hidden}
+  .track i{display:block;height:4px;border-radius:2px;background:var(--accent2)}
+  .card{background:var(--card);border-radius:18px;padding:15px;margin-top:10px;box-shadow:0 6px 18px rgba(20,32,29,.10)}
+  .klabel{font-size:10px;font-weight:800;color:var(--brassInk);margin-bottom:8px}
+  .prose{font-size:13.5px;line-height:2.05;color:#28352F}
+  .prose b{font-weight:800;color:var(--ink)}
+  mark{background:rgba(168,121,47,.20);color:inherit;border-radius:4px;padding:0 2px}
+  .facts{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:#EDE9DE;border-radius:14px;overflow:hidden;margin-top:10px}
+  .facts div{background:var(--card);padding:11px 12px}
+  .facts b{display:block;font-size:16px;font-weight:900;color:var(--accent);letter-spacing:-.3px}
+  .facts span{font-size:10px;color:var(--muted);font-weight:700}
+  .chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px}
+  .cp{border:1px solid #DAD3C4;border-radius:999px;padding:5px 11px;font-size:11.5px;font-weight:700;color:#3A4542}
+  .barrow{display:flex;align-items:center;gap:10px;margin-top:9px;font-size:12px}
+  .barrow .n{width:86px;font-weight:700;color:#28352F}
+  .barrow .t{flex:1;height:7px;border-radius:4px;background:#EDE9DE;overflow:hidden}
+  .barrow .t i{display:block;height:7px;border-radius:4px;background:#14746A}
+  .barrow .v{width:34px;text-align:left;font-weight:800;color:var(--muted);font-size:11px}
+  .warn{background:var(--brassBg);box-shadow:0 6px 18px rgba(138,99,22,.16)}
+  .warn .klabel{color:#7A5C17}
+  .prow{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px dashed #E6E1D6}
+  .prow:last-child{border-bottom:0}
+  .prow .pn{font-size:12.5px;font-weight:700}
+  .prow .pe{font-size:10px;color:var(--muted);direction:ltr;text-align:left}
+  .prow .pc{font-size:10px;color:var(--muted);flex-shrink:0;max-width:44%;text-align:left}
+  .psearch{display:flex;align-items:center;gap:8px;height:42px;background:var(--soft);border-radius:12px;padding:0 12px;font-size:12px;color:#7A857F}
+  .sticky{position:absolute;bottom:22px;left:16px;right:16px;height:54px;border-radius:16px;background:var(--card);
+          box-shadow:0 10px 30px rgba(20,32,29,.20);display:flex;align-items:center;justify-content:center;gap:8px;
+          font-size:13.5px;font-weight:800;color:var(--accent)}
+  .homebar{background:var(--ink)}
+</style>
+</head>
+<body>
+<div class="stage">
+
+  <!-- 1: store -->
+  <div>
+  <div class="phone p">
+    <div class="notch"></div>
+    <div class="screen">
+      <div class="statusbar"><span>۹:۴۱</span><span>▮▮▮ ⌁</span></div>
+      <div class="bar between">
+        <div class="row gap8"><div class="chip">‹</div><div class="chiptitle">مکمل‌نامه</div></div>
+        <div class="row gap8"><div class="chip">EN</div><div class="chip">☾</div></div>
+      </div>
+
+      <div class="head">
+        <div class="tile"><svg width="24" height="24" viewBox="0 0 100 100" fill="none" stroke="#0F5C52" stroke-width="3.4" stroke-linecap="round"><path d="M50 92V32"/><path d="M50 64c-14 0-24-8-26-22 14-1 24 6 26 22Z"/><path d="M50 50c13 0 22-7 24-20-13-1-22 5-24 20Z"/></svg></div>
+        <div>
+          <div class="title">مکمل‌نامه</div>
+          <div class="subt">۱۶۳ مونوگراف · ۷ قفسه · ۳۰٬۳۱۴ محصول</div>
+        </div>
+      </div>
+
+      <div class="search"><b style="color:#0F5C52">⌕</b><span>جست‌وجوی مکمل به فارسی یا انگلیسی…</span></div>
+
+      <div class="sec"><span class="lbl">قفسه‌ها</span>
+        <div class="rowcard">
+          <div class="sq" style="background:#DCEBE2"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#0F5C52" stroke-width="1.8"><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg></div>
+          <div style="flex:1"><div class="nm">ویتامین‌ها</div><div class="mt">۱۹ مونوگراف</div><div class="track"><i style="width:63%"></i></div></div>
+          <div class="count">۱۹</div>
+        </div>
+        <div class="rowcard">
+          <div class="sq" style="background:#F3E7CE"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8A6316" stroke-width="1.8"><path d="M12 3l7 4v6c0 4-3 7-7 8-4-1-7-4-7-8V7l7-4Z"/></svg></div>
+          <div style="flex:1"><div class="nm">مواد معدنی</div><div class="mt">۱۹ مونوگراف</div><div class="track"><i style="width:63%;background:#B08A3A"></i></div></div>
+          <div class="count">۱۹</div>
+        </div>
+        <div class="rowcard">
+          <div class="sq" style="background:#E4E9F7"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#3E5A6B" stroke-width="1.8"><path d="M4 14c3-6 5-8 8-8s5 2 8 8M6 18c2-3 4-4 6-4s4 1 6 4"/></svg></div>
+          <div style="flex:1"><div class="nm">آمینواسیدها</div><div class="mt">۳۰ مونوگراف</div><div class="track"><i style="width:100%;background:#3E5A6B"></i></div></div>
+          <div class="count">۳۰</div>
+        </div>
+        <div class="rowcard">
+          <div class="sq" style="background:#F6E6D8"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8A5A2B" stroke-width="1.8"><path d="M7 20c0-6 3-11 10-14 0 8-4 13-10 14Z"/></svg></div>
+          <div style="flex:1"><div class="nm">اسیدهای چرب</div><div class="mt">۱۹ مونوگراف</div><div class="track"><i style="width:63%;background:#8A5A2B"></i></div></div>
+          <div class="count">۱۹</div>
+        </div>
+        <div class="rowcard">
+          <div class="sq" style="background:#E8EFD8"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#5A6B3E" stroke-width="1.8"><path d="M6 4v6a6 6 0 0 0 12 0V4"/><path d="M12 16v4"/></svg></div>
+          <div style="flex:1"><div class="nm">آنزیم‌ها</div><div class="mt">۶ مونوگراف</div><div class="track"><i style="width:20%;background:#5A6B3E"></i></div></div>
+          <div class="count">۶</div>
+        </div>
+      </div>
+    </div>
+    <div class="homebar"></div>
+  </div>
+  <div class="caption">۶ · برچسب بالینی — فروشگاه</div>
+  </div>
+
+  <!-- 2: monograph top -->
+  <div>
+  <div class="phone p">
+    <div class="notch"></div>
+    <div class="screen">
+      <div class="statusbar"><span>۹:۴۱</span><span>▮▮▮ ⌁</span></div>
+      <div class="bar between">
+        <div class="row gap8"><div class="chip">‹</div><div class="chiptitle">مونوگراف</div></div>
+        <div class="row gap8"><div class="chip">⇧</div><div class="chip">EN</div></div>
+      </div>
+
+      <div class="head">
+        <div class="tile" style="background:#F3E7CE"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#8A6316" stroke-width="1.7"><rect x="3.5" y="8" width="17" height="8" rx="4"/><path d="M12 8v8"/></svg></div>
+        <div>
+          <div class="title">ویتامین A</div>
+          <div class="subt">ویتامین‌ها · ۲۴۱ محصول ایرانی</div>
+        </div>
+      </div>
+
+      <div class="sec" style="padding-top:16px">
+        <div class="card" style="margin-top:0">
+          <div class="klabel">آن چیست</div>
+          <div class="prose">گروهی از رتینوئیدهای محلول در چربی است که در ایمنی، رشد و بینایی نقش دارد؛ جذب رتینول <mark>۷۵ تا ۱۰۰٪</mark> و جذب بتاکاروتن از غذا <mark>۱۰ تا ۳۰٪</mark> است.</div>
+        </div>
+
+        <div class="card">
+          <div class="klabel">در یک نگاه</div>
+          <div class="facts" style="margin-top:0">
+            <div><b>۹۰۰</b><span>میکروگرم RAE · مردان</span></div>
+            <div><b>۷۰۰</b><span>میکروگرم RAE · زنان</span></div>
+            <div><b>۳٬۰۰۰</b><span>حد بالای تحمل‌پذیر</span></div>
+            <div><b>۱۶</b><span>بخش مونوگراف</span></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="klabel">همچنین با این نام‌ها</div>
+          <div class="chips" style="margin-top:0">
+            <div class="cp">رتینول</div><div class="cp">رتینیل استر</div><div class="cp">بتاکاروتن</div><div class="cp">Vitamin A</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="klabel">سهم شرکت‌ها · از ۲۴۱ محصول</div>
+          <div class="barrow"><span class="n">BASF</span><span class="t"><i style="width:78%"></i></span><span class="v">۲۹٪</span></div>
+          <div class="barrow"><span class="n">DSM</span><span class="t"><i style="width:54%"></i></span><span class="v">۲۰٪</span></div>
+          <div class="barrow"><span class="n">Nantong</span><span class="t"><i style="width:31%"></i></span><span class="v">۱۲٪</span></div>
+          <div class="barrow"><span class="n">سایر</span><span class="t"><i style="width:100%"></i></span><span class="v">۳۹٪</span></div>
+        </div>
+
+        <div class="card warn">
+          <div class="klabel">هشدار</div>
+          <div class="prose" style="color:#6B4E12">مکمل بتاکاروتن با دوز بالا در سیگاری‌ها خطر سرطان ریه را افزایش داده است.</div>
+        </div>
+      </div>
+    </div>
+    <div class="homebar"></div>
+  </div>
+  <div class="caption">۶ · برچسب بالینی — مونوگراف</div>
+  </div>
+
+  <!-- 3: monograph sections + products -->
+  <div>
+  <div class="phone p">
+    <div class="notch"></div>
+    <div class="screen">
+      <div class="statusbar"><span>۹:۴۱</span><span>▮▮▮ ⌁</span></div>
+      <div class="bar between">
+        <div class="row gap8"><div class="chip">‹</div><div class="chiptitle">ویتامین A</div></div>
+        <div class="row gap8"><div class="chip">EN</div></div>
+      </div>
+
+      <div class="sec" style="padding-top:12px">
+        <div class="card" style="margin-top:0">
+          <div class="klabel">شناسنامه</div>
+          <div class="prose">گروهی از رتینوئیدهای محلول در چربی، عمدتاً رتینول و رتینیل استرها. دو منبع دارد: <b>پیش‌ساخته</b> از منابع حیوانی و <b>کاروتنوئیدهای گیاهی</b>.</div>
+        </div>
+        <div class="card">
+          <div class="klabel">دوز مصرف</div>
+          <div class="prose">مردان <b>۹۰۰</b> و زنان <b>۷۰۰</b> میکروگرم RAE در روز؛ بارداری ۷۷۰ و شیردهی ۱٬۳۰۰ میکروگرم.</div>
+        </div>
+
+        <div class="card" style="margin-top:14px">
+          <div class="between" style="margin-bottom:10px">
+            <span class="klabel" style="margin:0">محصولات بازار</span>
+            <span class="count">۲۴۱</span>
+          </div>
+          <div class="psearch"><b style="color:#0F5C52">⌕</b><span>جست‌وجو در محصول یا شرکت…</span></div>
+          <div class="prow" style="margin-top:6px">
+            <div style="flex:1"><div class="pn">درای ویتامین آ استات</div><div class="pe">DRY VITAMIN A ACETATE</div></div>
+            <span class="pc">BASF</span>
+          </div>
+          <div class="prow">
+            <div style="flex:1"><div class="pn">درای ویتامین آ استات ۱٫۵ میلیون واحد</div><div class="pe">DRY VITAMIN A ACETATE 1.5 MIU/G</div></div>
+            <span class="pc">DSM Nutritional</span>
+          </div>
+          <div class="prow">
+            <div style="flex:1"><div class="pn">پرمیکس ویتامین و مینرال</div><div class="pe">PREMIX VITAMIN &amp; MINERAL</div></div>
+            <span class="pc">Nantong Richen</span>
+          </div>
+          <div class="prow">
+            <div style="flex:1"><div class="pn">امگا + کوآنزیم کیو ده + رتینول</div><div class="pe">OMEGA+COQ10+RETINOL PREMIX</div></div>
+            <span class="pc">Skotan</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="sticky">⌕ جست‌وجو در ۲۴۱ محصول</div>
+    </div>
+    <div class="homebar"></div>
+  </div>
+  <div class="caption">۶ · برچسب بالینی — بخش‌ها و محصولات</div>
+  </div>
+
+</div>
+</body>
+</html>

@@ -1,0 +1,124 @@
+{% extends "data_quality_center/base.html" %}
+{% block title %}تنظیمات ویرایش با AI{% endblock %}
+{% block head %}<style>
+.ai-wrap{max-width:1040px;width:100%;margin:0 auto;display:flex;flex-direction:column;gap:18px}
+.ai-head{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap}
+.ai-head .page-title{font-size:22px}
+.ai-head .page-sub{font-size:13px;color:var(--muted);margin:2px 0 0}
+.ai-head .state{margin-right:auto;display:flex;gap:8px;flex-wrap:wrap}
+.ai-card{border:1px solid var(--line);background:var(--surface);border-radius:16px;padding:20px 22px}
+.ai-card > h2{font-size:15px;margin:0 0 4px;display:flex;align-items:center;gap:8px}
+.ai-card .lead{font-size:12.5px;color:var(--muted);margin:0 0 16px;line-height:1.9;max-width:70ch}
+.ai-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 16px}
+.ai-grid .full{grid-column:1/-1}
+.ai-field label{display:block;font-weight:700;font-size:12.5px;margin-bottom:5px;color:var(--prose)}
+.ai-field .input{width:100%}
+.ai-field .helptext,.ai-field .errorlist{font-size:11.5px;color:var(--muted);margin:4px 0 0;padding:0;list-style:none;line-height:1.8}
+.ai-field .errorlist{color:var(--danger);font-weight:700}
+.ai-field.ltr .input{direction:ltr;text-align:left;font-family:ui-monospace,Menlo,monospace;font-size:12.5px}
+.ai-check{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;min-height:0}
+.ai-field.ltr label{direction:rtl;text-align:right}
+.ai-check input{width:18px;height:18px;accent-color:var(--accent)}
+.ai-note{display:flex;gap:8px;align-items:flex-start;border-radius:11px;padding:9px 12px;font-size:12px;line-height:1.9;margin-top:14px}
+.ai-note.ok{background:var(--ok-bg);color:var(--ok)}
+.ai-note.warn{background:var(--warn-bg);color:var(--warn)}
+details.ai-adv{margin-top:16px;border-top:1px dashed var(--line);padding-top:12px}
+details.ai-adv summary{cursor:pointer;font-size:12.5px;font-weight:800;color:var(--accent);list-style:none}
+details.ai-adv summary::-webkit-details-marker{display:none}
+details.ai-adv summary::before{content:"▸ ";font-size:11px}
+details.ai-adv[open] summary::before{content:"▾ "}
+details.ai-adv .ai-grid{margin-top:14px}
+.preset{border:1px solid var(--line);border-radius:14px;background:var(--card);padding:14px 16px;display:flex;flex-direction:column;gap:12px}
+.preset + .preset{margin-top:10px}
+.preset.off{opacity:.72}
+.preset-h{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) 84px;gap:10px;align-items:end}
+.preset-h .ai-field label{font-size:11.5px;color:var(--muted)}
+.preset textarea{width:100%;min-height:96px;resize:vertical;line-height:1.9;font-size:12.5px}
+.preset-f{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.preset-f .del{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:700;color:var(--danger);margin-right:auto}
+.preset-f .del input{width:16px;height:16px;accent-color:var(--danger)}
+.ai-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:16px}
+@media(max-width:720px){.ai-grid,.preset-h{grid-template-columns:1fr}.ai-card{padding:16px}}
+</style>{% endblock %}
+{% block content %}
+<div class="ai-wrap">
+  <div class="ai-head">
+    <div><div class="page-title">تنظیمات ویرایش با AI</div><p class="page-sub">سرویس مستقل ابزار کیفیت داده و دستورهای آمادهٔ اپراتورها</p></div>
+    <div class="state">
+      {% if form.instance.enabled %}<span class="chip tone-ok">سرویس فعال</span>{% else %}<span class="chip">سرویس خاموش</span>{% endif %}
+      {% if key_configured %}<span class="chip tone-teal">کلید ذخیره شده</span>{% else %}<span class="chip tone-warn">بدون کلید</span>{% endif %}
+    </div>
+  </div>
+
+  <form method="post" autocomplete="off" class="ai-wrap" data-testid="dqc-ai-settings">{% csrf_token %}
+    {{ form.non_field_errors }}
+
+    <section class="ai-card">
+      <h2>اتصال سرویس</h2>
+      <p class="lead">همان درگاه سازگار با OpenAI که اپراتورها هم استفاده می‌کنند. کلید رمزگذاری‌شده ذخیره می‌شود و در هیچ صفحه یا لاگی نمایش داده نمی‌شود.</p>
+      <div class="ai-grid">
+        <div class="ai-field full">
+          <label class="ai-check" for="{{ form.enabled.id_for_label }}">{{ form.enabled }} {{ form.enabled.label }}</label>
+          {{ form.enabled.errors }}
+        </div>
+        <div class="ai-field ltr full">
+          <label for="{{ form.base_url.id_for_label }}">{{ form.base_url.label }}</label>{{ form.base_url }}{{ form.base_url.errors }}
+        </div>
+        <div class="ai-field ltr">
+          <label for="{{ form.model.id_for_label }}">{{ form.model.label }}</label>{{ form.model }}{{ form.model.errors }}
+        </div>
+        <div class="ai-field ltr">
+          <label for="{{ form.api_key.id_for_label }}">{{ form.api_key.label }}</label>{{ form.api_key }}{{ form.api_key.errors }}
+        </div>
+        <div class="ai-field full">
+          <label class="ai-check" for="{{ form.clear_api_key.id_for_label }}">{{ form.clear_api_key }} {{ form.clear_api_key.label }}</label>
+          {{ form.clear_api_key.errors }}
+        </div>
+      </div>
+      <div class="ai-note {% if key_configured %}ok{% else %}warn{% endif %}">
+        <span>{% if key_configured %}کلید ذخیره شده است؛ خالی گذاشتن فیلد کلید، همان کلید را نگه می‌دارد.{% else %}هنوز کلیدی ذخیره نشده است؛ برای فعال‌سازی، کلید API را وارد کنید.{% endif %}</span>
+      </div>
+      <details class="ai-adv">
+        <summary>تنظیمات پیشرفته</summary>
+        <div class="ai-grid">
+          <div class="ai-field">
+            <label for="{{ form.reasoning_effort.id_for_label }}">{{ form.reasoning_effort.label }}</label>{{ form.reasoning_effort }}{{ form.reasoning_effort.errors }}
+          </div>
+          <div class="ai-field">
+            <label for="{{ form.timeout_seconds.id_for_label }}">{{ form.timeout_seconds.label }}</label>{{ form.timeout_seconds }}{{ form.timeout_seconds.errors }}
+          </div>
+          <div class="ai-field">
+            <label for="{{ form.max_output_tokens.id_for_label }}">{{ form.max_output_tokens.label }}</label>{{ form.max_output_tokens }}{{ form.max_output_tokens.errors }}
+          </div>
+        </div>
+      </details>
+    </section>
+
+    <section class="ai-card">
+      <h2>دستورهای آماده</h2>
+      <p class="lead">هر دستور یک کار است که اپراتور هنگام ویرایش از فهرست انتخاب می‌کند. «نوع عملیات» تعیین می‌کند خروجی روی کدام ستون بنشیند؛ متن پرامپت را می‌توانی آزادانه بازنویسی کنی. برای دستور تازه، کارت خالی پایین را پر و ذخیره کن.</p>
+      {{ presets.management_form }}{{ presets.non_form_errors }}
+      {% for preset in presets %}
+        <div class="preset{% if not preset.instance.active %} off{% endif %}">
+          {{ preset.id }}{{ preset.non_field_errors }}
+          <div class="preset-h">
+            <div class="ai-field"><label for="{{ preset.name.id_for_label }}">نام دستور</label>{{ preset.name }}{{ preset.name.errors }}</div>
+            <div class="ai-field"><label for="{{ preset.action.id_for_label }}">نوع عملیات</label>{{ preset.action }}{{ preset.action.errors }}</div>
+            <div class="ai-field"><label for="{{ preset.order.id_for_label }}">ترتیب</label>{{ preset.order }}{{ preset.order.errors }}</div>
+          </div>
+          <div class="ai-field"><label for="{{ preset.instruction.id_for_label }}">متن پرامپت</label>{{ preset.instruction }}{{ preset.instruction.errors }}</div>
+          <div class="preset-f">
+            <label class="ai-check" style="min-height:0" for="{{ preset.active.id_for_label }}">{{ preset.active }} فعال باشد</label>
+            <label class="del" for="{{ preset.DELETE.id_for_label }}">{{ preset.DELETE }} حذف این دستور</label>
+          </div>
+        </div>
+      {% endfor %}
+    </section>
+
+    <div class="ai-actions">
+      <button class="btn approve" type="submit">ذخیرهٔ تنظیمات و دستورها</button>
+      <a class="btn" href="{% url 'data_quality_center:queue' %}">بازگشت به کیفیت داده</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

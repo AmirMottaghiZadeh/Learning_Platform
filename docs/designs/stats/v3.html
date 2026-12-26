@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>طرح ۳ — دفتر اعداد</title>
+<link rel="stylesheet" href="shell.css">
+<style>
+/* 3. Ledger: the page is a sheet. The figures are the header of the table,
+   every day is a ruled row, and the chart is a column inside the sheet. */
+.sheet{background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.sheet-head{display:grid;grid-template-columns:1.1fr repeat(5,1fr);background:var(--soft);border-bottom:1px solid var(--line)}
+.sheet-head div{padding:14px 16px;border-left:1px solid var(--line2)}
+.sheet-head div:last-child{border-left:0}
+.sheet-head .k{font-size:11px;color:var(--mut);font-weight:700;letter-spacing:.01em}
+.sheet-head .v{font-size:21px;font-weight:900;line-height:1.3;font-variant-numeric:tabular-nums}
+.sheet-head .v small{font-size:11px;font-weight:700;color:var(--ok);margin-right:6px}
+.sheet-head .v small.down{color:var(--bad)}
+.sheet-body{display:grid;grid-template-columns:minmax(0,1fr) 300px}
+.ledger{width:100%;border-collapse:collapse;font-size:13px}
+.ledger thead th{font-size:11px;font-weight:800;color:var(--mut);text-align:right;padding:9px 16px;border-bottom:1px solid var(--line);background:var(--card);position:sticky;top:0}
+.ledger thead th.n{text-align:left}
+.ledger tbody td{padding:8px 16px;border-bottom:1px solid var(--line2);font-variant-numeric:tabular-nums}
+.ledger tbody tr:nth-child(even) td{background:#FAF8F3}
+.ledger tbody tr:hover td{background:var(--soft)}
+.ledger tbody td.n{text-align:left}
+.ledger tbody td.day{font-weight:700}
+.ledger tbody td.today{color:var(--acc);font-weight:800}
+.ledger tbody tr.total td{border-top:2px solid var(--ink);border-bottom:0;font-weight:900;background:var(--card)}
+.ledger .spark{width:110px}
+.ledger .spark i{display:block;height:6px;border-radius:2px;background:var(--acc);opacity:.85}
+.ledger .spark span{display:block;height:6px;background:var(--soft);border-radius:2px;margin-top:2px}
+.ledger .spark .u{background:var(--mut);opacity:.45}
+.side{border-right:1px solid var(--line);padding:16px 18px;display:flex;flex-direction:column;gap:14px}
+.side h3{margin:0;font-size:12px;font-weight:800;color:var(--mut)}
+.side .item{display:flex;align-items:baseline;gap:8px;padding:7px 0;border-bottom:1px dotted var(--line);font-size:13px}
+.side .item:last-child{border:0}
+.side .item .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.side .item .n{font-weight:800}
+.side .memo{font-size:12px;color:var(--mut);line-height:1.9;border-top:1px solid var(--line);padding-top:12px}
+.side .memo b{display:block;color:var(--ink);font-size:12.5px;margin-bottom:2px}
+.toolbar{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--mut)}
+.toolbar .sp{flex:1}
+@media(max-width:1100px){.sheet-head{grid-template-columns:1fr 1fr 1fr}.sheet-body{grid-template-columns:1fr}.side{border-right:0;border-top:1px solid var(--line)}}
+</style>
+</head>
+<body>
+<div class="shell">
+  <nav class="rail">
+    <div class="logo">ف</div>
+    <a class="on"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>سایت</a>
+    <a><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>سیستم</a>
+  </nav>
+  <aside class="col">
+    <h3>سایت</h3>
+    <a>نمای کلی</a><a>مطالب</a><a>برگه‌ها</a><a>رسانه</a><a>نظرات</a><a class="on">آمار سایت</a><a>سئو و تغییر مسیر</a>
+    <div class="foot">ui-review · خروج</div>
+  </aside>
+  <main class="main">
+    <div class="top"><div class="cmd"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>چه کار می‌خواهی بکنی؟ نام صفحه، عنوان مطلب، شمارهٔ کاربر یا نام دارو</div><span class="ghost">مشاهدهٔ سایت ↗</span></div>
+    <div class="content">
+      <div class="hd"><div><h1>آمار</h1><div class="sub">بازدید انسانی؛ ربات‌ها و کارکنان شمرده نمی‌شوند</div></div>
+        <div class="acts"><div class="seg"><a>۷ روز</a><a class="on">۳۰ روز</a><a>۹۰ روز</a></div></div></div>
+
+      <div class="toolbar"><span>۱۴ روز اخیر · ستون سمت چپ هر ردیف، نسبت بازدید همان روز به بیشترین روز است</span><span class="sp"></span><span>واحد: بازدید</span></div>
+
+      <div class="sheet">
+        <div class="sheet-head">
+          <div><div class="k">بازدید</div><div class="v">۱۳٬۸۹۰ <small>↑ ۱۲٪</small></div></div>
+          <div><div class="k">بازدیدکنندهٔ یکتا</div><div class="v">۸٬۲۴۰ <small>↑ ۹٪</small></div></div>
+          <div><div class="k">کلیک دانلود</div><div class="v">۹۶۴ <small class="down">↓ ۳٪</small></div></div>
+          <div><div class="k">عضو خبرنامه</div><div class="v">۱۲۸ <small>↑ ۲۱٪</small></div></div>
+          <div><div class="k">پیام تماس</div><div class="v">۳۱ <small>↑ ۴٪</small></div></div>
+          <div><div class="k">ورود به حساب</div><div class="v">۴۱۷ <small>↑ ۷٪</small></div></div>
+        </div>
+
+        <div class="sheet-body">
+          <table class="ledger">
+            <thead><tr><th>روز</th><th class="n">بازدید</th><th class="n">یکتا</th><th class="n">دانلود</th><th class="n">ورود</th><th class="spark"></th></tr></thead>
+            <tbody id="rows"></tbody>
+          </table>
+          <aside class="side">
+            <div>
+              <h3>پربازدیدترین صفحه‌ها</h3>
+              <div class="item"><span class="t" dir="ltr">/</span><span class="n num">۲٬۴۱۰</span></div>
+              <div class="item"><span class="t" dir="ltr">/blog/</span><span class="n num">۱٬۴۹۵</span></div>
+              <div class="item"><span class="t" dir="ltr">/plans/</span><span class="n num">۱٬۰۶۲</span></div>
+              <div class="item"><span class="t" dir="ltr">/drugs/</span><span class="n num">۷۰۸</span></div>
+            </div>
+            <div>
+              <h3>پربازدیدترین مطالب</h3>
+              <div class="item"><span class="t">متفورمین: هر چیزی که باید بدانید</span><span class="n num">۸۴۲</span></div>
+              <div class="item"><span class="t">ویتامین D و کلسیم</span><span class="n num">۶۱۱</span></div>
+              <div class="item"><span class="t">آنتی‌بیوتیک‌ها و مقاومت دارویی</span><span class="n num">۴۰۸</span></div>
+            </div>
+            <div class="memo"><b>یادداشت این دوره</b>بیشترین رشد در ۶ روز گذشته و پس از انتشار مطلب متفورمین بوده است. نرخ تبدیل دانلود تغییر محسوسی نداشته.</div>
+          </aside>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+<script>
+const fa = s => String(s).replace(/[0-9]/g, d => "۰۱۲۳۴۵۶۷۸۹"[d]);
+const views = [210,198,240,262,231,180,166,205,248,271,255,240,300,286,255,268,312,340,298,255,240,262,310,405,512,610,742,690,586,512];
+const max = Math.max(...views);
+const labels = ["۰۹/۱۰","۰۹/۰۹","۰۹/۰۸","۰۹/۰۷","۰۹/۰۶","۰۹/۰۵","۰۹/۰۴","۰۹/۰۳","۰۹/۰۲","۰۹/۰۱","۰۸/۳۰","۰۸/۲۹","۰۸/۲۸","۰۸/۲۷"];
+const tbody = document.getElementById("rows");
+labels.forEach((d,i)=>{
+  const idx = views.length - 1 - i, v = views[idx], u = Math.round(v*.63);
+  tbody.insertAdjacentHTML("beforeend", `<tr><td class="day${i===0?" today":""}">${d}</td><td class="n">${fa(v)}</td><td class="n">${fa(u)}</td><td class="n">${fa(Math.round(v*.07))}</td><td class="n">${fa(Math.round(v*.03))}</td><td class="spark"><i style="width:${Math.round(v/max*100)}%"></i><span class="u" style="width:${Math.round(u/max*100)}%"></span></td></tr>`);
+});
+tbody.insertAdjacentHTML("beforeend", `<tr class="total"><td class="day">جمع</td><td class="n">${fa(views.reduce((a,b)=>a+b,0))}</td><td class="n">${fa(Math.round(views.reduce((a,b)=>a+b,0)*.63))}</td><td class="n">${fa(964)}</td><td class="n">${fa(417)}</td><td></td></tr>`);
+</script>
+</body>
+</html>
