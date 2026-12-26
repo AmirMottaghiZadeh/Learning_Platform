@@ -573,6 +573,20 @@ class HybridRetrievalTests(TestCase):
                                          "topic", "drug_therapy", profile)
         self.assertEqual(roots, ["3851"])
 
+    def test_condition_concept_topics_links_exact_search_alias(self):
+        from apps.ai_lab.question_profile import validate
+        concept = SearchConcept.objects.create(
+            generation=self.generation, source_id="focal-concept",
+            topic_lists=["3851,3852", "", "", ""])
+        SearchAlias.objects.create(generation=self.generation, concept=concept,
+                                   alias="focal seizures", weight=100)
+        profile = validate({"kind": "disease_question", "objectives": ["treatment"],
+            "focus": "focal seizures treatment", "regimen_requested": True,
+            "conditions": [{"name": "focal seizures", "status": "reported"}],
+            "medications": [], "findings": [], "constraints": [], "care_setting": "general"})
+        self.assertEqual(self.retriever().condition_concept_topics(profile, "general")[:2],
+                         ["3851", "3852"])
+
     def test_generic_alias_never_resolves_an_unmatched_tag_query(self):
         concept = SearchConcept.objects.create(
             generation=self.generation, source_id="generic-adult",

@@ -56,11 +56,14 @@ def _pause():
 
 
 def _kind(system):
-    from apps.ai_retrieval import media, reranker
+    from apps.ai_retrieval import media, reranker, title_reranker
     from . import hybrid_agent, resource_lookup
     if system == reranker.PROMPT:
         return "rerank"
-    if system == hybrid_agent.AGENT_PROMPT:
+    if system == title_reranker.PROMPT:
+        return "title_rerank"
+    if system == hybrid_agent.AGENT_PROMPT or (
+            isinstance(system, str) and system.startswith(hybrid_agent.AGENT_PROMPT + "\n")):
         return "plan"
     if system == resource_lookup.PLAN:
         return "resource_plan"
@@ -91,7 +94,7 @@ def chat_reply(system, payload):
     started = time.monotonic()
     _pause()
     kind = _kind(system)
-    if kind == "rerank":
+    if kind in {"rerank", "title_rerank"}:
         candidates = payload.get("candidates") or []
         data = {"order": [row.get("id") for row in candidates
                           if isinstance(row, dict) and row.get("id")]}

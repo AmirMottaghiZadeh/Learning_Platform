@@ -849,6 +849,10 @@ AI_LAB_HIERARCHY_SEMANTIC_CANDIDATES = config("AI_LAB_HIERARCHY_SEMANTIC_CANDIDA
 # the local test environment by default; production opts in (or sets the .env
 # value explicitly). Any failure falls back to the deterministic order.
 AI_LAB_RERANK_ENABLED = config("AI_LAB_RERANK_ENABLED", default=ENVIRONMENT != "local", cast=bool)
+AI_LAB_TITLE_RERANK_MODE = config("AI_LAB_TITLE_RERANK_MODE", default="conditional").strip().lower()
+if AI_LAB_TITLE_RERANK_MODE not in {"off", "conditional", "on"}:
+    AI_LAB_TITLE_RERANK_MODE = "conditional"
+AI_LAB_TITLE_RERANK_CACHE_TTL_SECONDS = config("AI_LAB_TITLE_RERANK_CACHE_TTL_SECONDS", default=3600, cast=int)
 AI_LAB_RERANK_CANDIDATES = config("AI_LAB_RERANK_CANDIDATES", default=30, cast=int)
 AI_LAB_RERANK_TOP_K = config("AI_LAB_RERANK_TOP_K", default=20, cast=int)
 AI_LAB_RERANK_SNIPPET_CHARS = config("AI_LAB_RERANK_SNIPPET_CHARS", default=700, cast=int)

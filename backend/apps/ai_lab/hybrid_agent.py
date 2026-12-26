@@ -79,7 +79,8 @@ def system_prompt(quote_grounding=None):
     """The agent system prompt; the quote rule is opt-in via its rollout flag."""
     if quote_grounding is None:
         quote_grounding = bool(getattr(settings, "AI_LAB_QUOTE_GROUNDING", False))
-    return AGENT_PROMPT + (QUOTE_GROUNDING_PROMPT if quote_grounding else "")
+    from .translation_terms import GUIDE as TRANSLATION_GUIDE
+    return AGENT_PROMPT + "\n" + TRANSLATION_GUIDE + (QUOTE_GROUNDING_PROMPT if quote_grounding else "")
 
 
 @lru_cache(maxsize=2)
@@ -732,13 +733,24 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
         # (initial treatment, maintenance, supplemental options, ...).
         root_coverage = []
         if article_priority:
-            for aid in dict.fromkeys(str(item) for item in article_priority if item):
-                for _idx, passage in foreground:
-                    if (passage.article_id == aid and passage.id not in used_ids
-                            and not passage.media):
+            for root_index, aid in enumerate(dict.fromkeys(str(item) for item in article_priority if item)):
+                candidates_for_root = [
+                    passage for _idx, passage in foreground
+                    if passage.article_id == aid and passage.id not in used_ids and not passage.media
+                ]
+                # Prefer the article's summary/recommendations block so the
+                # primary condition root contributes the actual answer section
+                # before monograph dose rows spend the evidence budget.
+                summary = [
+                    passage for passage in candidates_for_root
+                    if re.search(r"summary and recommendations?|recommendations?",
+                                 " ".join((passage.heading_path or (passage.section,)) or ()), re.I)
+                ]
+                picked = summary[:2 if root_index == 0 else 1] or candidates_for_root[:1]
+                for passage in picked:
+                    if passage.id not in used_ids:
                         root_coverage.append(passage)
                         used_ids.add(passage.id)
-                        break
 
         # Section 19: the hierarchy's own winning subtrees come right after
         # the explicit role guarantees. They were selected for the asked
@@ -840,8 +852,11 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
             depth += 1
 
         tail = [passage for _, passage in background if passage.id not in used_ids]
-        # Explicit role guarantees first, then the hierarchy's winning
-        # subtree, then the round-robin remainder and background tail.
+        # Condition/root coverage leads topic questions so a condition summary
+        # cannot be crowded out by linked monographs; explicit drug lookups
+        # keep the dose guarantee first.
+        if lookup_kind != "drug":
+            return [*root_coverage, *guaranteed, *subtree_passages, *interleaved, *tail]
         return [*guaranteed, *root_coverage, *subtree_passages, *interleaved, *tail]
 
     needed = set(requirements)
@@ -1620,6 +1635,7 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                 logger.warning("dose_repair_failed query=%s", original, exc_info=True)
                 repair_audit["succeeded"] = False
         kept=collapse_repeated_headings(claims)
+        collapsed_headings = max(0, len(claims)-len(kept))
         check_cancelled()
         retriever.validate(fresh=True)
         used=list(dict.fromkeys(identifier for claim in kept for identifier in claim["source_ids"]))
@@ -1667,6 +1683,7 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                     "dose_covered": dose_validation.get("covered"),
                     "quotes_valid": quote_stats.get("valid"),
                     "fast_path": any(bool(item.get("fast_path")) for item in searches),
+                    "collapsed_headings": collapsed_headings,
                     "queries": queries,
                 },
                 "context_tokens":used_tokens,"evidence_context_tokens_sent":evidence_tokens_sent,

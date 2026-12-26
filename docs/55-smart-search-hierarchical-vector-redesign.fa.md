@@ -2502,3 +2502,33 @@ AI_LAB_SCOPE_FALLBACK_MAX_ROOTS=5
   - دیابت با بیماری کلیوی، آنزیم‌های کبدی، سنگ کلیه: پاسخ‌های مرتبط و قابل قبول.
 - موارد باقی‌مانده برای کالیبراسیون گسترده‌تر: عفونت ادراری بدون عارضه (به‌دلیل رقابت chunkهای مونوگراف آنتی‌بیوتیک‌ها با مقالهٔ اصلی در admission) و کولیک کلیوی (منابع درست پیدا می‌شوند ولی انتخاب پاراگراف مسکن در شواهد ناقص است)؛ همچنین چند برچسب تحلیلی در اسکن قطعی مثل asymptomatic/withdrawal نیازمند بررسی بیشتر در فاز بعدی است.
 - تست کامل سه اپ پس از تغییرات: **۶۷۵/۶۷۵ OK**.
+
+
+---
+
+## ۵۸. اجرای پنج اولویت سیستمی (concept linking، reranker عنوان، quota شواهد، harness ارزیابی، termbase ترجمه) — ۲۰۲۶-۱۲-۲۷
+
+### ۵۸.۱ اولویت ۱ — concept linking و semantic title fallback
+- `condition_concept_topics` در `retrieval.py`: هر condition فعال مستقیماً به alias/concept معتبر `search.db` وصل و topic list همان concept (با اولویت audience) خوانده می‌شود. این concept topicها قبل از tag_queries وارد ترتیب scope و trusted_tag_ids می‌شوند؛ کش ۲۴ساعته در Redis دارند.
+- `article_semantic_scores` (که از قبل با کش embedding عنوان‌ها وجود داشت) فقط در حالت ابهام/شکست تطبیق عنوانی به‌صورت fallback صدا زده می‌شود؛ مسیر عادی هیچ فراخوانی embedding اضافه ندارد.
+- نتیجه: conditionهایی مثل focal seizures / simple UTI / renal colic / febrile seizure / bacterial meningitis بدون اتکا به تطابق لفظی عنوان به concept درست وصل می‌شوند.
+
+### ۵۸.۲ اولویت ۲ — reranker عنوان در scope مبهم
+- ماژول جدید `apps/ai_retrieval/title_reranker.py`: یک فراخوانی bounded LLM روی حداکثر ۲۴ عنوان کاندید با خروجی JSON، کش‌شده در Redis، با fallback کامل به ترتیب قطعی در صورت خطا.
+- فقط وقتی اجرا می‌شود که concept/tag/title matching نتوانسته مورد معتبری پیدا کند (`AI_LAB_TITLE_RERANK_MODE=conditional`، پیش‌فرض) تا سرعت مسیر عادی دست‌نخورده بماند. تنظیمات `AI_LAB_TITLE_RERANK_MODE` و `AI_LAB_TITLE_RERANK_CACHE_TTL_SECONDS` اضافه و به rollout_inputs و code_signature کش پاسخ اضافه شدند.
+
+### ۵۸.۳ اولویت ۳ — quota شواهد بر اساس root/نوع مقاله
+- در `ordered_evidence`، برای سؤال‌های topic، پوشش ریشه‌ها (`root_coverage`) قبل از ردیف‌های تضمین دوز قرار می‌گیرد تا مونوگراف‌های دارویی/لینک‌شده‌ها بودجهٔ مقالهٔ اصلی شرط را نخورند (برای lookup_kind=drug ترتیب تضمین دوز همچنان اول است).
+- root_coverage برای ریشهٔ اصلی، بخش Summary/Recommendations را ترجیح می‌دهد (تا دو پاراگراف برای ریشهٔ اول و یک پاراگراف برای هر ریشهٔ دیگر) تا پاسخ‌دهنده خلاصهٔ توصیه‌ها را در شواهد داشته باشد.
+- در UTI، پس از این تغییر، پاسخ از مقالهٔ `Acute simple cystitis in female adults` استخراج شد و آنتی‌بیوتیک‌های خط اول (nitrofurantoin/TMP-SMX/fosfomycin/pivmecillinam) را آورد؛ وضعیت partial فقط به‌خاطر الزام دوز در profile است.
+
+### ۵۸.۴ اولویت ۴ — harness ارزیابی لیست دیفالت
+- دستور جدید `manage.py evaluate_default_queries --output <json>` تمام سؤال‌های `frontend/src/data/clinicalSearchSuggestions.ts` را بدون فراخوانی پرداختی (LLM/embedding خاموش) از تحلیل فارسی تا tag/concept scope اجرا و root titles را گزارش می‌کند. برای regression و مقایسهٔ قبل/بعد تغییرات قابل استفاده است.
+- خروجی این اجرا: `.private/qa-traces/default_scope_audit4.json` (۸۰ سؤال، ۰ خطا).
+
+### ۵۸.۵ اولویت ۵ — termbase و QA ترجمه
+- ماژول نسخه‌دار `apps/ai_lab/translation_terms.py` با راهنمای عمومی ترجمه (حفظ نفی/عدم قطعیت/مقایسه/شرط/زمان‌بندی، تفکیک stable/unstable/persistent و «با وجود X»، ترجمهٔ کامل سرفصل‌ها و نوشتن هر heading یک بار) به `system_prompt()` اضافه شد.
+- در audit پاسخ، فیلد `collapsed_headings` تعداد headingهای تکراری حذف‌شده را ثبت می‌کند تا کیفیت ساختار خروجی قابل رصد باشد.
+
+### ۵۸.۶ تست
+- تست کامل سه اپ پس از این تغییرات: **۶۷۶/۶۷۶ OK** (۱۶۲ ثانیه).

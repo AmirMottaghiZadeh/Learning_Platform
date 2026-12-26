@@ -28,10 +28,10 @@ MAX_PAYLOAD_BYTES = 512000
 def code_signature():
     directory = Path(__file__).parent
     names = ["services.py", "provider.py", "http_transport.py", "passages.py", "lexical.py",
-             "reference_index.py", "document.py", "response_cache.py", "hybrid_agent.py", "persian.py", "monographs.py", "question_profile.py", "streaming.py", "transport_pool.py"]
+             "reference_index.py", "document.py", "response_cache.py", "hybrid_agent.py", "persian.py", "monographs.py", "question_profile.py", "streaming.py", "transport_pool.py", "translation_terms.py"]
     retrieval = directory.parent / "ai_retrieval"
     return sha256(b"".join((directory / name).read_bytes() for name in names) + b"".join(
-        (retrieval / name).read_bytes() for name in ["retrieval.py", "fast_retrieval.py", "hierarchy.py", "query_terms.py", "scope.py", "evidence.py", "media.py", "media_catalog.py", "embeddings.py", "local_embeddings.py", "chunking.py", "vectors.py", "source_links.py", "source_context.py", "regimens.py"])
+        (retrieval / name).read_bytes() for name in ["retrieval.py", "title_reranker.py", "fast_retrieval.py", "hierarchy.py", "query_terms.py", "scope.py", "evidence.py", "media.py", "media_catalog.py", "embeddings.py", "local_embeddings.py", "chunking.py", "vectors.py", "source_links.py", "source_context.py", "regimens.py"])
         +(directory.parent/"uptodate"/"media.py").read_bytes()
         +(directory.parent/"uptodate"/"search_concepts.py").read_bytes()).hexdigest()
 
@@ -70,6 +70,7 @@ def rollout_inputs():
         "enrichment_mode": getattr(settings, "AI_LAB_ENRICHMENT_MODE", "legacy"),
         "fast_drug_completion_max": int(getattr(settings, "AI_LAB_FAST_DRUG_COMPLETION_MAX", 4) or 4),
         "planner_reasoning_effort": str(getattr(settings, "AI_LAB_PLANNER_REASONING_EFFORT", "low") or "").strip().lower(),
+        "title_rerank": str(getattr(settings, "AI_LAB_TITLE_RERANK_MODE", "conditional") or "conditional").strip().lower(),
         "scope_fallback": [
             bool(getattr(settings, "AI_LAB_SCOPE_FALLBACK_ENABLED", True)),
             bool(getattr(settings, "AI_LAB_SCOPE_FALLBACK_GLOBAL", True)),

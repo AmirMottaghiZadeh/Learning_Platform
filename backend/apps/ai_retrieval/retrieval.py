@@ -545,6 +545,35 @@ class HybridRetriever:
             requested_context.update(lexical.context_categories(name))
         requested_context.update(lexical.context_categories(query or ""))
 
+        semantic_title_scores = {}
+        if (rows and conditions_active and self.generation.embedding_ready
+                and not getattr(settings, "RUNNING_TESTS", False)
+                and (not trusted_tags or not any(condition_title_matches(row) for row in rows))):
+            try:
+                semantic_title_scores = self.article_semantic_scores(
+                    {row.source_id: row.title for row in rows[:60]}, conditions_active, query) or {}
+                floor = float(getattr(settings, "AI_LAB_HIERARCHY_MIN_SEMANTIC_SCORE", 0.20) or 0.20)
+                trusted_tags.update(
+                    source_id for source_id, score in semantic_title_scores.items()
+                    if float(score or 0.0) >= floor)
+            except Exception:
+                semantic_title_scores = {}
+
+        title_rerank_scores = {}
+        if (rows and settings.AI_LAB_TITLE_RERANK_MODE != "off"
+                and not getattr(settings, "RUNNING_TESTS", False)
+                and (not trusted_tags or not any(condition_title_matches(row) for row in rows))):
+            try:
+                from . import title_reranker
+                ordered_ids = title_reranker.rerank_titles(
+                    query, profile,
+                    [{"id": row.source_id, "title": row.title} for row in rows[:60]])
+                if ordered_ids:
+                    title_rerank_scores = {source_id: index for index, source_id in enumerate(ordered_ids)}
+                    trusted_tags.update(ordered_ids)
+            except Exception:
+                title_rerank_scores = {}
+
         def title_penalty(article):
             # A validated condition topic list supplies the synonym title
             # (cystitis for UTI, nephrolithiasis for renal colic, epilepsy for
@@ -595,6 +624,8 @@ class HybridRetriever:
                 # scope merely because search.db lists them first.
                 title_penalty(article),
                 unrequested_context_penalty(article),
+                -round(float(semantic_title_scores.get(article.source_id, 0.0) or 0.0), 3),
+                title_rerank_scores.get(article.source_id, 999),
                 tag_position is None,
                 tag_position if tag_position is not None else 10 ** 6,
                 not context_match,
@@ -830,6 +861,10 @@ class HybridRetriever:
         if tag_ids:
             self._tag_candidate_ids = list(tag_ids)
         trusted_tag_ids = condition_tag_ids(tag_queries, tag_groups, profile)
+        concept_ids = self.condition_concept_topics(profile, audience)
+        if concept_ids:
+            tag_ids = list(dict.fromkeys([*concept_ids, *tag_ids]))
+            trusted_tag_ids.update(concept_ids)
         tag_order = {identifier: position for position, identifier in enumerate(tag_ids)}
         if tag_ids:
             catalog = tag_ids
@@ -1204,6 +1239,10 @@ class HybridRetriever:
         if tag_ids:
             self._tag_candidate_ids = list(tag_ids)
         trusted_tag_ids = condition_tag_ids(tag_queries, tag_groups, profile)
+        concept_ids = self.condition_concept_topics(profile, audience)
+        if concept_ids:
+            tag_ids = list(dict.fromkeys([*concept_ids, *tag_ids]))
+            trusted_tag_ids.update(concept_ids)
         tag_order = {identifier: position for position, identifier in enumerate(tag_ids)}
         if lookup_kind == "drug" and named_monographs:
             # An interaction, combination or drug-in-disease question can need
@@ -1565,6 +1604,69 @@ class HybridRetriever:
         result = (identifiers, groups)
         try:
             caches["ai_lab"].set(cache_key, {"ids": identifiers, "groups": groups}, 86400)
+        except Exception:
+            pass
+        return result
+
+    def condition_concept_topics(self, profile, audience="general", *, limit=8):
+        """Canonical search.db topics for the profile's active conditions.
+
+        Concept linking is the primary anchor: a condition label is resolved
+        to its exact search.db alias/concept and that concept's curated topic
+        list, instead of relying on fuzzy tag strings or title word overlap.
+        Cached per generation/audience/condition labels.
+        """
+        names = tuple(dict.fromkeys(
+            str(row.get("name", "") if isinstance(row, dict) else row).strip()
+            for row in ((profile or {}).get("conditions") or ())
+            if not (isinstance(row, dict) and row.get("status") == "excluded")
+            and str(row.get("name", "") if isinstance(row, dict) else row).strip()
+        ))
+        if not names:
+            return []
+        cache_key = "condition-concept-topics:v1:" + salted_hmac(
+            "condition-concept-topics",
+            json.dumps([str(self.generation.pk), audience, names], ensure_ascii=False),
+            algorithm="sha256",
+        ).hexdigest()
+        try:
+            saved = caches["ai_lab"].get(cache_key)
+        except Exception:
+            saved = None
+        if isinstance(saved, list) and all(isinstance(item, str) for item in saved):
+            return list(saved)
+        suffix = {"pediatric": " children", "adult": " adult", "patient": " patient education"}.get(audience, "")
+        topics = []
+        for name in names:
+            normalized = normalize(name)
+            if not normalized:
+                continue
+            rows = list(SearchAlias.objects.filter(
+                generation=self.generation, alias=normalized
+            ).select_related("concept").order_by("-weight")[:1])
+            if not rows:
+                words = normalized.split()[:12]
+                for size in range(len(words) - 1, 0, -1):
+                    for start in range(len(words) - size + 1):
+                        phrase = " ".join(words[start:start + size])
+                        if phrase in _GENERIC_TAG_ALIASES:
+                            continue
+                        match = list(SearchAlias.objects.filter(
+                            generation=self.generation, alias=phrase
+                        ).select_related("concept").order_by("-weight")[:1])
+                        if match:
+                            rows = match
+                            break
+                    if rows:
+                        break
+            for row in rows:
+                hits = SearchCatalog([], {row.concept.source_id: row.concept.topic_lists}).hits(
+                    row.concept.source_id, normalized + suffix)
+                topics.extend(hits[:max(1, limit)])
+                break
+        result = list(dict.fromkeys(topics))[:max(1, int(limit or 8))]
+        try:
+            caches["ai_lab"].set(cache_key, result, 86400)
         except Exception:
             pass
         return result
