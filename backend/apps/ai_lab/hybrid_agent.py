@@ -1571,10 +1571,12 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
             repair_audit["attempted"] = True
             try:
                 reminder = (
+                    "از همان شواهد موجود در پیام ابزار استفاده کن و دوباره جست‌وجو نکن. "
                     "پاسخ قبلی دوز مستند این داروها را نیاورده است: "
                     + "، ".join(dose_validation.get("missing") or ())
                     + ". پاسخ را کامل بازنویسی کن و دوز، مسیر و دفعات هر داروی توصیه‌شده را "
-                      "با [P#] از شواهد بیاور؛ عدد دوز را حذف نکن."
+                      "با [P#] از شواهد بیاور؛ هیچ توضیحی دربارهٔ نیاز به بازیابی یا ابزار ننویس "
+                      "و عدد دوز را حذف نکن."
                 )
                 repaired_message, repair_meta = stream_chat(
                     [*messages, {"role": "assistant", "content": raw_answer},
@@ -1583,17 +1585,37 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                     check_cancelled=check_cancelled)
                 stages.append({"stage": "dose_repair", **repair_meta})
                 repaired_text = repaired_message.get("content") or ""
+                accepted = False
+                rejection = "empty_response"
                 if repaired_text:
                     repaired_claims, repaired_uncited = _claims(
                         repaired_text, list(evidence.values()), quote_stats=quote_stats)
-                    if repaired_claims and re.search(r"[\u0600-\u06ff]", repaired_text):
+                    cited = any(claim["source_ids"] for claim in repaired_claims)
+                    repaired_audit = dose_answer_audit(
+                        " ".join(claim["text"] for claim in repaired_claims), list(evidence.values()),
+                        profile, drugs=regimen_drugs, roles=roles)
+                    original_missing = set(dose_validation.get("missing") or ())
+                    new_missing = set(repaired_audit.get("missing") or ())
+                    improved = bool(repaired_audit.get("covered")) or len(new_missing) < len(original_missing)
+                    valid_language = bool(re.search(r"[\u0600-\u06ff]", repaired_text))
+                    if repaired_claims and cited and improved and valid_language:
                         raw_answer, claims, uncited = repaired_text, repaired_claims, repaired_uncited
-                repaired_audit = dose_answer_audit(
-                    " ".join(claim["text"] for claim in claims), list(evidence.values()),
-                    profile, drugs=regimen_drugs, roles=roles)
-                dose_validation = repaired_audit
-                repair_audit["succeeded"] = bool(repaired_audit.get("covered"))
-                repair_audit["missing"] = list(repaired_audit.get("missing") or [])
+                        dose_validation = repaired_audit
+                        accepted = True
+                    elif not cited:
+                        rejection = "no_citations"
+                    elif not improved:
+                        rejection = "not_improved"
+                    else:
+                        rejection = "invalid_output"
+                if accepted:
+                    repair_audit["succeeded"] = bool(dose_validation.get("covered"))
+                    repair_audit["missing"] = list(dose_validation.get("missing") or ())
+                else:
+                    # Never replace a cited answer with a meta/uncited rewrite.
+                    # The original answer and its citations stay authoritative.
+                    repair_audit["succeeded"] = False
+                    repair_audit["rejected"] = rejection
             except Exception:
                 logger.warning("dose_repair_failed query=%s", original, exc_info=True)
                 repair_audit["succeeded"] = False

@@ -211,3 +211,47 @@ class Phase6AgentTests(SimpleTestCase):
         self.assertTrue(part["retrieval"]["answer_audit"]["dose_covered"])
         self.assertIn("۱۰ میلی‌گرم", part["overview_fa"])
         self.assertEqual(part["status"], "answered")
+
+    @override_settings(AI_LAB_FAST_PATH_ENABLED=True, AI_LAB_ENRICHMENT_MODE="conditional",
+                       AI_LAB_FAST_TOP_K=2, AI_LAB_FAST_MAX_CHUNKS=4,
+                       AI_LAB_TAG_SCOPED_SEARCH=False, AI_LAB_HYBRID_MAX_SEARCH_ROUNDS=1,
+                       AI_LAB_RERANK_MODE="off", AI_LAB_DOSE_REPAIR_ENABLED=True)
+    def test_uncited_meta_rewrite_is_rejected_and_original_answer_is_kept(self):
+        retriever = MagicMock()
+        retriever.generation = SimpleNamespace(pk=uuid.uuid4())
+        rec = _passage("P1", "For initial treatment of major depressive disorder adults, "
+                             "we recommend escitalopram as a first-line SSRI.")
+        dose = _passage("P2", "Escitalopram: Initial: 10 mg once daily.",
+                        title="Escitalopram: Drug information")
+        audit = {
+            "engine": "hybrid_fast", "fast_path": True,
+            "vector_scores": {"P1": 0.9, "P2": 0.9},
+            "hierarchy": {"paragraph_scores": {"P1": 0.9, "P2": 0.9}},
+            "subtree_passage_ids": ["P1", "P2"], "subtree_table_ids": [],
+            "source_context": {"regimen_drugs": ["escitalopram"]},
+        }
+        profile = _profile()
+        meta = ("برای بازنویسی کامل و ذکر دوز، مسیر و دفعات مصرفِ همهٔ داروهای توصیه‌شده "
+                "باید ابتدا شواهد منبع را دوباره بازیابی کنم؛ در حال حاضر متن پاسخ قبلی "
+                "به‌تنهایی برای تأیید دوزها کافی نیست.")
+        messages = [
+            tool("major depressive disorder initial antidepressant treatment",
+                 intent="drug_therapy", question_profile=profile),
+            {"role": "assistant", "content": "توصیهٔ اولیه یک مهارکنندهٔ بازجذب سروتونین است. [P1]"},
+            {"role": "assistant", "content": meta},
+        ]
+        with patch.object(fast_retrieval, "search_fast",
+                          return_value=([rec, dose], audit)), \
+                patch.object(agent, "stream_chat",
+                             side_effect=[(message, {}) for message in messages]) as stream:
+            result = agent.answer_hybrid("دارودرمانی اولیه افسردگی اساسی", [], None, retriever=retriever)
+        self.assertEqual(stream.call_count, 3)
+        part = result["parts"][0]
+        repair = part["retrieval"]["dose_validation"]["repair"]
+        self.assertTrue(repair["attempted"])
+        self.assertFalse(repair["succeeded"])
+        self.assertEqual(repair.get("rejected"), "no_citations")
+        self.assertEqual(part["status"], "partial")
+        self.assertTrue(part["items"])
+        self.assertIn("توصیهٔ اولیه", part["overview_fa"])
+        self.assertNotIn("باید ابتدا شواهد منبع را دوباره بازیابی کنم", part["overview_fa"])
