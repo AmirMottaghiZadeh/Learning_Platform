@@ -33,7 +33,8 @@ DOSING_HEADING = re.compile(r"dosing|dosage", re.I)
 # "calcitonin gene-related peptide" is not calcitonin, "dopamine antagonists"
 # is not dopamine. Skip a match the next word turns into a class or a pathway.
 CLASS_FOLLOW = {"antagonist", "antagonists", "agonist", "agonists", "receptor", "receptors",
-                "gene", "genes", "pathway", "pathways", "blocker", "blockers"}
+                "gene", "genes", "pathway", "pathways", "blocker", "blockers",
+                "reuptake", "transporter", "transporters"}
 
 
 class SourceContext:
@@ -443,8 +444,8 @@ class SourceContext:
             return
         if (not drug and settings.AI_LAB_TAG_SCOPED_SEARCH
                 and getattr(self.r.scope, "established", False)
-                and getattr(self.r.scope, "ids", None)
-                and article.source_id not in set(self.r.scope.ids)):
+                and getattr(self.r.scope, "roots", None)
+                and article.source_id not in set(self.r.scope.roots)):
             # Tag-scoped retrieval expands only its bound topic roots; drug
             # monographs stay allowed because they carry the requested dosing.
             return
@@ -515,6 +516,14 @@ class SourceContext:
             return
         self.visited.add(identity)
         new_related = (settings.AI_LAB_TAG_SCOPED_SEARCH and identifier not in self.r.scope.ids)
+        if (kind == "article" and identifier != parent.article_id
+                and settings.AI_LAB_TAG_SCOPED_SEARCH
+                and getattr(self.r.scope, "established", False)
+                and getattr(self.r.scope, "roots", None)
+                and identifier not in set(self.r.scope.roots)):
+            target_article = self.article(identifier)
+            if target_article is not None and "drug information" not in target_article.title.lower():
+                return
         if kind != "graphic" and identifier != parent.article_id:
             if not self.r.register_related(parent.article_id, identifier):
                 self.stats["limited"] = True

@@ -1,7 +1,7 @@
 # بازطراحی سرچ هوشمند فارمنتا: بازیابی سلسله‌مراتبی، بردارمحور و اصلاح دوزینگ
 
 **تاریخ:** ۱۴۰۵/۱۰/۰۱ (`2026-12-22`)  
-**وضعیت:** فازهای ۱–۳ پیاده‌سازی شدند؛ راستی‌آزمایی مستقل ۲۰۲۶-۱۲-۲۲ دو شکست تست و چند مغایرت را ثبت کرد (بخش ۷) و اصلاحات در ۳ فاز بعدی برنامه‌ریزی شدند (بخش ۹). راستی‌آزمایی معماری ۲۰۲۶-۱۲-۲۴ (بخش ۲۸) و فازبندی A–D (بخش ۲۹) ثبت شد و **فاز A + گیت معنایی (بخش‌های ۳۰–۳۱)، فاز B (بخش ۳۲)، فاز C (بخش ۳۳) و فاز D (بخش ۳۴)** اجرا شدند. تحلیل نمونهٔ واقعی پروداکشن دربارهٔ کوتاهی/ناقص‌بودن پاسخ و کندی (بخش ۳۵) ثبت شد؛ اصلاحات پیشنهادی آن هنوز اعمال نشده‌اند. مقایسهٔ خواندنی با UpToGPT (uptogpt.ir) و فناوری‌های جاافتاده (بخش ۳۶) و فازبندی کم‌ریسک تغییرات (بخش ۳۷) نیز ثبت شد؛ **فاز ۰ (فلگ‌های خاموش و ابزار baseline) در بخش ۳۸ اجرا و ثبت شد** و **فاز ۱ (دوز مستند در الزامات/رتبه‌بندی بدون تغییر وضعیت partial) در بخش ۳۹ اجرا و ثبت شد** و **فاز ۲ (بازگرداندن کامل‌نویسی به پرامپت فشرده) در بخش ۴۰ اجرا و ثبت شد** و **فاز ۳ (پاسخ نقل‌قول‌محور با اعتبارسنجی substring و نمایش در UI) در بخش ۴۱ اجرا و ثبت شد** و **فاز ۴ (مسیر سریع chunk-level hybrid؛ recall@5 0.805، completeness 0.547، p50 2.2s) در بخش ۴۲ اجرا و ثبت شد** و **فاز ۵ (تجزیهٔ سؤال به چند query هدفمند؛ recall@5 0.805، dose 0.665، retrieval p95 3.7s) در بخش ۴۳ اجرا و ثبت شد** و **فاز ۶ (مسیریابی شرطی، rerank اختیاری و اعتبارسنجی/ترمیم دوز) در بخش ۴۴ اجرا و ثبت شد** و **فاز ۷ (انتشار زودهنگام منابع، کالیبراسیون گیت‌ها و رول‌اوت) در بخش ۴۵ اجرا و ثبت شد** — همهٔ فازهای ۰–۷ کامل شدند (گیت نهایی deterministic: `GATE OK`؛ ۷۷۹/۷۷۹ تست). سپس دو مرحله پاک‌سازی کدهای قدیمی در بخش‌های ۴۷ و ۴۸ انجام شد؛ در بخش ۴۸ موتور `outline`، ماژول قدیمی `ai_lab/retrieval.py`، فرمان‌های قدیمی و تست‌های outline‑محور کاملاً حذف شدند و تست کامل چهار اپ به **۶۰۲/۶۰۲** رسید (تست‌های حذف‌شده صرفاً outline‑محور/قدیمی بودند). سپس کالیبراسیون با بانک‌های سؤال/جواب واقعی (بخش ۴۹) انجام شد؛ تست کامل چهار اپ به **۶۱۱/۶۱۱** و گیت Phase C مسیر fast دوباره `GATE OK` رسید. سپس بازطراحی کشف مقالهٔ بر پایهٔ تگ‌های `search.db` و تحلیل زندهٔ فارسی با LLM (بخش ۵۰) پیاده‌سازی شد و تست کامل سه اپ به **۶۴۶/۶۴۶** رسید.
+**وضعیت:** فازهای ۱–۳ پیاده‌سازی شدند؛ راستی‌آزمایی مستقل ۲۰۲۶-۱۲-۲۲ دو شکست تست و چند مغایرت را ثبت کرد (بخش ۷) و اصلاحات در ۳ فاز بعدی برنامه‌ریزی شدند (بخش ۹). راستی‌آزمایی معماری ۲۰۲۶-۱۲-۲۴ (بخش ۲۸) و فازبندی A–D (بخش ۲۹) ثبت شد و **فاز A + گیت معنایی (بخش‌های ۳۰–۳۱)، فاز B (بخش ۳۲)، فاز C (بخش ۳۳) و فاز D (بخش ۳۴)** اجرا شدند. تحلیل نمونهٔ واقعی پروداکشن دربارهٔ کوتاهی/ناقص‌بودن پاسخ و کندی (بخش ۳۵) ثبت شد؛ اصلاحات پیشنهادی آن هنوز اعمال نشده‌اند. مقایسهٔ خواندنی با UpToGPT (uptogpt.ir) و فناوری‌های جاافتاده (بخش ۳۶) و فازبندی کم‌ریسک تغییرات (بخش ۳۷) نیز ثبت شد؛ **فاز ۰ (فلگ‌های خاموش و ابزار baseline) در بخش ۳۸ اجرا و ثبت شد** و **فاز ۱ (دوز مستند در الزامات/رتبه‌بندی بدون تغییر وضعیت partial) در بخش ۳۹ اجرا و ثبت شد** و **فاز ۲ (بازگرداندن کامل‌نویسی به پرامپت فشرده) در بخش ۴۰ اجرا و ثبت شد** و **فاز ۳ (پاسخ نقل‌قول‌محور با اعتبارسنجی substring و نمایش در UI) در بخش ۴۱ اجرا و ثبت شد** و **فاز ۴ (مسیر سریع chunk-level hybrid؛ recall@5 0.805، completeness 0.547، p50 2.2s) در بخش ۴۲ اجرا و ثبت شد** و **فاز ۵ (تجزیهٔ سؤال به چند query هدفمند؛ recall@5 0.805، dose 0.665، retrieval p95 3.7s) در بخش ۴۳ اجرا و ثبت شد** و **فاز ۶ (مسیریابی شرطی، rerank اختیاری و اعتبارسنجی/ترمیم دوز) در بخش ۴۴ اجرا و ثبت شد** و **فاز ۷ (انتشار زودهنگام منابع، کالیبراسیون گیت‌ها و رول‌اوت) در بخش ۴۵ اجرا و ثبت شد** — همهٔ فازهای ۰–۷ کامل شدند (گیت نهایی deterministic: `GATE OK`؛ ۷۷۹/۷۷۹ تست). سپس دو مرحله پاک‌سازی کدهای قدیمی در بخش‌های ۴۷ و ۴۸ انجام شد؛ در بخش ۴۸ موتور `outline`، ماژول قدیمی `ai_lab/retrieval.py`، فرمان‌های قدیمی و تست‌های outline‑محور کاملاً حذف شدند و تست کامل چهار اپ به **۶۰۲/۶۰۲** رسید (تست‌های حذف‌شده صرفاً outline‑محور/قدیمی بودند). سپس کالیبراسیون با بانک‌های سؤال/جواب واقعی (بخش ۴۹) انجام شد؛ تست کامل چهار اپ به **۶۱۱/۶۱۱** و گیت Phase C مسیر fast دوباره `GATE OK` رسید. سپس بازطراحی کشف مقالهٔ بر پایهٔ تگ‌های `search.db` و تحلیل زندهٔ فارسی با LLM (بخش ۵۰) پیاده‌سازی شد و تست کامل سه اپ به **۶۴۶/۶۴۶** رسید. سپس پنج فاز هم‌بندی کانال‌های بازیابی به scope تگ‌محور (بخش ۵۱) اجرا شد و تست کامل سه اپ به **۶۵۱/۶۵۱** رسید.
 **آمار کل تغییرات:** ۲۴ فایل تغییر‌یافته/حذف‌شده (`+913 / -1853` خط، خالص `−940` خط) + ۴ فایل جدید (`hierarchy.py` و ۳ مجموعه تست فاز ۱–۳)
 
 ---
@@ -2245,3 +2245,39 @@ scope roots = [1725, 118269, 1231, 14685, 146389, 1721, 118280, 1703, 1719, 1012
 - سؤال اول: `subjects=[medications for depression, major depressive disorder]`، `intents=[drug_therapy]`، query تحلیلی بدون واژه‌های عمومی.
 - سؤال دوم: `subjects=[elevated blood pressure treatment, hypertension]`، `intents=[treatment]`، tagهای deterministic شامل `hypertension in pregnancy` و `elevated blood pressure pregnancy`؛ رتبه‌های اول کاندیدها: `6815 Treatment of hypertension in pregnant and postpartum patients`، `3869 Hypertension in adults: Initial management`، `3879 ... Blood pressure measurement and diagnosis`، `6805 Gestational hypertension`.
 - تست کامل سه اپ: **۶۴۶/۶۴۶ OK**.
+
+
+---
+
+## ۵۱. هم‌بندی کامل بازیابی (retrieval) به scope تگ‌محور در پنج فاز
+
+پس از traceهای مرحلهٔ دوم مشخص شد `lexical_ids` و `semantic_scores` برای اولین سؤال topic سراسری (global) اجرا می‌شوند، `curated` با وجود scope ریشه‌های پایین را با heading score بالا می‌آورد و انتخاب نهایی `candidates/chosen` هیچ فیلتری به scope ندارد. پنج فاز زیر با کامیت‌های جدا اجرا شد:
+
+| فاز | تغییرات اصلی | کامیت |
+|---|---|---|
+| ۱ | فیلتر Qualifierهای سؤال‌نشده در `normalize_tag_queries` (psychotic/resistant/severe/chronic/…) و merge با baseline deterministic؛ فیلتر ریشه‌های تگ با تطابق شرط اصلی/context، حذف عنوان‌های guideline/subtype متضاد و intent غیردارویی؛ عدم prepend عنوان‌های context قبل از تگ‌ها؛ سقف ریشه‌های tag-scope؛ افزودن preeclampsia/eclampsia به context بارداری. | `16af5f4` |
+| ۲ | محدودسازی `lexical_ids` (شامل exact برای اولین topic)، `semantic_scores` (همیشه `source_ids=scope.ids`) و `curated` به scope؛ اولویت `tag/root position` در مرتب‌سازی `curated`؛ فیلتر `candidates` و `usable` برای chunkهای موضوعی خارج از scope و حفظ استثنای مونوگراف/update؛ auditهای `semantic_source_ids`, `lexical_scoped`, `scope_filtered_candidates`. | `cfb552f` |
+| ۳ | افزودن `FIRST_LINE_HEADING`، `LATER_LINE_TEXT`، `later_line_requested` و `drug_priority` در `regimens.py`؛ اعمال اولویت recommendation/first-line/root-rank در `complete_mentioned_drugs` و `source_context.complete_regimens`؛ جلوگیری از غالب‌شدن کتامین/اسکتامین در سؤال‌های غیرمقاوم. | `008f489` |
+| ۴ | استفادهٔ `hierarchy` از ریشه‌های scope با همان ترتیب تگ؛ محدودکردن `source_context` link expansion به مقالات موضوعی داخل `scope.roots` (مونوگراف دارو مجاز)؛ audit `scope_violation_count` و `hierarchy_audit.scope_roots`. | `7415bf3` |
+| ۵ | پالایش trace-driven: حذف بخش‌های `Dosing: Older Adult` از تکمیل دوز بزرگسال عمومی، افزودن `reuptake/transporter` به `CLASS_FOLLOW` (جلوگیری از شناسایی اشتباه norepinephrine در «serotonin-norepinephrine reuptake inhibitor»)، حفاظت `follow` با `scope.roots` به‌جای `scope.ids` (چون `related` باعث دور زدن guard می‌شد)، تست‌ها و traceهای نهایی. | این بخش |
+
+### نتیجهٔ نهایی trace دو سؤال (اجرای واقعی با LLM)
+
+- **سؤال ۱ «دارودرمانی افسردگی اساسی شدید…»**
+  - scope roots: `1725, 118269, 118280, 14674, 90155`
+  - `lexical_scoped=True`، `semantic_source_ids` برابر همان ۵ ریشه، `scope_violation_count=0`
+  - ۸۴ passage، ۲۲ passage خارج از scope که همگی مونوگراف دارویی مجاز هستند (Venlafaxine, Duloxetine, Escitalopram, Sertraline, Mirtazapine, Trazodone)؛ هیچ مقالهٔ موضوعی خارج از scope نیست.
+  - `regimen_drugs`: `['venlafaxine', 'duloxetine', 'escitalopram', 'sertraline', 'trazodone']`
+  - دوزهای اول از جدول `Depression in adults: Antidepressant doses*` (118269) و مونوگراف‌های Venlafaxine/Duloxetine/Escitalopram/Sertraline؛ نتیجهٔ نهایی `answered`، ۶ آیتم.
+- **سؤال ۲ «درمان فشار خون بالا در بارداری…»**
+  - scope roots: `116432, 126975, 6815, 6805`
+  - `lexical_scoped=True`، `semantic_source_ids` برابر همان ۴ ریشه، `scope_violation_count=0`
+  - ۵۶ passage، ۱۲ passage خارج از scope که همگی مونوگراف دارویی مجاز هستند؛ `6791 Preeclampsia with severe features` دیگر وارد نشد.
+  - `regimen_drugs`: `['nifedipine', 'labetalol', 'atenolol', 'nicardipine', 'esmolol', 'hydralazine', 'methyldopa']`
+  - دوزهای اول: Nifedipine (Dosing: Adult)، Labetalol (Dosing: Adult)، جدول‌های دوز oral و urgent در 116432 و 6815، سپس Methyldopa/Hydralazine/Nicardipine؛ نتیجهٔ نهایی `answered`، ۱۰ آیتم.
+
+### تست و وضعیت
+
+- تست کامل سه اپ: **۶۵۱/۶۵۱ OK** (۱۵۹ ثانیه).
+- traceهای نهایی: `.private/qa-traces/stage2_q1_final.json` و `stage2_q2_final.json` (با خروجی‌های خوانای `stage2_actual_q1.md`/`stage2_actual_q2.md` از قبل قابل استخراج).
+- محدودیت‌ها: هنوز fallback صریح global برای مواردی که scope نتایج کافی ندارد پیاده نشده (`scope_fallback` ثابت False است)؛ این رفتار عمداً محافظه‌کارانه است و باید در صورت نیاز با audit جدا اضافه شود.

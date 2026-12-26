@@ -2597,8 +2597,8 @@ class HybridRetriever:
         if not passages and not supplement and self._quota_error is not None:
             raise self._quota_error
         media_count=sum(bool(p.media) for p in passages)
-        scope_ids_audit = set(self.scope.ids) if (settings.AI_LAB_TAG_SCOPED_SEARCH
-                                                 and self.scope.established and self.scope.ids) else set()
+        scope_ids_audit = set(self.scope.roots) if (settings.AI_LAB_TAG_SCOPED_SEARCH
+                                                   and self.scope.established and self.scope.roots) else set()
         scope_violation_count = sum(
             1 for p in passages
             if scope_ids_audit and not p.media and p.article_id not in scope_ids_audit
@@ -3237,6 +3237,8 @@ class HybridRetriever:
                 for section in sections:
                     path = " > ".join(section.heading_path or [section.heading])
                     lowered = path.lower()
+                    if regimens.unrequested_population(path, "", requested_population):
+                        continue
                     if audience != "pediatric" and re.search(
                             r"\b(?:pediatric|paediatric|children|infants?|neonat\w*)\b", lowered):
                         continue
