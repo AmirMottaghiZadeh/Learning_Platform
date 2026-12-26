@@ -48,7 +48,7 @@ class Phase0FlagTests(SimpleTestCase):
         self.assertEqual(set(base), {
             "fast_path", "fast_top_k", "fast", "decompose", "quote_grounding",
             "rerank_mode", "rerank_min_score", "dose_repair", "enrichment_mode",
-            "fast_drug_completion_max", "planner_reasoning_effort",
+            "fast_drug_completion_max", "planner_reasoning_effort", "scope_fallback",
         })
         with override_settings(AI_LAB_FAST_PATH_ENABLED=True,
                                AI_LAB_DECOMPOSE_QUERIES=True,

@@ -811,6 +811,13 @@ AI_LAB_HYBRID_MAX_SEARCH_ROUNDS = config("AI_LAB_HYBRID_MAX_SEARCH_ROUNDS", defa
 AI_LAB_HYBRID_SEMANTIC_FOLLOWUP = config("AI_LAB_HYBRID_SEMANTIC_FOLLOWUP", default=False, cast=bool)
 # Roots are selected once from tagging; only an initial miss may use corpus search.
 AI_LAB_TAG_SCOPED_SEARCH = config("AI_LAB_TAG_SCOPED_SEARCH", default=True, cast=bool)
+# Explicit fallback when a tag-derived scope has insufficient evidence. Tier 1
+# widens the curated tag roots; Tier 2 discovers new roots globally and reruns
+# the retrieval scoped inside them (never injecting global chunks directly).
+AI_LAB_SCOPE_FALLBACK_ENABLED = config("AI_LAB_SCOPE_FALLBACK_ENABLED", default=True, cast=bool)
+AI_LAB_SCOPE_FALLBACK_GLOBAL = config("AI_LAB_SCOPE_FALLBACK_GLOBAL", default=True, cast=bool)
+AI_LAB_SCOPE_FALLBACK_GAPS_GLOBAL = config("AI_LAB_SCOPE_FALLBACK_GAPS_GLOBAL", default=False, cast=bool)
+AI_LAB_SCOPE_FALLBACK_MAX_ROOTS = config("AI_LAB_SCOPE_FALLBACK_MAX_ROOTS", default=5, cast=int)
 AI_LAB_INITIAL_SEARCH_FALLBACK = config("AI_LAB_INITIAL_SEARCH_FALLBACK", default=True, cast=bool)
 AI_LAB_HYBRID_EVIDENCE_FOCUS = config("AI_LAB_HYBRID_EVIDENCE_FOCUS", default=True, cast=bool)
 AI_LAB_HYBRID_EVIDENCE_MAX_PASSAGES = config("AI_LAB_HYBRID_EVIDENCE_MAX_PASSAGES", default=32, cast=int)

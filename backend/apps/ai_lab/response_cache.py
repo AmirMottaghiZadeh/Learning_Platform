@@ -70,6 +70,12 @@ def rollout_inputs():
         "enrichment_mode": getattr(settings, "AI_LAB_ENRICHMENT_MODE", "legacy"),
         "fast_drug_completion_max": int(getattr(settings, "AI_LAB_FAST_DRUG_COMPLETION_MAX", 4) or 4),
         "planner_reasoning_effort": str(getattr(settings, "AI_LAB_PLANNER_REASONING_EFFORT", "low") or "").strip().lower(),
+        "scope_fallback": [
+            bool(getattr(settings, "AI_LAB_SCOPE_FALLBACK_ENABLED", True)),
+            bool(getattr(settings, "AI_LAB_SCOPE_FALLBACK_GLOBAL", True)),
+            bool(getattr(settings, "AI_LAB_SCOPE_FALLBACK_GAPS_GLOBAL", False)),
+            int(getattr(settings, "AI_LAB_SCOPE_FALLBACK_MAX_ROOTS", 5) or 5),
+        ],
     }
 
 

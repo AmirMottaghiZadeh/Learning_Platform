@@ -308,6 +308,12 @@ class HybridRetriever:
         self._section_cache = {}
         self._label_cache = {}
         self._catalog_cache = {}
+        self._tag_candidate_ids = []
+        self._scope_fallback_stage = ""
+        self._scope_fallback_reason = ""
+        self._scope_fallback_added_roots = []
+        self._scope_fallback_global_roots = []
+        self._scope_fallback_attempts = 0
         # When an exhausted article allowance rejects every candidate, the
         # search must surface the plan limit (402) instead of reporting a
         # fabricated "no evidence" answer.
@@ -680,6 +686,8 @@ class HybridRetriever:
                 tag_ids, _ = self.tag_topic_ids(tag_queries, audience)
             except Exception:
                 tag_ids = []
+        if tag_ids:
+            self._tag_candidate_ids = list(tag_ids)
         tag_order = {identifier: position for position, identifier in enumerate(tag_ids)}
         if tag_ids:
             catalog = tag_ids
@@ -1873,11 +1881,83 @@ class HybridRetriever:
         self._label_cache.clear()
         return True
 
+    def _expand_tag_scope(self, query, audience, intent, lookup_kind, profile, *, limit=5):
+        """Tier 1 fallback: add the next curated tag roots beyond the top cap."""
+        candidates = list(getattr(self, "_tag_candidate_ids", ()) or ())
+        if not candidates:
+            return []
+        existing = set(self.scope.roots)
+        remaining = [identifier for identifier in candidates if identifier not in existing]
+        if not remaining:
+            return []
+        tag_order = {identifier: position for position, identifier in enumerate(candidates)}
+        roots = self._choose_roots(
+            remaining, query, audience, lookup_kind, intent, profile,
+            limit=max(1, int(limit or 1)), tag_order=tag_order)
+        roots = [identifier for identifier in roots if identifier not in existing]
+        if roots:
+            self.scope.roots = tuple(dict.fromkeys([*self.scope.roots, *roots]))
+            self._scope_fallback_added_roots = roots
+        return roots
+
+    def _scope_fallback_trigger(self, passages, question_profile, regimen_roles=None):
+        if not settings.AI_LAB_SCOPE_FALLBACK_ENABLED:
+            return ""
+        if not settings.AI_LAB_TAG_SCOPED_SEARCH or not self.scope.established:
+            return ""
+        if not passages:
+            return "no_passages"
+        if not question_profile:
+            return ""
+        gaps = self._requirement_gaps(passages, question_profile, regimen_roles=regimen_roles)
+        if gaps:
+            return "uncovered:" + ",".join(gaps)
+        return ""
+
+    def _maybe_scope_fallback(self, query, audience, intent, lookup_kind, question_profile, reason,
+                              *, regimen_roles=None, semantic_query=None):
+        """Try the explicit two-tier fallback. Returns True when a retry is needed."""
+        if not reason or not settings.AI_LAB_SCOPE_FALLBACK_ENABLED:
+            return False
+        if not settings.AI_LAB_TAG_SCOPED_SEARCH or not self.scope.established:
+            return False
+        if self.scope.rebound or lookup_kind != "topic":
+            return False
+        stage = self._scope_fallback_stage
+        if stage == "":
+            added = self._expand_tag_scope(
+                query, audience, intent, lookup_kind, question_profile,
+                limit=settings.AI_LAB_SCOPE_FALLBACK_MAX_ROOTS)
+            if added:
+                self._scope_fallback_stage = "expanded_tag_roots"
+                self._scope_fallback_reason = reason
+                self._scope_fallback_attempts += 1
+                return True
+        if stage in {"", "expanded_tag_roots"}:
+            if not settings.AI_LAB_SCOPE_FALLBACK_GLOBAL:
+                return False
+            if reason.startswith("uncovered:") and not settings.AI_LAB_SCOPE_FALLBACK_GAPS_GLOBAL:
+                return False
+            if not self._rebind_scope(query, audience, intent, lookup_kind, question_profile,
+                                      reason="scope_fallback:" + reason, semantic_query=semantic_query):
+                return False
+            self._scope_fallback_stage = "global_root_discovery"
+            self._scope_fallback_reason = reason
+            self._scope_fallback_global_roots = list(self.scope.roots)
+            self._scope_fallback_attempts += 1
+            return True
+        return False
+
     def search(self, query, *, lookup_kind="topic", audience="general", intent="general", keywords=(), question=None, question_profile=None, supplement=False, on_candidates=None, article_ids=(), semantic_query=None, semantic_queries=None, tag_queries=(), _rebinding=False):
         from . import media
 
         if not _rebinding:
             self._quota_error = None
+            self._scope_fallback_stage = ""
+            self._scope_fallback_reason = ""
+            self._scope_fallback_added_roots = []
+            self._scope_fallback_global_roots = []
+            self._scope_fallback_attempts = 0
         self.validate()
         if question_profile is not None:
             question_profile = profiles.validate(question_profile)
@@ -2594,6 +2674,16 @@ class HybridRetriever:
                 return self.search(query, lookup_kind=lookup_kind, audience=audience, intent=intent,
                     keywords=keywords, question=question, question_profile=question_profile,
                     tag_queries=tag_queries, _rebinding=True)
+        if not supplement and lookup_kind == "topic" and self.scope.established:
+            fallback_reason = self._scope_fallback_trigger(
+                passages, question_profile, regimen_roles=regimen_roles)
+            if fallback_reason and self._maybe_scope_fallback(
+                    query, audience, intent, lookup_kind, question_profile, fallback_reason,
+                    regimen_roles=regimen_roles, semantic_query=semantic_query):
+                return self.search(query, lookup_kind=lookup_kind, audience=audience, intent=intent,
+                    keywords=keywords, question=question, question_profile=question_profile,
+                    tag_queries=tag_queries, semantic_query=semantic_query,
+                    semantic_queries=semantic_queries, _rebinding=True)
         if not passages and not supplement and self._quota_error is not None:
             raise self._quota_error
         media_count=sum(bool(p.media) for p in passages)
@@ -2625,7 +2715,12 @@ class HybridRetriever:
             "lexical_scoped":bool(settings.AI_LAB_TAG_SCOPED_SEARCH and self.scope.established and self.scope.ids),
             "scope_filtered_candidates":scope_filtered_candidates,
             "scope_violation_count":scope_violation_count,
-            "scope_fallback":False,
+            "scope_fallback":bool(getattr(self, "_scope_fallback_stage", "")),
+            "scope_fallback_stage":getattr(self, "_scope_fallback_stage", ""),
+            "scope_fallback_reason":getattr(self, "_scope_fallback_reason", ""),
+            "scope_fallback_added_roots":list(getattr(self, "_scope_fallback_added_roots", ())),
+            "scope_fallback_global_roots":list(getattr(self, "_scope_fallback_global_roots", ())),
+            "scope_rebind_attempts":int(getattr(self, "_scope_fallback_attempts", 0)),
             "tag_queries":list(tag_queries),
             "score_mode":"cosine" if real_vector_scores else "lexical",
             "generation":str(self.generation.pk), "degraded":degraded, "embedding":embedding_metadata,

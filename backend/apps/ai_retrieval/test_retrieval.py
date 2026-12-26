@@ -195,6 +195,49 @@ class HybridRetrievalTests(TestCase):
         self.assertEqual(audit["semantic_source_ids"], ["3851"])
         self.assertTrue(audit["lexical_scoped"])
 
+    def test_tier1_fallback_expands_to_the_next_tag_root(self):
+        retriever = self.retriever()
+        retriever.scope.bind(["3851"])
+        retriever._tag_candidate_ids = ["3851", "3852"]
+        self.assertTrue(retriever._maybe_scope_fallback(
+            "condition", "general", "treatment", "topic", None, "no_passages"))
+        self.assertEqual(retriever.scope.roots, ("3851", "3852"))
+        self.assertEqual(retriever._scope_fallback_stage, "expanded_tag_roots")
+        self.assertEqual(retriever._scope_fallback_reason, "no_passages")
+        self.assertEqual(retriever._scope_fallback_attempts, 1)
+
+    def test_tier2_global_fallback_only_discovers_new_roots(self):
+        from .scope import SourceScope
+        retriever = self.retriever()
+        retriever.scope.bind(["3851"])
+        retriever._tag_candidate_ids = []
+
+        def rebind(*args, **kwargs):
+            retriever.scope = SourceScope()
+            retriever.scope.bind(["3852"], fallback=True)
+            retriever.scope.rebound = True
+            return True
+
+        with override_settings(AI_LAB_SCOPE_FALLBACK_GLOBAL=True), \
+                patch.object(retriever, "_rebind_scope", side_effect=rebind) as rebind_mock:
+            self.assertTrue(retriever._maybe_scope_fallback(
+                "condition", "general", "treatment", "topic", None, "no_passages"))
+        rebind_mock.assert_called_once()
+        self.assertEqual(retriever._scope_fallback_stage, "global_root_discovery")
+        self.assertEqual(retriever._scope_fallback_global_roots, ["3852"])
+        self.assertEqual(retriever._scope_fallback_attempts, 1)
+
+    def test_requirement_gap_does_not_use_global_tier_by_default(self):
+        retriever = self.retriever()
+        retriever.scope.bind(["3851"])
+        retriever._tag_candidate_ids = []
+        with override_settings(AI_LAB_SCOPE_FALLBACK_GLOBAL=True,
+                               AI_LAB_SCOPE_FALLBACK_GAPS_GLOBAL=False), \
+                patch.object(retriever, "_rebind_scope") as rebind_mock:
+            self.assertFalse(retriever._maybe_scope_fallback(
+                "condition", "general", "treatment", "topic", None, "uncovered:drug_regimen"))
+        rebind_mock.assert_not_called()
+
     def test_out_of_scope_channel_chunk_is_filtered_before_selection(self):
         concept = SearchConcept.objects.create(
             generation=self.generation, source_id="scope-filter",
