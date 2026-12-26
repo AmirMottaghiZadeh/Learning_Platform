@@ -34,6 +34,10 @@ import { cancelReferenceTiming, noteReferenceRender, startReferenceTiming } from
 import { pickClinicalSearchSuggestions } from "@/data/clinicalSearchSuggestions";
 import { radius as radii, spacing } from "@/theme/tokens";
 
+// Remembers the reading position of each chat while the screen is unmounted
+// for article navigation, so Back returns to the exact spot in the answer.
+const answerScrollPositions = new Map<string, number>();
+
 function savedTurn(turn: LabConversationTurn): LabTurn {
   const running = ["admitting", "queued", "running"].includes(turn.status);
   return { id: `thread:${turn.job_id}`, jobId: turn.job_id, question: turn.question, model: LAB_MODEL,
@@ -82,6 +86,42 @@ export function AiLabScreen() {
   const turns = state.owner === userId ? state.turns : [];
   const conversationId = state.owner === userId ? state.conversationId : null;
   const active = turns.find((t) => t.status === "running");
+  const scrollKey = `${userId ?? "anon"}:${turns[0]?.id ?? "new"}`;
+  const pendingScroll = useRef<number | null>(null);
+  const contentHeight = useRef(0);
+  const restoredScrollKey = useRef<string | null>(null);
+  const applyPendingScroll = useCallback(() => {
+    const target = pendingScroll.current;
+    if (target == null) return;
+    if (contentHeight.current > 0 && contentHeight.current < target + viewport.current.height) return;
+    pendingScroll.current = null;
+    requestAnimationFrame(() => scroll.current?.scrollTo({ y: target, animated: false }));
+  }, []);
+  if (restoredScrollKey.current !== scrollKey) {
+    restoredScrollKey.current = scrollKey;
+    const saved = answerScrollPositions.get(scrollKey);
+    pendingScroll.current = saved ?? null;
+    if (saved !== undefined) followResults.current = false;
+  }
+  useEffect(() => {
+    if (pendingScroll.current == null) return;
+    setFollowingAnswer(false);
+    const first = requestAnimationFrame(() => applyPendingScroll());
+    const second = requestAnimationFrame(() => applyPendingScroll());
+    const timer = setTimeout(() => {
+      const target = pendingScroll.current;
+      if (target != null) {
+        pendingScroll.current = null;
+        scroll.current?.scrollTo({ y: target, animated: false });
+      }
+    }, 400);
+    return () => { cancelAnimationFrame(first); cancelAnimationFrame(second); clearTimeout(timer); };
+  }, [scrollKey, applyPendingScroll]);
+  useEffect(() => () => {
+    if (pendingScroll.current == null && viewport.current.y > 0) {
+      answerScrollPositions.set(scrollKey, viewport.current.y);
+    }
+  }, [scrollKey]);
   // When the visible search began, so the waiting state can show real elapsed
   // time instead of an indeterminate spinner for half a minute.
   const activeStarted = useRef<{ id: string; at: number } | null>(null);
@@ -278,7 +318,10 @@ export function AiLabScreen() {
 
   const open = (citation: LabCitation) => {
     const { screen, params } = citation.target;
-    if (screen === "uptodateArticle") navigate("uptodateArticle", params);
+    if (screen === "uptodateArticle") {
+      if (pendingScroll.current == null) answerScrollPositions.set(scrollKey, viewport.current.y);
+      navigate("uptodateArticle", params);
+    }
   };
 
   useBackInterceptor(threadsOpen, () => setThreadsOpen(false));
@@ -386,10 +429,14 @@ export function AiLabScreen() {
       onLayout={({ nativeEvent }) => { viewport.current.height = nativeEvent.layout.height; scheduleFollow(); }}
       onScroll={({ nativeEvent }) => {
         const previousY = viewport.current.y;
-        viewport.current.y = nativeEvent.contentOffset.y;
-        if (Date.now() > autoScrollUntil.current && nativeEvent.contentOffset.y < previousY - 12) pauseFollow();
+        const nextY = nativeEvent.contentOffset.y;
+        viewport.current.y = nextY;
+        if (pendingScroll.current == null) answerScrollPositions.set(scrollKey, nextY);
+        if (Date.now() > autoScrollUntil.current && nextY < previousY - 12) pauseFollow();
       }}
-      onContentSizeChange={() => {
+      onContentSizeChange={(_width, height) => {
+        contentHeight.current = height;
+        applyPendingScroll();
         if (latestRef.current?.status === "running") scheduleFollow();
       }} contentContainerStyle={{ width: "100%", maxWidth: 780, alignSelf: "center", padding: spacing.lg, gap: spacing.lg, flexGrow: 1 }}>
       {!turns.length ? <View style={{ gap: spacing.md, paddingTop: spacing.sm }}>
