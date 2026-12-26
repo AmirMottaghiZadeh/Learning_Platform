@@ -276,11 +276,15 @@ class NestedTagQueryTests(SimpleTestCase):
             ["افسردگی", "depression", "condition", "proposed", ""],
             ["افسردگی اساسی", "major depressive disorder", "condition", "proposed", ""],
             ["دارودرمانی افسردگی", "medications for depression", "class", "proposed", ""],
+            ["فشار خون بالا", "hypertension", "condition", "proposed", ""],
+            ["درمان فشار خون بالا", "elevated blood pressure treatment", "condition", "proposed", ""],
         ])
         write(self.directory.name, "drugs_fa.csv", ["fa", "en", "key", "article_id", "method", "status"], [])
         write(self.directory.name, "terms.csv", ["key", "role", "forms", "status", "note"], [
             ["severe", "context", "شدید|severe", "proposed", ""],
             ["drug_therapy", "intent", "دارودرمانی|drug therapy", "proposed", ""],
+            ["pregnancy", "context", "بارداری|pregnancy", "proposed", ""],
+            ["treatment", "intent", "درمان|treatment", "proposed", ""],
         ])
         (Path(self.directory.name) / "common_fa.txt").write_text("", encoding="utf-8")
         queries = [
@@ -288,7 +292,10 @@ class NestedTagQueryTests(SimpleTestCase):
             ("major depressive disorder treatment", "3", 1600),
             ("severe depression", "4", 140), ("severe depression treatment", "5", 160),
             ("medications for depression", "6", 30), ("depression treatment", "7", 5000),
-            ("depression pharmacotherapy", "8", 29),
+            ("depression pharmacotherapy", "8", 29), ("hypertension", "9", 4000),
+            ("elevated blood pressure treatment", "10", 50), ("hypertension in pregnancy", "11", 3000),
+            ("hypertension treatment", "12", 400), ("elevated blood pressure", "13", 700),
+            ("elevated blood pressure pregnancy", "14", 70),
         ]
         topics = {identifier: ["1725", "118269", "14685", ""] for _, identifier, _ in queries}
         self.lexicon = search_concepts.ConceptLexicon.from_catalog(
@@ -322,6 +329,32 @@ class NestedTagQueryTests(SimpleTestCase):
         self.assertIn("severe depression", tags)
         self.assertIn("severe depression treatment", tags)
         self.assertEqual(len(tags), len(set(tags)))
+
+    def test_treatment_prefixed_phrase_keeps_inner_condition_and_qualifier_tags(self):
+        analysis = persian.analyze("درمان فشار خون بالا در بارداری")
+        labels = [row["en"] for row in analysis["subjects"]]
+        self.assertIn("elevated blood pressure treatment", labels)
+        self.assertIn("hypertension", labels)
+        self.assertIn("pregnancy", analysis["contexts"])
+        profile = persian.analysis_profile(analysis)
+        tags = persian.tag_queries(analysis, "درمان فشار خون بالا در بارداری", profile)
+        self.assertIn("hypertension in pregnancy", tags)
+        self.assertIn("elevated blood pressure pregnancy", tags)
+
+    def test_analysis_query_excludes_generic_intent_words(self):
+        analysis = persian.analyze("دارودرمانی افسردگی اساسی شدید")
+        self.assertIn("major depressive disorder", analysis["query"])
+        self.assertNotIn("pharmacotherapy", analysis["query"])
+        self.assertNotIn("drug therapy", analysis["query"])
+        self.assertIn("pharmacotherapy", analysis["english_terms"])
+
+    def test_clinical_queries_do_not_repeat_a_constraint_already_in_the_condition(self):
+        profile = {"conditions": [{"name": "hypertension in pregnancy", "status": "reported"}],
+                   "constraints": ["pregnancy"], "objectives": ["treatment"]}
+        queries = persian.clinical_queries("hypertension treatment during pregnancy", {"subjects": []}, profile)
+        self.assertTrue(queries)
+        self.assertEqual(queries[0], "hypertension in pregnancy treatment")
+        self.assertTrue(all("in pregnancy in pregnancy" not in query for query in queries))
 
     def test_llm_tags_are_validated_against_catalog_aliases(self):
         self.assertEqual(

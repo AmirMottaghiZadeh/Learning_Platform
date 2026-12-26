@@ -773,6 +773,7 @@ class ConceptLexicon:
                 seg_end.append(end)
         tokens = tuple(tokens)
         spans, embedded, unknown, i = [], [], [], 0
+        intent_spans = set()
         while i < len(tokens):
             span = self._lookup(tokens[:seg_end[i]], i, gapped=True)
             if span is None:
@@ -781,6 +782,9 @@ class ConceptLexicon:
                 continue
             if span.end - span.start > 1:
                 inner = self._terms_within(tokens, span)
+                if any(inner_span.entries and inner_span.entries[0].role == "intent"
+                       for inner_span in inner):
+                    intent_spans.add((span.start, span.end))
                 if (span.entries[0].source == "search.db"
                         and sum(s.end - s.start for s in inner) == span.end - span.start):
                     # e.g. "renal dose": UpToDate stores it as a concept, but
@@ -812,7 +816,16 @@ class ConceptLexicon:
                 continue
             if found.entries[0].key in taken:
                 continue
-            if not any(found.start < span.start or found.end > span.end for span in containing):
+            crosses = any(found.start < span.start or found.end > span.end for span in containing)
+            # A curatorial phrase that starts with a treatment word
+            # («درمان فشار خون بالا») can map to a narrow treatment concept
+            # while its inner suffix is the actual condition («hypertension»).
+            # Keep that suffix whenever the outer span already carries an intent.
+            suffix_with_intent = any(
+                (span.start, span.end) in intent_spans
+                and found.end == span.end and found.start > span.start
+                for span in containing)
+            if not (crosses or suffix_with_intent):
                 continue
             extra.append(found)
             taken.add(found.entries[0].key)

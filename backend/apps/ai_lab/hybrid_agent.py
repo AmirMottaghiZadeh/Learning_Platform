@@ -178,7 +178,8 @@ def _plan_key(question, history, request, generation, lexicon="", candidates=())
         str(user.pk), question_key(question), [question_key(q) for q in history], question_key(lexicon),
         [str(row.get("id", "")) for row in candidates],
         str(generation.pk), settings.AI_LAB_MODEL, settings.AI_LAB_BASE_URL,
-        settings.AI_LAB_REASONING_EFFORT, settings.AI_LAB_LUNA_REASONING_EFFORT, code_signature()], ensure_ascii=False)).hexdigest()
+        settings.AI_LAB_REASONING_EFFORT, settings.AI_LAB_LUNA_REASONING_EFFORT,
+        getattr(settings, "AI_LAB_PLANNER_REASONING_EFFORT", ""), code_signature()], ensure_ascii=False)).hexdigest()
 
 
 def _cached_plan(key):
@@ -1072,6 +1073,7 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
             candidates = [row for row in rows if isinstance(row, dict)
                           and isinstance(row.get("id"), str) and isinstance(row.get("title"), str)]
         except Exception:
+            logger.warning("plan_candidates_failed", exc_info=True)
             candidates = []
         observe({"type":"question","part_index":part_index,"question_fa":original})
         initial_payload = {"question": original, "history": history}
@@ -1113,7 +1115,8 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                     tool = SEARCH_TOOL
                     if not queries:
                         tool = {**SEARCH_TOOL,"function":{**SEARCH_TOOL["function"],"parameters":{
-                            **SEARCH_TOOL["function"]["parameters"],"required":["query","question_profile"]}}}
+                            **SEARCH_TOOL["function"]["parameters"],
+                            "required":["query","question_profile","tag_queries"]}}}
                     call_max_tokens = (
                         max(1200, settings.AI_LAB_WRITER_MAX_TOKENS)
                         if stage == "answering" else 2400

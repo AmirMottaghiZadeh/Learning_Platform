@@ -560,11 +560,9 @@ class HybridRetriever:
         identifiers = self.article_shortlist(
             [*update_ids, *named_monographs, *catalog], query, audience, intent, lookup_kind, profile)
         if lookup_kind == "drug":
-            preferred = (*update_ids, *named_monographs, *tag_ids[:limit])
-        elif update_ids:
-            preferred = (*update_ids, *tag_ids[:limit], *named_monographs)
+            preferred = (*update_ids, *named_monographs)
         else:
-            preferred = (*tag_ids[:limit], *update_ids, *named_monographs)
+            preferred = (*update_ids, *named_monographs)
         roots = self._choose_roots(identifiers, query, audience, lookup_kind, intent, profile,
                                    groups=getattr(self, "_catalog_groups", ()), limit=limit,
                                    preferred=preferred, tag_order=tag_order)
@@ -973,9 +971,9 @@ class HybridRetriever:
         catalog = list(dict.fromkeys([*update_ids, *catalog, *named_monographs]))
         identifiers = self.article_shortlist([*preferred, *catalog], query, audience, intent, lookup_kind, profile)
         if lookup_kind == "drug":
-            preferred_roots = (*update_ids, *preferred, *named_monographs, *tag_ids)
+            preferred_roots = (*update_ids, *preferred, *named_monographs)
         else:
-            preferred_roots = (*update_ids, *preferred, *tag_ids, *named_monographs)
+            preferred_roots = (*update_ids, *preferred, *named_monographs)
         roots = self._choose_roots(identifiers, query, audience, lookup_kind, intent, profile,
                                    groups=getattr(self, "_catalog_groups", ()),
                                    limit=settings.AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES,

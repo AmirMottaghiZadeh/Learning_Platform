@@ -448,6 +448,13 @@ def analysis_profile(analysis):
 # They must stay attached to the tag queries ("severe depression"), not be
 # reduced to a generic word at the end of a bag-of-words query.
 _TAG_MODIFIERS = ("acute", "chronic", "severe", "mild")
+_TAG_QUALIFIER_TEMPLATES = {
+    "pregnancy": ("{label} in pregnancy", "{label} pregnancy"),
+    "postpartum": ("{label} postpartum", "postpartum {label}"),
+    "lactation": ("{label} in lactation", "{label} during lactation"),
+    "kidney": ("{label} in kidney disease", "{label} kidney disease"),
+    "liver": ("{label} in liver disease", "{label} liver disease"),
+}
 _TREATMENT_PREFIXES = ("medications for ", "drug therapy for ", "drug treatment for ",
                        "treatment of ", "treatment for ", "management of ", "pharmacotherapy for ")
 _TREATMENT_SUFFIXES = (" treatment", " therapy", " pharmacotherapy", " management",
@@ -562,9 +569,15 @@ def tag_queries(analysis, question="", profile=None, *, limit=8):
     objectives = set(profile.get("objectives") or ())
     treatment = bool(class_labels or ({"drug_therapy", "treatment", "dosing", "dosage", "alternative"} & intents)
                      or ({"treatment", "drug_therapy", "dose", "renal_dose"} & objectives))
-    modifiers = [value for value in _TAG_MODIFIERS
-                 if value in {str(item).lower() for item in (analysis.get("contexts") or ())}
-                 or value in {str(it).lower() for it in (analysis.get("population") or ())}][:2]
+    recognized = {str(item).lower() for item in [
+        *(analysis.get("contexts") or ()), *(analysis.get("population") or ())]}
+    from . import lexical
+    for constraint in (profile.get("constraints") or ()):
+        if isinstance(constraint, str) and constraint.strip():
+            categories = lexical.context_categories(constraint)
+            recognized |= set(categories) if categories else {constraint.strip().lower()}
+    modifiers = [value for value in _TAG_MODIFIERS if value in recognized][:2]
+    qualifiers = [value for value in _TAG_QUALIFIER_TEMPLATES if value in recognized][:2]
 
     result = []
 
@@ -576,6 +589,14 @@ def tag_queries(analysis, question="", profile=None, *, limit=8):
             return
         result.append(normalized)
 
+    def add_qualified(base):
+        for qualifier in qualifiers:
+            for template in _TAG_QUALIFIER_TEMPLATES[qualifier]:
+                qualified = template.format(label=base)
+                if treatment:
+                    add(f"{qualified} treatment")
+                add(qualified)
+
     def add_for(label):
         variants = _tag_variants(label)
         for variant in variants[1:]:
@@ -583,6 +604,7 @@ def tag_queries(analysis, question="", profile=None, *, limit=8):
                 if treatment:
                     add(f"{modifier} {variant} treatment")
                 add(f"{modifier} {variant}")
+            add_qualified(variant)
             if treatment:
                 add(f"{variant} treatment")
                 add(f"{variant} pharmacotherapy")
@@ -591,6 +613,7 @@ def tag_queries(analysis, question="", profile=None, *, limit=8):
             if treatment:
                 add(f"{modifier} {label} treatment")
             add(f"{modifier} {label}")
+        add_qualified(label)
         if treatment:
             add(f"{label} treatment")
             add(f"{label} pharmacotherapy")
@@ -739,29 +762,35 @@ def analyze(question):
     intents = list(dict.fromkeys(intents))[:6]
     population = list(dict.fromkeys(population))[:3]
 
-    terms = [row["en"] for row in subjects] + contexts
-    terms += [hint for name in intents for hint in _INTENT_HINTS.get(name, "").split()]
-    terms += [name for name in population if name in _POPULATIONS and name not in {"prehospital"}]
+    concept_terms = [row["en"] for row in subjects] + contexts
+    concept_terms += [name for name in population if name in _POPULATIONS and name not in {"prehospital"}]
     # Persian clinical questions often carry the exact English drug/test/trial
     # name (T. gondii, TMP-SMX, GOLD, CD4). The lexicon only resolves what it
     # knows; keep the unrecognized Latin terms so retrieval still sees them.
     latin_words = re.findall(r"[A-Za-z][A-Za-z0-9]*(?:[./-][A-Za-z0-9]+)*", question)
-    known = {term.casefold() for term in terms if isinstance(term, str)}
+    known = {term.casefold() for term in concept_terms if isinstance(term, str)}
     for word in latin_words:
         cleaned = word.strip(".-/").lower()
         if (len(cleaned) >= 2 and cleaned not in {"the", "and", "with", "for", "from", "that", "this", "are", "was", "not", "but", "may"}
                 and cleaned not in known):
-            terms.append(word.strip(".-/"))
+            concept_terms.append(word.strip(".-/"))
             known.add(cleaned)
-            if len(terms) >= 20:
+            if len(concept_terms) >= 20:
                 break
     if is_update_question(question):
         # Recent-update questions are answered by the source's What's new /
         # Practice Changing Updates articles; expose those terms to retrieval.
-        terms.extend(["what's new", "practice changing updates"])
+        concept_terms.extend(["what's new", "practice changing updates"])
+    concept_terms = list(dict.fromkeys(term for term in concept_terms if term))[:22]
+    # The retrieval query carries clinical concepts, not generic intent words:
+    # "drug therapy pharmacotherapy medication" dilutes both title matching and
+    # initial alias lookup. English terms still keep the intent hints for the
+    # lexical scorer and retrieval_question.
+    terms = list(concept_terms)
+    terms += [hint for name in intents for hint in _INTENT_HINTS.get(name, "").split()]
     terms = list(dict.fromkeys(term for term in terms if term))[:22]
     result.update(subjects=subjects, contexts=contexts, intents=intents, population=population,
-                  english_terms=terms, query=" ".join(terms),
+                  english_terms=terms, query=" ".join(concept_terms),
                   unknown_fa=list(tagging.unknown)[:8], confirmed=confirmed and bool(subjects),
                   available=True)
     return result
@@ -899,8 +928,16 @@ def clinical_queries(query, analysis, profile=None, *, max_queries=4):
                 constraints.append(item.strip())
 
     objectives = [obj for obj in (profile.get("objectives") or ()) if isinstance(obj, str)]
-    context_phrase = (" in " + " ".join(constraints[:2])) if constraints else ""
     primary_subject = ", ".join(conditions[:2] or medications[:2])
+
+    def context_phrase_for(text):
+        present = set(re.findall(r"[a-z0-9]+", str(text or "").casefold()))
+        missing = []
+        for constraint in constraints[:2]:
+            words = re.findall(r"[a-z0-9]+", constraint.casefold())
+            if words and not set(words) <= present:
+                missing.append(constraint)
+        return (" in " + " ".join(missing)) if missing else ""
     queries = []
     seen_sets = []
     _connectors = frozenset({"in", "of", "for", "with", "and", "or", "the", "a", "an", "during", "to"})
@@ -924,10 +961,8 @@ def clinical_queries(query, analysis, profile=None, *, max_queries=4):
     base = clinical_query(query, analysis, profile)
     if primary_subject:
         main_aspect = objectives[0].replace("_", " ") if objectives and objectives[0] != "general" else ""
-        if main_aspect:
-            add(f"{primary_subject} {main_aspect}{context_phrase}")
-        else:
-            add(f"{primary_subject}{context_phrase}")
+        subject_text = f"{primary_subject} {main_aspect}" if main_aspect else primary_subject
+        add(f"{subject_text}{context_phrase_for(subject_text)}")
     add(base)
 
     # 2) Dedicated dosing/pharmacotherapy query when treatment or regimen is asked.
@@ -935,14 +970,13 @@ def clinical_queries(query, analysis, profile=None, *, max_queries=4):
         {"treatment", "drug_therapy", "dose", "renal_dose"} & set(objectives)
     )
     if regimen and primary_subject:
-        add(f"{primary_subject}{context_phrase} pharmacotherapy dosing regimen titration")
+        add(f"{primary_subject}{context_phrase_for(primary_subject)} pharmacotherapy dosing regimen titration")
 
     # 3) Per-medication focused query (up to 2 named drugs).
     for med in medications[:2]:
-        if conditions:
-            add(f"{med} dosing administration in {conditions[0]}{context_phrase}")
-        else:
-            add(f"{med} dosing administration{context_phrase}")
+        med_subject = (f"{med} dosing administration in {conditions[0]}"
+                       if conditions else f"{med} dosing administration")
+        add(f"{med_subject}{context_phrase_for(med_subject)}")
 
     # 4) Distinct secondary clinical objective query.
     secondary_hints = {
@@ -956,7 +990,7 @@ def clinical_queries(query, analysis, profile=None, *, max_queries=4):
     }
     for obj in objectives[1:]:
         if obj in secondary_hints and primary_subject:
-            add(f"{primary_subject}{context_phrase} {secondary_hints[obj]}")
+            add(f"{primary_subject}{context_phrase_for(primary_subject)} {secondary_hints[obj]}")
 
     return queries[:max(1, max_queries)]
 

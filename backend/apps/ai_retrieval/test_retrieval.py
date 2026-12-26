@@ -148,7 +148,16 @@ class HybridRetrievalTests(TestCase):
             limit=2, tag_queries=["major depressive disorder treatment", "severe depression treatment"])
         self.assertEqual([row["id"] for row in rows], ["3852", "3851"])
 
-    def test_tag_only_synonym_reaches_article_without_loading_the_snapshot_catalog_at_runtime(self):
+    def test_tag_order_does_not_bypass_the_audience_gate(self):
+        concept = SearchConcept.objects.create(
+            generation=self.generation, source_id="audience-tag",
+            topic_lists=["3851,3852", "", "", ""])
+        SearchAlias.objects.create(generation=self.generation, concept=concept, alias="condition", weight=10)
+        rows = self.retriever().article_candidates(
+            "condition", audience="adult", intent="treatment", lookup_kind="topic",
+            limit=1, tag_queries=["condition"])
+        self.assertEqual([row["id"] for row in rows], ["3852"])
+
         concept = SearchConcept.objects.create(generation=self.generation, source_id="alias", topic_lists=["3851", "", "", "", ""])
         SearchAlias.objects.create(generation=self.generation, concept=concept, alias="unusual synonym", weight=10)
         with patch.object(utd, "_search_catalog", side_effect=AssertionError("No cold catalog at request time")):
