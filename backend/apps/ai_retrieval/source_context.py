@@ -41,6 +41,7 @@ class SourceContext:
         self.regimen_attempts = set()
         self.profile = question_profile
         self.query = query
+        self.question = question
         self.r = retriever
         self.audience, self.intent = audience, intent
         self.context = lexical.search_context(question + " " + query, [query], audience=audience, intent=intent,
@@ -572,6 +573,14 @@ class SourceContext:
         population = lexical.context_words(" ".join((self.query, *self.profile["constraints"]))) & {"pregnancy", "nonpregnant"}
         requested = regimens.requested_population(
             " ".join((self.query, *self.profile["constraints"], *indications)), self.audience)
+        try:
+            root_order = {str(aid): n for n, aid in enumerate(list(self.r.scope.ids))}
+        except Exception:
+            root_order = {}
+        requested_later = regimens.later_line_requested(" ".join([
+            self.question or "", self.query or "", str(self.profile.get("focus", "")),
+            *indications,
+        ]))
         for passage in self.result.values():
             if passage.media or "drug information" in passage.title.lower():
                 continue
@@ -587,9 +596,11 @@ class SourceContext:
                 # drug: "SSRIs (such as escitalopram or sertraline) are
                 # first-line options" outranks a neighbouring "other options
                 # include ..." list that shares the same paragraph.
-                priority = (population == {"pregnancy"} and regimens.uses_adult_regimen(passage, " ".join(name), indications),
-                            bool(population and population <= scoped),
-                            bool(evidence.RECOMMENDATION.search(sentence)))
+                priority = (
+                    population == {"pregnancy"} and regimens.uses_adult_regimen(passage, " ".join(name), indications),
+                    bool(population and population <= scoped),
+                    *regimens.drug_priority(requested_later, passage, sentence, root_order=root_order)[1:],
+                )
                 if name not in parents or priority > priorities[name]:
                     parents[name], priorities[name] = passage, priority
 

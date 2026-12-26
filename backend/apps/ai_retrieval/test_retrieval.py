@@ -741,6 +741,19 @@ class HybridRetrievalTests(TestCase):
         self.assertFalse(audit["section_expansion"]["enabled"])
 
 
+class DrugPriorityTests(SimpleTestCase):
+    def test_recommended_first_line_drug_outranks_a_later_line_mention(self):
+        from types import SimpleNamespace
+        from . import regimens
+        first = SimpleNamespace(heading_path=("Summary and Recommendations",), section="", article_id="1")
+        later = SimpleNamespace(heading_path=("Treatment-resistant depression",), section="", article_id="2")
+        self.assertGreater(
+            regimens.drug_priority(False, first, "We recommend venlafaxine.", root_order={"1": 0, "2": 1}),
+            regimens.drug_priority(False, later, "Consider ketamine.", root_order={"1": 0, "2": 1}))
+        self.assertTrue(regimens.later_line_requested("درمان افسردگی مقاوم"))
+        self.assertFalse(regimens.later_line_requested("دارودرمانی افسردگی اساسی شدید"))
+
+
 class TagRootRelevanceTests(SimpleTestCase):
     def test_unrequested_subtype_and_guideline_titles_are_rejected(self):
         from .retrieval import _primary_condition_core, _profile_text, _title_conflicts_with_profile

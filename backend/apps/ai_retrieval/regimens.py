@@ -40,6 +40,36 @@ POPULATION_TERMS = {
 POPULATION_HEADING = re.compile(r"\bspecial populations?\b", re.I)
 
 
+FIRST_LINE_HEADING = re.compile(
+    r"summary and recommendations?|initial (?:treatment|management|approach)|"
+    r"treatment approach|our approach|first[- ]line|preferred|"
+    r"selecting an antidepressant|choice of drug|severity-based approach|"
+    r"pharmacotherapy|antidepressant medications?", re.I)
+LATER_LINE_TEXT = re.compile(
+    r"treatment[- ]resistant|resistant|refractory|psychotic|psychosis|"
+    r"rapid onset|catatoni|electroconvulsive|\bect\b|ketamine|esketamine|"
+    r"درمان مقاوم|مقاوم به درمان|مقاوم|روان.?پریشی|سایکوز|کتامین", re.I)
+
+
+def later_line_requested(text):
+    """True when the question/profile explicitly asks a later-line branch."""
+    return bool(LATER_LINE_TEXT.search(text or ""))
+
+
+def drug_priority(requested_later, passage, sentence="", *, root_order=None, explicit=False):
+    """Tuple where larger is a better evidence/dosing priority for a drug."""
+    path = " ".join((*(getattr(passage, "heading_path", ()) or ()), getattr(passage, "section", "") or ""))
+    root_position = (root_order or {}).get(getattr(passage, "article_id", ""), 999)
+    later = bool(LATER_LINE_TEXT.search(path) or LATER_LINE_TEXT.search(sentence or ""))
+    return (
+        int(bool(explicit)),
+        int(bool(evidence.RECOMMENDATION.search(sentence or ""))),
+        int(bool(FIRST_LINE_HEADING.search(path))),
+        int(requested_later or not later),
+        -root_position,
+    )
+
+
 def requested_population(text, audience="general"):
     """Population subgroups the question itself asks about.
 

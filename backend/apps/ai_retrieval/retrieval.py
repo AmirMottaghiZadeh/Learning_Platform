@@ -2993,6 +2993,15 @@ class HybridRetriever:
             for med in ((question_profile or {}).get("medications") or ())
             for alias in regimens.drug_aliases(med)
         }
+        try:
+            root_order = {str(aid): n for n, aid in enumerate(list(self.scope.ids))}
+        except Exception:
+            root_order = {}
+        requested_later = regimens.later_line_requested(" ".join([
+            question or "", query or "", str(profile.get("focus", "")),
+            *[str(row.get("name", "") if isinstance(row, dict) else row)
+              for row in (profile.get("conditions") or ())],
+        ]))
         mentions, first_seen, relevance = {}, {}, {}
         for passage in passages:
             if passage.media or "drug information" in (passage.title or "").lower():
@@ -3020,7 +3029,10 @@ class HybridRetriever:
                         break
                     is_explicit = int(bool(regimens.drug_aliases(" ".join(key)) & explicit_meds))
                     is_recommended = int(bool(sentence and evidence.RECOMMENDATION.search(sentence)))
-                    score = (is_explicit, is_recommended, intent_heading, round(sim, 4))
+                    priority = regimens.drug_priority(
+                        requested_later, passage, sentence, root_order=root_order, explicit=bool(is_explicit))
+                    score = (is_explicit, is_recommended, intent_heading,
+                             priority[2], priority[3], priority[4], round(sim, 4))
                     if key not in relevance or score > relevance[key]:
                         relevance[key] = score
                     mentions.setdefault(key, []).append(passage)
@@ -3085,10 +3097,7 @@ class HybridRetriever:
         # named > recommended > intent section > vector score), NOT raw repeat count.
         ranked = sorted(
             relevance,
-            key=lambda key: (
-                -relevance[key][0], -relevance[key][1], -relevance[key][2],
-                -relevance[key][3], first_seen.get(key, 0),
-            ),
+            key=lambda key: tuple(-value for value in relevance[key]) + (first_seen.get(key, 0),),
         )
         mentioned, covered_drugs = [], []
         for key in ranked:
