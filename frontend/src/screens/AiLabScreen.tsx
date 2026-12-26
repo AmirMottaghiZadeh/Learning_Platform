@@ -332,22 +332,21 @@ export function AiLabScreen() {
   };
 
   const sourceLink = (citation: LabCitation, number: number) => {
-    const excerpt = citationExcerpt(citation);
+    const title = citation.title || sectionName(citation) || "UpToDate";
     return (
       <Pressable key={citation.source_id} testID="reference-inline-citation" accessibilityRole="link" onPress={() => open(citation)}
         hitSlop={{ top: 6, bottom: 6, left: 2, right: 2 }}
         accessibilityLabel={`${isFa ? "منبع" : "Source"} ${number} · ${citation.title}${sectionName(citation) ? ` · ${sectionName(citation)}` : ""}`}
-        style={({ pressed }) => ({ minHeight: 32, maxWidth: "100%", paddingVertical: 6, paddingHorizontal: 10,
-          flexDirection: "row", alignItems: "flex-start", gap: 8, borderRadius: 14,
-          borderWidth: 1, borderColor: colors.accent, backgroundColor: colors.cardBg, opacity: pressed ? 0.72 : 1 })}>
-        <AppText size={12} color={colors.accent} weight="700" style={{ writingDirection: "ltr", textDecorationLine: "underline" }}>
-          [{number}] ↗
-        </AppText>
-        {excerpt ? (
-          <AppText size={11} muted numberOfLines={2} style={{ flexShrink: 1, writingDirection: "ltr", textAlign: "left" }}>
-            {excerpt}
-          </AppText>
-        ) : null}
+        style={({ pressed }) => ({ minHeight: 34, maxWidth: "100%", paddingVertical: 5, paddingHorizontal: 8,
+          flexDirection: row, alignItems: "center", gap: 8, borderRadius: 999,
+          borderWidth: 1, borderColor: colors.border, backgroundColor: colors.cardBg, opacity: pressed ? 0.72 : 1 })}>
+        <View style={{ minWidth: 22, height: 22, paddingHorizontal: 5, borderRadius: 11, alignItems: "center",
+          justifyContent: "center", backgroundColor: colors.accent }}>
+          <AppText size={10} weight="800" color={colors.onAccent} style={{ writingDirection: "ltr" }}>{number}</AppText>
+        </View>
+        <AppText size={11} color={colors.accent} weight="700" numberOfLines={1}
+          style={{ flexShrink: 1, writingDirection: "ltr", textAlign: "left" }}>{title}</AppText>
+        <AppText size={12} color={colors.accent} weight="700" style={{ writingDirection: "ltr" }}>↗</AppText>
       </Pressable>
     );
   };
@@ -497,18 +496,25 @@ export function AiLabScreen() {
                       <ReferenceAnswerText text={trimmed} />
                     </View>;
                   }
-                  const links = [...new Set(block.source_ids)]
+                  const linked = [...new Set(block.source_ids)]
                     .map((sourceId) => {
                       const position = part.items.findIndex(({ source_id }) => source_id === sourceId);
-                      return position < 0 ? null : sourceLink(part.items[position], position + 1);
+                      return position < 0 ? null : { citation: part.items[position], number: position + 1 };
                     })
-                    .filter(Boolean);
-                  return <View key={index} style={{ gap: 8, padding: spacing.sm + 2, borderRadius: 12,
+                    .filter(Boolean) as { citation: LabCitation; number: number }[];
+                  const links = linked.map(({ citation, number }) => sourceLink(citation, number));
+                  const excerpts = block.quotes?.length
+                    ? block.quotes
+                    : linked.slice(0, 2).map(({ citation }) => citationExcerpt(citation, 180)).filter(Boolean);
+                  return <View key={index} style={{ gap: 10, padding: spacing.md, borderRadius: 16,
                     backgroundColor: colors.softBg, borderWidth: 1, borderColor: colors.border }}>
                     <ReferenceAnswerText text={block.text_fa} />
-                    {block.quotes?.length ? <View testID="reference-answer-quotes" style={{ gap: 6, paddingTop: 6, borderTopWidth: 1, borderTopColor: colors.border }}>
-                      {block.quotes.map((quote, quoteIndex) => (
-                        <AppText key={quoteIndex} size={12} muted selectable style={{ writingDirection: "ltr", textAlign: "left" }}>“{quote}”</AppText>
+                    {excerpts.length ? <View testID="reference-answer-quotes" style={{ gap: 6, paddingVertical: 9, paddingHorizontal: 11,
+                      borderRadius: 10, backgroundColor: colors.leitnerActiveBg,
+                      ...(isFa ? { borderRightWidth: 3, borderRightColor: colors.accent2 }
+                        : { borderLeftWidth: 3, borderLeftColor: colors.accent2 }) }}>
+                      {excerpts.map((quote, quoteIndex) => (
+                        <AppText key={quoteIndex} size={11} muted selectable style={{ writingDirection: "ltr", textAlign: "left", lineHeight: 17 }}>“{quote}”</AppText>
                       ))}
                     </View> : null}
                     {links.length ? <View style={{ flexDirection: row, flexWrap: "wrap", alignItems: "center", gap: 8 }}>
