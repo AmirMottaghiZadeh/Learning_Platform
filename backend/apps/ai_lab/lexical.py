@@ -193,8 +193,13 @@ def scope_words(text):
 
 def context_words(text):
     """Scope words plus the source's population synonyms (pregestational/antenatal → pregnancy)."""
-    words = scope_words(text)
-    return frozenset(words | {_CONTEXT_ALIASES[word] for word in words if word in _CONTEXT_ALIASES})
+    # Expand synonyms before STOP_WORDS removes words such as "children",
+    # which is both a stop word and the source's pediatric synonym.
+    text = re.sub(r"\b(?:non[- ]?|not )pregnant\b", "nonpregnant", text, flags=re.I)
+    text = re.sub(r"\bpregnan(?:t|cy|cies)\b", "pregnancy", text, flags=re.I)
+    raw = frozenset(latin_tokens(text))
+    synonyms = {_CONTEXT_ALIASES[word] for word in raw if word in _CONTEXT_ALIASES}
+    return frozenset((raw - STOP_WORDS - {"during", "patients", "women", "route"}) | synonyms)
 
 
 def context_categories(text):

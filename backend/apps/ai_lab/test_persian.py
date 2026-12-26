@@ -22,6 +22,10 @@ class TokensTests(SimpleTestCase):
     def test_persian_and_english_tokens_are_both_kept(self):
         self.assertEqual(lexical.tokens("دوز وارفارین Warfarin 5 mg"), ["دوز", "وارفارین", "warfarin", "mg"])
 
+    def test_population_synonyms_survive_stop_word_removal(self):
+        self.assertIn("pediatric", lexical.context_words("Acute otitis media in children: Treatment"))
+        self.assertIn("pregnancy", lexical.context_words("Treatment of hypertension in pregnant patients"))
+
     def test_suspicion_wording_is_stripped_from_condition_labels(self):
         self.assertEqual(lexical.strip_suspicion_qualifiers("suspected bacterial meningitis"),
                          "bacterial meningitis")

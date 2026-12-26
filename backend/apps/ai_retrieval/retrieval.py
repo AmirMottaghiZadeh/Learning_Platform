@@ -273,6 +273,48 @@ _CONTEXT_IMPLIED_QUALIFIERS = {
 }
 
 
+_GENERIC_TAG_ALIASES = frozenset({
+    "adult", "adults", "pediatric", "paediatric", "child", "children", "infant", "infants",
+    "neonate", "neonates", "neonatal", "geriatric", "elderly", "pregnant", "pregnancy",
+    "patient", "patients", "patient education", "drug", "drugs", "medication", "medications",
+    "treatment", "therapy", "management", "disease", "diseases", "disorder", "disorders",
+    "syndrome", "condition", "conditions", "acute", "chronic", "severe", "mild",
+})
+
+
+_GENERIC_CONDITION_TAG_WORDS = frozenset({
+    "uncomplicated", "complicated", "simple", "complex", "recurrent", "recurrence",
+    "primary", "secondary", "initial", "first", "second", "line", "attention", "risk",
+    "multiple", "asymptomatic", "symptomatic", "treatment", "therapy", "management",
+    "evaluation", "diagnosis", "acute", "chronic", "severe", "mild", "moderate",
+}) | evidence.GENERIC_CONDITION_WORDS | lexical.SUSPICION_QUALIFIERS
+
+
+def condition_tag_ids(tag_queries, tag_groups, profile):
+    """Topic IDs from tag queries that actually name the asked condition.
+
+    search.db's curated topic lists are the authority for synonym-titled
+    articles (e.g. focal seizures -> "Initial treatment of epilepsy in
+    adults", whose title does not contain focal/seizure). Only groups whose
+    tag query shares a condition token are trusted; unrelated fuzzy alias
+    matches never become condition authority.
+    """
+    words = set()
+    for row in (profile or {}).get("conditions", ()) or ():
+        name = row.get("name", "") if isinstance(row, dict) else str(row)
+        if isinstance(row, dict) and row.get("status") == "excluded":
+            continue
+        words.update(word for word in lexical.tokens(name)
+                     if word not in lexical.STOP_WORDS
+                     and word not in lexical.SUSPICION_QUALIFIERS
+                     and word not in _GENERIC_CONDITION_TAG_WORDS)
+    trusted = set()
+    for query_text, group in zip(tag_queries or (), tag_groups or ()):
+        if set(lexical.tokens(str(query_text))) & words:
+            trusted.update(str(identifier) for identifier in (group or ()))
+    return trusted
+
+
 _NON_DRUG_TITLE = re.compile(
     r"\b(?:epidemiology|etiology|pathogenesis|mindfulness|behavioral activation|"
     r"cognitive[- ]behavioral|psychotherapy|diagnosis|clinical features)\b", re.I)
@@ -387,7 +429,7 @@ class HybridRetriever:
             return True
         return self.scope.follow(parent, target, limit=max(1, settings.AI_LAB_SOURCE_CONTEXT_LINKED_ARTICLES), kind=kind)
 
-    def _choose_roots(self, identifiers, query, audience, lookup_kind, intent, profile, *, groups=(), limit=None, preferred=(), tag_order=None):
+    def _choose_roots(self, identifiers, query, audience, lookup_kind, intent, profile, *, groups=(), limit=None, preferred=(), tag_order=None, trusted_tag_ids=()):
         rows = list(ReferenceArticle.objects.filter(generation_id=self.generation.source_generation,
             source_id__in=list(dict.fromkeys(identifiers))[:200], is_directory=False).only(
                 "source_id", "title", "content_hash", "related_topics", "is_directory", "generation_id"))
@@ -409,6 +451,7 @@ class HybridRetriever:
         preferred_order = list(dict.fromkeys(preferred))
         preferred = set(preferred_order)
         tag_order = dict(tag_order or {})
+        trusted_tags = set(trusted_tag_ids or ())
         query_stems = {_title_stem(token) for token in (
             set(concepts) | set(context.aspects) | {token for entity in entities for token in entity})}
         entity_stems = [frozenset(_title_stem(token) for token in words) for words in entity_rows]
@@ -423,6 +466,10 @@ class HybridRetriever:
                                              and not word.isdigit())
                                    for row in (profile or {}).get("conditions", ())]
         context_condition_stems = [group for group in context_condition_stems if group]
+        # The planner's pediatric audience is itself the population decision;
+        # an article about febrile seizures need not repeat "children" in its
+        # title. Only adult-specific titles are rejected/penalized instead.
+        effective_context_canon = context_canon - ({"pediatric"} if audience == "pediatric" else set())
         profile_text = _profile_text(profile, query)
         primary_core = _primary_condition_core(profile)
         conditions_active = [
@@ -465,8 +512,14 @@ class HybridRetriever:
             elif (intent in {"drug_therapy", "dose", "renal_dose"}
                   and _NON_DRUG_TITLE.search(title) and not _DRUG_TITLE.search(title)):
                 relevant = False
-            elif condition_context and not (condition_context <= lexical.context_words(title)):
+            elif ((condition_context - ({"pediatric"} if audience == "pediatric" else set()))
+                  and not ((condition_context - ({"pediatric"} if audience == "pediatric" else set()))
+                           <= lexical.context_words(title))):
                 relevant = False
+            elif article.source_id in trusted_tags:
+                # A validated search.db topic list can name an article whose
+                # title uses a synonym (focal seizures -> epilepsy).
+                relevant = True
             elif primary_core:
                 title_stems = {_title_stem(token) for token in lexical.tokens(title)}
                 overlap = len(primary_core & title_stems) / len(primary_core)
@@ -480,9 +533,33 @@ class HybridRetriever:
         def tag_root_relevant(article):
             if not condition_title_matches(article):
                 return False
-            if context_canon and not (context_canon <= lexical.context_words(article.title)):
+            if effective_context_canon and not (effective_context_canon <= lexical.context_words(article.title)):
                 return False
             return True
+
+        requested_context = set(context_canon)
+        for row in (profile or {}).get("conditions", ()) or ():
+            name = row.get("name", "") if isinstance(row, dict) else str(row)
+            if isinstance(row, dict) and row.get("status") == "excluded":
+                continue
+            requested_context.update(lexical.context_categories(name))
+        requested_context.update(lexical.context_categories(query or ""))
+
+        def title_penalty(article):
+            # A validated condition topic list supplies the synonym title
+            # (cystitis for UTI, nephrolithiasis for renal colic, epilepsy for
+            # focal seizures); do not penalize its missing stem as an
+            # unrequested disease. Explicit patient qualifiers/handouts still
+            # count in unwanted_title_penalty.
+            return hierarchy.unwanted_title_penalty(
+                article.title, query, profile, intent=intent,
+                allow_unrequested_disease=article.source_id in trusted_tags)
+
+        def unrequested_context_penalty(article):
+            # Pediatric titles are governed by the explicit audience gates
+            # below; do not double-penalize them for general questions.
+            contexts = set(lexical.context_categories(article.title or "")) - {"pediatric"}
+            return 10 * len(contexts - requested_context)
 
         def rank(article):
             words = set(lexical.tokens(article.title))
@@ -493,7 +570,8 @@ class HybridRetriever:
                              and context_canon <= lexical.context_words(article.title)
                              and any(group <= title_stems for group in context_condition_stems))
             drug = "drug information" in article.title.lower()
-            pediatric = bool(words & {"pediatric", "paediatric", "children"})
+            pediatric = bool(words & {"pediatric", "paediatric", "children", "child", "infants", "infant", "neonate", "neonates"})
+            adult_only = bool(words & {"adult", "adults"}) and not pediatric
             exact_drug = set(lexical.tokens(monographs._monograph_root(article.title.split(":", 1)[0]))) == concepts
             # A word such as "sequence", "monitoring" or "prevention" must
             # not outweigh the actual condition/drug in a tagged title.
@@ -507,17 +585,20 @@ class HybridRetriever:
             tag_position = tag_order.get(article.source_id)
             tag_bad = 1 if (tag_position is not None and not tag_root_relevant(article)) else 0
             return (lookup_kind == "drug" and not drug, lookup_kind == "drug" and not exact_drug,
-                audience == "pediatric" and not pediatric,
+                audience == "pediatric" and adult_only,
                 (audience == "adult" or (lookup_kind == "drug" and audience == "general")) and pediatric,
                 # search.db tag order is the primary topic-discovery ranking;
                 # a tag row that fails condition/context relevance is demoted
                 # behind relevant title-catalog rows instead of polluting scope.
                 tag_bad,
+                # Patient handouts and unrequested qualifiers must not lead the
+                # scope merely because search.db lists them first.
+                title_penalty(article),
+                unrequested_context_penalty(article),
                 tag_position is None,
                 tag_position if tag_position is not None else 10 ** 6,
                 not context_match,
                 not primary_match,
-                hierarchy.unwanted_title_penalty(article.title, query, profile, intent=intent),
                 -max(overlap, default=0), -max(stem_overlap, default=0),
                 -sum(overlap) - sum(stem_overlap),
                 -len(lexical.matching_constraints(article.title, context)),
@@ -554,10 +635,15 @@ class HybridRetriever:
         # Do not fill the scope with unrelated articles merely because the
         # candidate list was long: one wrong drug monograph (tetracycline for
         # an adalimumab question) steals a root and its chunks from the answer.
+        patient_education_requested = bool(re.search(
+            r"patient education|patient information|handout|راهنمای بیمار|آموزش بیمار",
+            f"{query} {profile_text}", re.I))
         if rows:
             def relevant(article):
                 if article.source_id in preferred:
                     return True
+                if hierarchy.NON_CLINICAL_TITLE.search(article.title or "") and not patient_education_requested:
+                    return False
                 if tag_order and article.source_id in tag_order:
                     return tag_root_relevant(article)
                 if any(article.source_id in group for group in groups):
@@ -632,7 +718,7 @@ class HybridRetriever:
                 (article for article in rows
                  if context_canon <= lexical.context_words(article.title)
                  and any(regimens.condition_matches(cond, article.title) for cond in conditions_raw)
-                 and hierarchy.unwanted_title_penalty(article.title, query, profile, intent=intent) == 0
+                 and title_penalty(article) == 0
                  and re.search(r"management|treatment|therap|pharmacolog|dosing|dosage|glycemic|glucose|medication",
                                article.title, re.I)),
                 key=rank)
@@ -647,7 +733,8 @@ class HybridRetriever:
             primary_rows = sorted(
                 (article for article in rows
                  if any(group <= {_title_stem(token) for token in lexical.tokens(article.title)}
-                        for group in primary_stems)),
+                        for group in primary_stems)
+                 and title_penalty(article) == 0),
                 key=rank)
             for article in primary_rows[:max(1, limit // 2)]:
                 if tag_order and article.source_id not in tag_order:
@@ -734,14 +821,15 @@ class HybridRetriever:
             normalize(item) for item in (tag_queries or ())
             if isinstance(item, str) and normalize(item)
         ))[:8]
-        tag_ids = []
+        tag_ids, tag_groups = [], []
         if tag_queries:
             try:
-                tag_ids, _ = self.tag_topic_ids(tag_queries, audience)
+                tag_ids, tag_groups = self.tag_topic_ids(tag_queries, audience)
             except Exception:
-                tag_ids = []
+                tag_ids, tag_groups = [], []
         if tag_ids:
             self._tag_candidate_ids = list(tag_ids)
+        trusted_tag_ids = condition_tag_ids(tag_queries, tag_groups, profile)
         tag_order = {identifier: position for position, identifier in enumerate(tag_ids)}
         if tag_ids:
             catalog = tag_ids
@@ -759,7 +847,8 @@ class HybridRetriever:
             preferred = (*update_ids, *named_monographs)
         roots = self._choose_roots(identifiers, query, audience, lookup_kind, intent, profile,
                                    groups=getattr(self, "_catalog_groups", ()), limit=limit,
-                                   preferred=preferred, tag_order=tag_order)
+                                   preferred=preferred, tag_order=tag_order,
+                                   trusted_tag_ids=trusted_tag_ids)
         rows = {row.source_id: row for row in ReferenceArticle.objects.filter(
             generation_id=self.generation.source_generation, source_id__in=roots, is_directory=False)}
         return [{"id": identifier, "title": rows[identifier].title} for identifier in roots if identifier in rows]
@@ -1084,7 +1173,7 @@ class HybridRetriever:
             normalize(item) for item in (tag_queries or ())
             if isinstance(item, str) and normalize(item)
         ))[:8]
-        tag_ids = []
+        tag_ids, tag_groups = [], []
         named_limit = max(1, min(4, settings.AI_LAB_SOURCE_CONTEXT_START_ARTICLES))
         if tag_queries and not getattr(settings, "RUNNING_TESTS", False):
             # Independent catalog/metadata reads: run them concurrently before
@@ -1098,22 +1187,23 @@ class HybridRetriever:
                     update_future = pool.submit(
                         copy_context().run, self._update_article_ids, query, audience)
                     try:
-                        tag_ids, _ = tag_future.result()
+                        tag_ids, tag_groups = tag_future.result()
                     except Exception:
-                        tag_ids = []
+                        tag_ids, tag_groups = [], []
                     named_monographs = named_future.result()
                     update_ids = update_future.result()
         else:
             with telemetry.operation("scope_metadata"):
                 if tag_queries:
                     try:
-                        tag_ids, _ = self.tag_topic_ids(tag_queries, audience)
+                        tag_ids, tag_groups = self.tag_topic_ids(tag_queries, audience)
                     except Exception:
-                        tag_ids = []
+                        tag_ids, tag_groups = [], []
                 named_monographs = self._named_monographs(query, profile, audience, limit=named_limit)
                 update_ids = self._update_article_ids(query, audience)
         if tag_ids:
             self._tag_candidate_ids = list(tag_ids)
+        trusted_tag_ids = condition_tag_ids(tag_queries, tag_groups, profile)
         tag_order = {identifier: position for position, identifier in enumerate(tag_ids)}
         if lookup_kind == "drug" and named_monographs:
             # An interaction, combination or drug-in-disease question can need
@@ -1128,7 +1218,7 @@ class HybridRetriever:
                     query, audience, "topic", intent, profile,
                     groups=getattr(self, "_catalog_groups", ()),
                     limit=settings.AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES,
-                    tag_order=tag_order)
+                    tag_order=tag_order, trusted_tag_ids=trusted_tag_ids)
                 roots.extend(identifier for identifier in topic_roots if identifier not in roots)
             self.scope.bind(roots[:max(4, settings.AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES)])
             return
@@ -1203,7 +1293,8 @@ class HybridRetriever:
             roots = self._choose_roots(identifiers, query, audience, lookup_kind, intent, profile,
                                        groups=getattr(self, "_catalog_groups", ()),
                                        limit=root_limit,
-                                       preferred=preferred_roots, tag_order=tag_order)
+                                       preferred=preferred_roots, tag_order=tag_order,
+                                       trusted_tag_ids=trusted_tag_ids)
         if fallback and not roots:
             # Cheap title metadata first. Never OR/rank the complete paragraph corpus.
             terms = concept_terms(query, intent)
@@ -1415,7 +1506,7 @@ class HybridRetriever:
         ))[:8]
         if not queries:
             return [], []
-        cache_key = "tag-topic-ids:v1:" + salted_hmac("tag-topic-ids", json.dumps([
+        cache_key = "tag-topic-ids:v2:" + salted_hmac("tag-topic-ids", json.dumps([
             str(self.generation.pk), audience, queries], ensure_ascii=False)).hexdigest()
         try:
             saved = caches["ai_lab"].get(cache_key)
@@ -1447,6 +1538,8 @@ class HybridRetriever:
             for row in SearchAlias.objects.filter(
                     generation=self.generation, alias__in=list(phrase_map)
             ).select_related("concept").order_by("-weight"):
+                if normalize(row.alias) in _GENERIC_TAG_ALIASES:
+                    continue
                 for query, size in phrase_map.get(row.alias, ()):
                     rank = (size, row.weight)
                     if query not in found or rank > found[query][0]:

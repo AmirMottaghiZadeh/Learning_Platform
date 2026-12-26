@@ -2472,3 +2472,33 @@ AI_LAB_SCOPE_FALLBACK_MAX_ROOTS=5
 - تست رگرسیون: وقتی مدل ترمیم متن متای بدون ارجاع برمی‌گرداند، پاسخ اصلی با ارجاع و وضعیت `partial` حفظ می‌شود و `not_found` رخ نمی‌دهد؛ `repair.rejected == "no_citations"`.
 - تست موجود پذیرش ترمیم موفق همچنان سبز است.
 - تست کامل سه اپ پس از تغییر: **۶۶۹/۶۶۹ OK**.
+
+
+---
+
+## ۵۷. ریشه‌یابی و رفع انحراف scope برای سؤال تشنج فوکال + اسکن ۸۰ سؤال دیفالت (۲۰۲۶-۱۲-۲۷)
+
+### ۵۷.۱ باگ «دارودرمانی تشنج فوکال در بزرگسالان» → لوپوس نفریت
+
+- لغت‌نامهٔ فارسی برای «تشنج فوکال» دو ردیف داشت: `focal seizures` (وزن UpToDate ۶۱۵) و `partial onset seizure` (وزن ۲۴). چون ردیف دوم در CSV دیرتر بود و هر ردیف با `_put(first=True)` جلو می‌افتاد، برچسب کم‌وزن بر ردیف درست غالب می‌شد. پردازش ردیف‌های `concepts_fa.csv` حالا بر اساس وزن مفهوم در `search.db` مرتب می‌شود تا مفهوم قوی‌تر برنده شود.
+- `tag_topic_ids` در fallback زیررشته‌ای، alias عمومی `adult` را داخل عبارت حل‌نشدهٔ `adult focal onset seizures` پیدا می‌کرد و topic list عمومی بزرگسالان (اسکولیوز، ختنه، بی‌هوشی...) را وارد scope می‌کرد. aliasهای عمومی/جمعیتی (`adult`, `pediatric`, `treatment`, ...) از حل زیررشته‌ای حذف شدند و نسخهٔ کلید کش تگ به `v2` ارتقا یافت.
+- `condition_tag_ids` اضافه شد: فقط گروه‌های تگی که واژهٔ شرط سؤال را دارند می‌توانند articleهای synonym-titled را معتبر کنند (مثل `focal seizures → Initial treatment of epilepsy in adults`). واژه‌های modifier عمومی (uncomplicated/complicated/simple/...) از این تطبیق حذف شدند.
+- چند اصلاح عمومی دیگر از اسکن سراسری:
+  - `context_words` حالا مترادف‌های جمعیتی را **قبل** از حذف STOP_WORDS تبدیل می‌کند؛ قبلاً `children` حذف می‌شد و عنوان‌های pediatric رد می‌شدند (`Acute otitis media in children`).
+  - گیت audience برای pediatric دیگر هر عنوان بدون کلمهٔ literal «children» را جریمه نمی‌کند؛ فقط عنوان‌های adult-specific را رد می‌کند.
+  - `tag_root_relevant` برای audience pediatric نیاز به تکرار literal pediatric در عنوان ندارد.
+  - patient handoutها (NON_CLINICAL_TITLE) از ریشه‌های scope خارج شدند و جریمهٔ unwanted title قبل از tag_position اعمال می‌شود.
+  - `title_penalty` برای تگ‌های معتبر، `allow_unrequested_disease=True` می‌گیرد تا عنوان synonym کاتالوگ (cystitis برای UTI، nephrolithiasis برای renal colic) جریمهٔ بیماری ناخواسته نگیرد؛ در عوض context درخواست‌نشده مثل «kidney stones during pregnancy» در سؤال بزرگسال جریمه می‌شود.
+  - در `ConceptLexicon.tag`، span کوتاه‌تر symptom که با span condition هم‌پوشانی دارد حذف می‌شود و عبارت‌های synonym کامل‌تر (مثل «علائم قطع ناگهانی داروهای ضدافسردگی») بر span عمومی‌تر غالب می‌شوند.
+  - synonymهای فارسی طبیعی به ردیف‌های موجود اضافه شد: «تشنج همراه تب/با تب» (febrile seizure)، «قطع ناگهانی داروهای ضدافسردگی/علائم آن» (discontinuation syndrome)، «افزایش بدون علامت آنزیم‌های کبدی» (evaluation of elevated liver enzymes).
+
+### ۵۷.۲ نتیجهٔ اسکن و ترِیس‌ها
+
+- اسکن قطعی همهٔ ۸۰ سؤال دیفالت (`default_scope_audit3.json`) بدون خطای اجرایی انجام شد و چند نقطهٔ خطا در تحلیل/تگ پیدا شد که بخش عمدهٔ آن‌ها با اصلاحات بالا برطرف شد.
+- ترِیس‌های واقعی پس از اصلاح:
+  - تشنج فوکال در بزرگسالان: `answered`، ۱۵ آیتم، scope/articles مننژیت نه؛ مقالهٔ `Initial treatment of epilepsy in adults` و دوزهای levetiracetam/oxcarbazepine.
+  - تشنج تب‌دار کودک: `answered`، ۹ آیتم، ریشه‌ها `6183 Febrile seizures: Clinical features and evaluation` و هم‌خانواده‌ها.
+  - قطع ضدافسردگی: `answered`، ۷ آیتم، مقالهٔ `Antidepressant discontinuation syndrome...`.
+  - دیابت با بیماری کلیوی، آنزیم‌های کبدی، سنگ کلیه: پاسخ‌های مرتبط و قابل قبول.
+- موارد باقی‌مانده برای کالیبراسیون گسترده‌تر: عفونت ادراری بدون عارضه (به‌دلیل رقابت chunkهای مونوگراف آنتی‌بیوتیک‌ها با مقالهٔ اصلی در admission) و کولیک کلیوی (منابع درست پیدا می‌شوند ولی انتخاب پاراگراف مسکن در شواهد ناقص است)؛ همچنین چند برچسب تحلیلی در اسکن قطعی مثل asymptomatic/withdrawal نیازمند بررسی بیشتر در فاز بعدی است.
+- تست کامل سه اپ پس از تغییرات: **۶۷۵/۶۷۵ OK**.

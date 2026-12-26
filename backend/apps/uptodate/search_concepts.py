@@ -486,7 +486,16 @@ class ConceptLexicon:
         # is the lab test before the urea cream). Under query vocabulary they
         # are a second reading: «نارسایی کبد» stays the liver context.
         curated = []
-        for row in read_csv("concepts_fa.csv", directory):
+        concept_rows = list(read_csv("concepts_fa.csv", directory))
+        def curated_weight(row):
+            key = local_key(row["en"])
+            concept = self.concepts.get(key[2:]) if key and key.startswith("c:") else None
+            return concept.weight if concept is not None else -1
+        # If two curated rows share a Persian alias, the stronger UpToDate
+        # concept wins (applied last, prepended first) instead of whichever
+        # row happened to appear later in the CSV. Example: focal seizures
+        # (weight 615) must beat partial onset seizure (weight 24).
+        for row in sorted(concept_rows, key=curated_weight):
             if row["kind"] not in KINDS:
                 raise ValueError(f"Unknown kind in concepts_fa.csv: {row['kind']}")
             key = local_key(row["en"])
@@ -870,9 +879,30 @@ class ConceptLexicon:
                     spans.append(Span(start, start + 1, token, (hit[2],), hit[0], alternatives=hit[4]))
                     resolved.add(start)
         spans = [self._disambiguate(span, tokens) for span in spans]
+        spans = self._prefer_specific_subjects(spans)
         spans.sort(key=lambda span: span.start)
         return Tagging(tokens, tuple(spans), tuple(tokens[j] for j in unknown if j not in resolved),
                        tuple(embedded), tuple(respelled))
+
+    @staticmethod
+    def _prefer_specific_subjects(spans):
+        """Drop a shorter subject span overlapped by a longer clinical phrase.
+
+        «قطع ناگهانی داروهای ضدافسردگی» also contains the generic «علائم قطع»
+        (withdrawal symptoms). The longer, more specific match must define the
+        condition instead of letting the first generic fragment win.
+        """
+        subjects = [span for span in spans
+                    if span.entries and span.entries[0].role == "subject"]
+        kept = []
+        for span in spans:
+            if span in subjects and span.entries[0].kind == "symptom":
+                if any(other is not span and other.entries[0].kind != "symptom"
+                       and span.start < other.end and other.start < span.end
+                       for other in subjects):
+                    continue
+            kept.append(span)
+        return kept
 
     def _disambiguate(self, span, tokens):
         """A word that means two things takes the meaning its neighbours point to

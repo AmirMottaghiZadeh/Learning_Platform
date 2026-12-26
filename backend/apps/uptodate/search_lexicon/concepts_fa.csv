@@ -850,7 +850,7 @@ fa,en,kind,status,note
 هماتوم ساب دورال|خونریزی زیر سخت شامه,subdural hematoma,condition,proposed,neurology
 ترومبوز سینوس وریدی مغز|ترومبوز وریدی مغز|لخته وریدی مغز,cerebral venous thrombosis,condition,proposed,neurology
 تنگی کاروتید|تنگی شریان کاروتید|گرفتگی رگ گردن,carotid artery stenosis,condition,proposed,neurology
-تشنج ناشی از تب|تشنج تب|تب و تشنج,febrile seizure,condition,proposed,neurology
+تشنج ناشی از تب|تشنج تب|تب و تشنج|تشنج همراه تب|تشنج با تب,febrile seizure,condition,proposed,neurology
 صرع ابسنس|صرع غیبت|ابسنس|پتی مال,absence seizures,condition,proposed,neurology
 سردرد تنشی|سردرد عصبی|سردرد فشاری,tension type headache,condition,proposed,neurology
 سردرد خوشه ای|سردرد کلاستر,cluster headache,condition,proposed,neurology
@@ -948,7 +948,7 @@ fa,en,kind,status,note
 علائم رفتاری دمانس|بی قراری در دمانس|پرخاشگری در آلزایمر,dementia behavioral symptoms,condition,proposed,psychiatry
 اختلال جنسی|مشکلات جنسی|سرد مزاجی|اختلال عملکرد جنسی|اختلالات جنسی,sexual dysfunction,condition,proposed,psychiatry
 اختلال جنسی زنان|سرد مزاجی زنان,female sexual dysfunction,condition,proposed,psychiatry
-سندرم قطع داروی ضد افسردگی|قطع ناگهانی ضد افسردگی,discontinuation syndrome,condition,proposed,psychiatry
+سندرم قطع داروی ضد افسردگی|قطع ناگهانی ضد افسردگی|قطع ناگهانی داروهای ضدافسردگی|سندرم قطع داروهای ضدافسردگی|علائم قطع ناگهانی داروهای ضدافسردگی|علایم قطع ناگهانی داروهای ضدافسردگی,discontinuation syndrome,condition,proposed,psychiatry
 کم توانی ذهنی|عقب ماندگی ذهنی|معلولیت ذهنی|اختلال یادگیری|ناتوانی یادگیری,intellectual disability,condition,proposed,psychiatry
 شوک درمانی|ای سی تی|الکتروشوک|ect,electroconvulsive therapy,condition,proposed,psychiatry
 رفتاردرمانی شناختی|سی بی تی|cbt|شناخت درمانی,cognitive behavioral therapy,condition,proposed,psychiatry
@@ -5040,7 +5040,7 @@ her2 مثبت|اچ ای آر ۲ مثبت|هر۲ مثبت,her2 positive,condition
 ارزیابی سرگیجه و سبکی سر|بررسی گیجی,evaluation of dizziness,symptom,proposed,neurology
 ارزیابی اختلال بلع|بررسی دشواری بلع,evaluation of dysphagia,symptom,proposed,gastroenterology
 بررسی ورم اندام تحتانی|ارزیابی ادم پاها,lower extremity edema workup,symptom,proposed,cardiology
-ارزیابی افزایش آنزیم‌های کبدی|بررسی آنزیم‌های بالای کبد,evaluation of elevated liver enzymes,condition,proposed,gastroenterology
+ارزیابی افزایش آنزیم‌های کبدی|بررسی آنزیم‌های بالای کبد|افزایش بدون علامت آنزیم‌های کبدی|افزایش بی‌علامت آنزیم‌های کبدی,evaluation of elevated liver enzymes,condition,proposed,gastroenterology
 ارزیابی ائوزینوفیلی|بررسی افزایش ائوزینوفیل خون,approach to eosinophilia,condition,proposed,hematology_oncology
 ارزیابی خستگی|بررسی احساس خستگی,evaluation of fatigue,symptom,proposed,general
 ارزیابی سردرد|بررسی سردرد,evaluation of headache,symptom,proposed,neurology

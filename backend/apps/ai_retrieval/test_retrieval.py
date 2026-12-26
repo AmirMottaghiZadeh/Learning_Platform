@@ -573,6 +573,100 @@ class HybridRetrievalTests(TestCase):
                                          "topic", "drug_therapy", profile)
         self.assertEqual(roots, ["3851"])
 
+    def test_generic_alias_never_resolves_an_unmatched_tag_query(self):
+        concept = SearchConcept.objects.create(
+            generation=self.generation, source_id="generic-adult",
+            topic_lists=["3851", "", "", ""])
+        SearchAlias.objects.create(generation=self.generation, concept=concept,
+                                   alias="adult", weight=100)
+        ids, groups = self.retriever().tag_topic_ids(
+            ["adult focal onset seizures"], "adult")
+        self.assertNotIn("3851", ids)
+        self.assertEqual(groups, [[]])
+
+    def test_condition_tag_topics_trust_a_synonym_titled_article(self):
+        from apps.ai_lab.question_profile import validate
+        from .retrieval import condition_tag_ids
+        self.write_article("3851", fixtures.html("Summary and Recommendations",
+            "Focal seizure treatment from the source."),
+            title="Initial treatment of epilepsy in adults")
+        self.write_article("3852", fixtures.html("Summary and Recommendations",
+            "Lupus nephritis treatment source."),
+            title="Lupus nephritis: Initial and subsequent therapy for focal or diffuse lupus nephritis")
+        self.build_reference(force=True)
+        call_command("build_hybrid_index", stdout=StringIO())
+        self.generation = RetrievalGeneration.objects.latest("created_at")
+        profile = validate({"kind": "disease_question", "objectives": ["drug_therapy"],
+            "focus": "focal seizures treatment", "regimen_requested": True,
+            "conditions": [{"name": "focal seizures", "status": "reported"}],
+            "medications": [], "findings": [], "constraints": [], "care_setting": "general"})
+        tags = ["focal seizures"]
+        groups = [["3851"]]
+        roots = self.retriever()._choose_roots(
+            ["3852", "3851"], "adult focal seizure treatment", "adult", "topic",
+            "drug_therapy", profile, limit=1, tag_order={"3851": 0},
+            trusted_tag_ids=condition_tag_ids(tags, groups, profile))
+        self.assertEqual(roots, ["3851"])
+
+    def test_pediatric_audience_does_not_require_a_literal_child_title(self):
+        from apps.ai_lab.question_profile import validate
+        self.write_article("3851", fixtures.html("Treatment", "Febrile seizure source."),
+                           title="Febrile seizures: Treatment and prognosis")
+        self.write_article("3852", fixtures.html("Treatment", "Fever source."),
+                           title="Fever in infants and children: Management")
+        self.build_reference(force=True)
+        call_command("build_hybrid_index", stdout=StringIO())
+        self.generation = RetrievalGeneration.objects.latest("created_at")
+        profile = validate({"kind": "clinical_scenario", "objectives": ["emergency_care", "treatment"],
+            "focus": "first febrile seizure in a child", "regimen_requested": False,
+            "conditions": [{"name": "febrile seizure", "status": "possible"}],
+            "medications": [], "findings": [], "constraints": ["child"], "care_setting": "emergency"})
+        roots = self.retriever()._choose_roots(
+            ["3851", "3852"], "first febrile seizure management", "pediatric", "topic",
+            "treatment", profile, limit=1, tag_order={"3851": 0, "3852": 1},
+            trusted_tag_ids={"3851", "3852"})
+        self.assertEqual(roots, ["3851"])
+
+    def test_trusted_synonym_title_beats_unrequested_pregnancy_context(self):
+        from apps.ai_lab.question_profile import validate
+        self.write_article("3851", fixtures.html("Acute management",
+            "Kidney stones acute management source."),
+            title="Kidney stones in adults: Diagnosis and acute management of suspected nephrolithiasis")
+        self.write_article("3852", fixtures.html("Pregnancy",
+            "Kidney stones during pregnancy source."),
+            title="Kidney stones in adults: Kidney stones during pregnancy")
+        self.build_reference(force=True)
+        call_command("build_hybrid_index", stdout=StringIO())
+        self.generation = RetrievalGeneration.objects.latest("created_at")
+        profile = validate({"kind": "disease_question", "objectives": ["treatment"],
+            "focus": "Adult renal colic analgesic selection", "regimen_requested": True,
+            "conditions": [{"name": "renal colic", "status": "reported"}],
+            "medications": [], "findings": [], "constraints": [], "care_setting": "general"})
+        roots = self.retriever()._choose_roots(
+            ["3852", "3851"], "Adult renal colic analgesic selection", "adult", "topic",
+            "treatment", profile, limit=1, tag_order={"3852": 0, "3851": 1},
+            trusted_tag_ids={"3851", "3852"})
+        self.assertEqual(roots, ["3851"])
+
+    def test_patient_handout_does_not_become_a_clinical_root(self):
+        from apps.ai_lab.question_profile import validate
+        self.write_article("3851", fixtures.html("Treatment", "Patient handout source."),
+                           title="Patient education: Hypertension (The Basics)")
+        self.write_article("3852", fixtures.html("Treatment", "Clinical treatment source."),
+                           title="Treatment of hypertension in adults")
+        self.build_reference(force=True)
+        call_command("build_hybrid_index", stdout=StringIO())
+        self.generation = RetrievalGeneration.objects.latest("created_at")
+        profile = validate({"kind": "disease_question", "objectives": ["treatment"],
+            "focus": "hypertension treatment", "regimen_requested": True,
+            "conditions": [{"name": "hypertension", "status": "reported"}],
+            "medications": [], "findings": [], "constraints": [], "care_setting": "general"})
+        roots = self.retriever()._choose_roots(
+            ["3851", "3852"], "hypertension treatment", "general", "topic",
+            "treatment", profile, limit=1, tag_order={"3851": 0, "3852": 1},
+            trusted_tag_ids={"3851", "3852"})
+        self.assertEqual(roots, ["3852"])
+
     def test_suspected_condition_scope_rejects_generic_word_overlap(self):
         from apps.ai_lab.question_profile import validate
         self.write_article("3851", fixtures.html("Summary and Recommendations",
