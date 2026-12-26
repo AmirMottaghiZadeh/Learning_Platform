@@ -1536,12 +1536,11 @@ class HybridRetriever:
                 .annotate(brand_path=Cast("heading_path", TextField()))
                 .exclude(Q(heading__iregex=BRAND_DB_PATTERN) | Q(brand_path__iregex=BRAND_DB_PATTERN)))
         scoped = settings.AI_LAB_TAG_SCOPED_SEARCH and self.scope.established
-        # A follow-up refines the evidence already established, and a specific
-        # drug lookup reads its own monograph. The first topic search is global:
-        # the scope is a ranking prior, not a filter that hides every article
-        # outside three roots from lexical retrieval.
-        refine = scoped and (self.search_count > 1 or lookup_kind == "drug")
-        if refine:
+        self.lexical_scoped = bool(scoped and self.scope.ids)
+        # In tag-scoped mode the bound scope is the article boundary for every
+        # retrieval channel, including the first topic search. Global fallback
+        # is a separate, explicit path, never an implicit merge of the corpus.
+        if scoped and self.scope.ids:
             base = base.filter(source_id__in=self.scope.ids)
         excluded = "adult" if audience == "pediatric" else "pediatric" if audience == "adult" else None
         if excluded:
@@ -1576,7 +1575,7 @@ class HybridRetriever:
         # stays global, but the broad/OR fallback is bounded to the shortlist:
         # ranking an OR over the whole 670k-chunk corpus took ~80 seconds on the
         # deployed database and killed the search before the writer ran.
-        relaxed_base = base.filter(source_id__in=self.scope.ids) if scoped else base
+        relaxed_base = base
         relaxed = ranked(relaxed_base, broad, cover=False) if len(exact) < count else []
         fallback = []
         groups = evidence.condition_groups(question_profile)
@@ -1623,10 +1622,13 @@ class HybridRetriever:
                                               | Q(text__iregex=initial)).order_by("source_id", "ordinal")[:2000]
                 headings = list({row["pk"]: row for row in [*headings, *matches]}.values())
             positions = {identifier: n for n, identifier in enumerate(sources)}
-            headings.sort(key=lambda row: (-len(lexical.matching_constraints(
-                " ".join((row["heading"], *row["heading_path"])), context)),
-                                          -lexical.heading_score(row["heading"], row["heading_path"], context),
-                                          positions.get(row["source_id"], 999), row["ordinal"]))
+            # The tag/root order comes first: a low-ranked root with a
+            # matching heading must not outrank the primary tag articles.
+            headings.sort(key=lambda row: (positions.get(row["source_id"], 999),
+                                           -len(lexical.matching_constraints(
+                                               " ".join((row["heading"], *row["heading_path"])), context)),
+                                           -lexical.heading_score(row["heading"], row["heading_path"], context),
+                                           row["ordinal"]))
             balanced, remainder, sections, articles = [], [], {}, {}
             for row in headings:
                 section = (row["source_id"], tuple(row["heading_path"]) or (row["heading"],))
@@ -1938,6 +1940,7 @@ class HybridRetriever:
         else:
             cached = None
         semantic, real_vector_scores, embedding_metadata, degraded = [], {}, {}, None
+        scoped_sources = None
         if cached is not None:
             lexical_ids, semantic, curated = cached_rankings
             real_vector_scores = cached_vector_scores
@@ -1952,7 +1955,6 @@ class HybridRetriever:
             scoped_sources = (
                 list(self.scope.ids)
                 if settings.AI_LAB_TAG_SCOPED_SEARCH and self.scope.established and self.scope.ids
-                   and (followup or lookup_kind == "drug")
                 else None
             )
             with ThreadPoolExecutor(max_workers=1, thread_name_prefix="reference-vector") as pool:
@@ -2011,6 +2013,15 @@ class HybridRetriever:
             )[:candidate_pool])
         with telemetry.operation("candidate_fetch"):
             candidates = list(SearchChunk.objects.filter(pk__in=list(scores), generation=self.generation))
+        allowed_extra_articles = set()
+        candidates_before_scope = len(candidates)
+        if (settings.AI_LAB_TAG_SCOPED_SEARCH and lookup_kind == "topic"
+                and self.scope.established and self.scope.ids):
+            allowed_extra_articles = set(self._named_monographs(query, question_profile, audience))
+            allowed_extra_articles.update(self._update_article_ids(query, audience))
+            allowed_sources = set(self.scope.ids) | allowed_extra_articles
+            candidates = [row for row in candidates if row.source_id in allowed_sources]
+        scope_filtered_candidates = candidates_before_scope - len(candidates)
         if lookup_kind == "drug" and intent in {"dose", "renal_dose"}:
             for neighbor, seed_id in self.dose_neighbors(candidates, audience):
                 if neighbor.pk not in scores:
@@ -2294,6 +2305,11 @@ class HybridRetriever:
 
         def usable(row):
             if row.pk in seen_rows:
+                return False
+            if (settings.AI_LAB_TAG_SCOPED_SEARCH and lookup_kind == "topic"
+                    and self.scope.established and self.scope.ids
+                    and row.source_id not in self.scope.ids
+                    and row.source_id not in allowed_extra_articles):
                 return False
             if total_tokens + row.token_count > settings.AI_LAB_HYBRID_CONTEXT_TOKENS:
                 return False
@@ -2589,6 +2605,10 @@ class HybridRetriever:
             "subtree_table_ids":sorted(subtree_tables),
             "vector_scores":passage_vector_scores,
             "semantic_queries":used_semantic_queries,
+            "semantic_source_ids":list(scoped_sources or ()),
+            "lexical_scoped":bool(settings.AI_LAB_TAG_SCOPED_SEARCH and self.scope.established and self.scope.ids),
+            "scope_filtered_candidates":scope_filtered_candidates,
+            "scope_fallback":False,
             "tag_queries":list(tag_queries),
             "score_mode":"cosine" if real_vector_scores else "lexical",
             "generation":str(self.generation.pk), "degraded":degraded, "embedding":embedding_metadata,

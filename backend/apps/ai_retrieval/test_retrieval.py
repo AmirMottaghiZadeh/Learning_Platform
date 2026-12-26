@@ -173,11 +173,27 @@ class HybridRetrievalTests(TestCase):
             _,audit=self.retriever().search("scoped synonym",audience="pediatric",intent="dose")
         ranked=[q["sql"] for q in queries if "ts_rank" in q["sql"]]
         self.assertTrue(ranked)
-        # The scope is a ranking prior, not a lexical filter: the initial topic
-        # search ranks the whole corpus, while the alias still binds its root.
-        self.assertTrue(any("3851" not in sql for sql in ranked))
+        # Phase 2: the bound tag scope is a hard article boundary for the
+        # lexical channel too, including the first topic search.
+        self.assertTrue(all("3851" in sql for sql in ranked))
+        self.assertTrue(audit["lexical_scoped"])
         self.assertEqual(audit["scope"]["roots"],["3851"])
         self.assertFalse(audit["scope"]["initial_fallback"])
+
+    def test_first_topic_semantic_scores_are_limited_to_the_bound_scope(self):
+        concept = SearchConcept.objects.create(
+            generation=self.generation, source_id="semantic-scope",
+            topic_lists=["3851", "", "", ""])
+        SearchAlias.objects.create(generation=self.generation, concept=concept,
+                                   alias="scoped semantic condition", weight=100)
+        retriever = self.retriever()
+        retriever.generation.embedding_ready = True
+        with patch.object(retriever, "semantic_scores", return_value=({}, {"requests": 0})) as semantic, \
+                patch.object(retriever, "lexical_ids", return_value=([], [])):
+            _, audit = retriever.search("scoped semantic condition", intent="treatment")
+        self.assertEqual(semantic.call_args.kwargs["source_ids"], ["3851"])
+        self.assertEqual(audit["semantic_source_ids"], ["3851"])
+        self.assertTrue(audit["lexical_scoped"])
 
     def test_followup_cannot_reopen_global_search_or_reinterpret_the_roots(self):
         concept=SearchConcept.objects.create(generation=self.generation,source_id="scope",topic_lists=["3851","","",""])
