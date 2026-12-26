@@ -573,6 +573,32 @@ class HybridRetrievalTests(TestCase):
                                          "topic", "drug_therapy", profile)
         self.assertEqual(roots, ["3851"])
 
+    def test_suspected_condition_scope_rejects_generic_word_overlap(self):
+        from apps.ai_lab.question_profile import validate
+        self.write_article("3851", fixtures.html("Summary and Recommendations",
+            "For bacterial meningitis, start empiric antibiotics immediately."),
+            title="Clinical features and diagnosis of acute bacterial meningitis in adults")
+        self.write_article("3852", fixtures.html("Summary and Recommendations",
+            "For bacterial vaginosis, metronidazole is recommended."),
+            title="Bacterial vaginosis: Initial treatment")
+        self.write_article("3853", fixtures.html("Summary and Recommendations",
+            "For suspected sepsis, start broad-spectrum antibiotics."),
+            title="Evaluation and management of suspected sepsis and septic shock in adults")
+        self.build_reference(force=True)
+        call_command("build_hybrid_index", stdout=StringIO())
+        self.generation = RetrievalGeneration.objects.latest("created_at")
+        profile = validate({"kind": "clinical_scenario",
+            "objectives": ["emergency_care", "diagnosis", "treatment"],
+            "focus": "Initial evaluation and treatment for suspected bacterial meningitis",
+            "regimen_requested": False,
+            "conditions": [{"name": "suspected bacterial meningitis", "status": "possible"}],
+            "medications": [], "findings": [], "constraints": [], "care_setting": "emergency"})
+        roots = self.retriever()._choose_roots(
+            ["3852", "3853", "3851"],
+            "Adult suspected bacterial meningitis evaluation treatment",
+            "adult", "topic", "emergency_care", profile, limit=1)
+        self.assertEqual(roots, ["3851"])
+
     def test_a_synonym_titled_article_outside_the_tag_is_still_retrieved(self):
         self.write_article("3851", fixtures.html("Overview", "Hypertension overview source paragraph."),
                            title="Hypertension")
@@ -840,6 +866,29 @@ class DrugPriorityTests(SimpleTestCase):
 
 
 class TagRootRelevanceTests(SimpleTestCase):
+    def test_suspicion_qualifier_is_not_a_condition_discriminator(self):
+        from . import regimens
+        from .retrieval import _primary_condition_core, _profile_text
+        profile = {"conditions": [{"name": "possible bacterial meningitis", "status": "possible"}],
+                   "constraints": [], "focus": "Initial evaluation for suspected bacterial meningitis"}
+        self.assertEqual(_primary_condition_core(profile), frozenset({"bacterial", "meningiti"}))
+        self.assertTrue(regimens.condition_matches(
+            "suspected bacterial meningitis",
+            "Clinical features and diagnosis of acute bacterial meningitis in adults"))
+        self.assertFalse(regimens.condition_matches(
+            "suspected bacterial meningitis",
+            "Bacterial vaginosis: Initial treatment"))
+        # The same rule applies to every suspicion/rule-out wording, not only
+        # the meningitis example.
+        for condition, title in [
+            ("suspected sepsis", "Sepsis: Initial management in adults"),
+            ("rule out pulmonary embolism", "Pulmonary embolism: Epidemiology and pathogenesis"),
+            ("probable acute ischemic stroke", "Acute ischemic stroke: Initial approach"),
+            ("suspected myocardial infarction", "Management of acute myocardial infarction"),
+        ]:
+            with self.subTest(condition=condition):
+                self.assertTrue(regimens.condition_matches(condition, title))
+
     def test_unrequested_subtype_and_guideline_titles_are_rejected(self):
         from .retrieval import _primary_condition_core, _profile_text, _title_conflicts_with_profile
         profile = {"conditions": [{"name": "hypertension in pregnancy", "status": "reported"}],

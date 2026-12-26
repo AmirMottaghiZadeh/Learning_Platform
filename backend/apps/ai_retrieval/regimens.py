@@ -129,16 +129,20 @@ def drug_name_matches(title_root, drug_names):
     return False
 
 
-CONDITION_QUALIFIERS = frozenset({"type", "types", "stage", "stages", "grade", "grades", "class", "level", "step"})
+CONDITION_QUALIFIERS = frozenset({
+    "type", "types", "stage", "stages", "grade", "grades", "class", "level", "step",
+}) | lexical.SUSPICION_QUALIFIERS
 
 
 @lru_cache(maxsize=256)
 def prepare_condition(condition):
     """Normalize a condition once so every paragraph can reuse the same matcher."""
-    cond_norm = normalize(condition or "")
+    cond_norm = normalize(lexical.strip_suspicion_qualifiers(condition or ""))
     if not cond_norm:
         return None
-    cond_tokens = tuple(t for t in lexical.tokens(cond_norm) if t not in lexical.STOP_WORDS)
+    cond_tokens = tuple(t for t in lexical.tokens(cond_norm)
+                        if t not in lexical.STOP_WORDS
+                        and t not in lexical.SUSPICION_QUALIFIERS)
     cond_stems = frozenset(lexical.title_stem(t) for t in cond_tokens)
     core_stems = frozenset(
         lexical.title_stem(t) for t in cond_tokens

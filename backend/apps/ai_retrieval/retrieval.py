@@ -318,7 +318,8 @@ def _primary_condition_core(profile):
         name = row.get("name", "") if isinstance(row, dict) else str(row)
         stems = []
         for word in lexical.tokens(name):
-            if word in lexical.STOP_WORDS or word in evidence.CONDITION_QUALIFIERS or word.isdigit():
+            if (word in lexical.STOP_WORDS or word in lexical.SUSPICION_QUALIFIERS
+                    or word in evidence.CONDITION_QUALIFIERS or word.isdigit()):
                 continue
             if lexical.context_categories(word):
                 continue
@@ -392,9 +393,17 @@ class HybridRetriever:
                 "source_id", "title", "content_hash", "related_topics", "is_directory", "generation_id"))
         order = {identifier: n for n, identifier in enumerate(identifiers)}
         concepts = set(concept_terms(query, intent))
-        entities = [set(lexical.tokens(entity)) - lexical.STOP_WORDS - {"history", "severe", "previous", "prior"}
-                    for entity in profiles.entities(profile or {})]
-        entities = [words for words in entities if words]
+        entity_rows = []
+        for entity in profiles.entities(profile or {}):
+            cleaned = lexical.strip_suspicion_qualifiers(entity) or entity
+            words = [word for word in lexical.tokens(cleaned)
+                     if word not in lexical.STOP_WORDS
+                     and word not in lexical.SUSPICION_QUALIFIERS
+                     and word not in {"history", "severe", "previous", "prior"}]
+            if words:
+                entity_rows.append(words)
+        entities = [set(words) for words in entity_rows]
+        entity_heads = [_title_stem(words[-1]) for words in entity_rows]
         context = query_context(query, lookup_kind=lookup_kind, audience=audience,
                                 intent=intent, question_profile=profile)
         preferred_order = list(dict.fromkeys(preferred))
@@ -402,7 +411,7 @@ class HybridRetriever:
         tag_order = dict(tag_order or {})
         query_stems = {_title_stem(token) for token in (
             set(concepts) | set(context.aspects) | {token for entity in entities for token in entity})}
-        entity_stems = [frozenset(_title_stem(token) for token in entity) for entity in entities]
+        entity_stems = [frozenset(_title_stem(token) for token in words) for words in entity_rows]
         primary_stems = evidence.primary_condition_stems(profile)
         modifier_stems = evidence.modifier_condition_stems(profile)
         context_canon = set()
@@ -429,10 +438,21 @@ class HybridRetriever:
         for word in lexical.tokens(conditions_active[0] if conditions_active else ""):
             condition_context |= set(lexical.context_categories(word))
         condition_match_names = conditions_active[:1]
+        generic_condition_words = (
+            evidence.GENERIC_CONDITION_WORDS | lexical.SUSPICION_QUALIFIERS
+            | evidence.CONDITION_QUALIFIERS)
         for name in conditions_active[1:]:
-            stems = frozenset(_title_stem(word) for word in lexical.tokens(name)
-                              if word not in lexical.STOP_WORDS and not lexical.context_categories(word))
-            if stems and not (stems & primary_core):
+            names = [word for word in lexical.tokens(name)
+                     if word not in lexical.STOP_WORDS
+                     and word not in generic_condition_words
+                     and not lexical.context_categories(word)]
+            stems = frozenset(_title_stem(word) for word in names)
+            if not stems:
+                continue
+            # Keep genuinely distinct co-conditions, and also a more specific
+            # refinement of the primary condition ("bacterial meningitis"
+            # beside "meningitis") when it contributes a distinguishing stem.
+            if any(_title_stem(word) not in primary_core for word in names):
                 condition_match_names.append(name)
         tag_relevance_cache = {}
 
@@ -546,9 +566,17 @@ class HybridRetriever:
                     if not condition_title_matches(article):
                         return False
                 words = set(lexical.tokens(article.title))
-                if any(len(words & entity) / len(entity) > 0 for entity in entities):
-                    return True
                 title_stems = {_title_stem(token) for token in words}
+                for entity, stems, head in zip(entities, entity_stems, entity_heads):
+                    if not words & entity:
+                        continue
+                    # One shared modifier ("bacterial" in bacterial vaginosis)
+                    # must not admit an article whose title lacks the condition
+                    # head ("meningitis"). A single-stem entity still matches
+                    # on any of its words.
+                    if (len(entity) <= 1 or head in title_stems
+                            or len(stems & title_stems) / max(1, len(stems)) > 0.5):
+                        return True
                 query_stems = {_title_stem(token) for token in (
                     set(concepts) | set(context.aspects) | {token for entity in entities for token in entity})}
                 if title_stems & query_stems:

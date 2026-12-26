@@ -22,6 +22,14 @@ class TokensTests(SimpleTestCase):
     def test_persian_and_english_tokens_are_both_kept(self):
         self.assertEqual(lexical.tokens("دوز وارفارین Warfarin 5 mg"), ["دوز", "وارفارین", "warfarin", "mg"])
 
+    def test_suspicion_wording_is_stripped_from_condition_labels(self):
+        self.assertEqual(lexical.strip_suspicion_qualifiers("suspected bacterial meningitis"),
+                         "bacterial meningitis")
+        self.assertEqual(lexical.strip_suspicion_qualifiers("rule out pulmonary embolism"),
+                         "pulmonary embolism")
+        self.assertEqual(lexical.strip_suspicion_qualifiers("شک به مننژیت باکتریایی"),
+                         "مننژیت باکتریایی")
+
 
 class PersianQueryTests(SimpleTestCase):
     ANALYSIS = {"available": True, "subjects": [{"fa": "وارفارین", "en": "warfarin"}],
@@ -104,6 +112,13 @@ class ProfileNormalizationTests(SimpleTestCase):
         profile = {"conditions": [{"name": "myocardial infarction", "status": "reported"}],
                    "medications": ["nitroglycerin"], "constraints": ["sublingual route"]}
         self.assertEqual(persian.normalize_profile(profile), profile)
+
+    def test_suspicion_qualifier_is_removed_from_a_condition_name(self):
+        profile = {"conditions": [
+            {"name": "suspected bacterial meningitis", "status": "possible"}],
+            "medications": [], "constraints": []}
+        self.assertEqual(persian.normalize_profile(profile)["conditions"],
+                         [{"name": "bacterial meningitis", "status": "possible"}])
 
 
 class CatalogLexiconTests(SimpleTestCase):
@@ -240,6 +255,19 @@ class AnalysisProfileMappingTests(SimpleTestCase):
         validated = question_profile.validate(profile)
         self.assertEqual(validated["findings"], [])
         self.assertEqual(validated["care_setting"], "general")
+
+    def test_suspicion_subjects_are_cleaned_and_redundant_generic_condition_dropped(self):
+        profile = persian.analysis_profile({
+            "available": True,
+            "subjects": [
+                {"fa": "شک به مننژیت", "en": "suspected meningitis", "kind": "condition"},
+                {"fa": "مننژیت باکتریایی", "en": "bacterial meningitis", "kind": "condition"},
+            ],
+            "intents": ["diagnosis", "treatment"], "contexts": [], "population": [],
+            "query": "suspected meningitis bacterial meningitis",
+        })
+        self.assertEqual(profile["conditions"],
+                         [{"name": "bacterial meningitis", "status": "reported"}])
 
     def test_analysis_profile_caps_conditions_to_the_planner_schema_limit(self):
         subjects = [{"fa": f"بیماری {n}", "en": f"condition {n}", "kind": "condition"} for n in range(6)]

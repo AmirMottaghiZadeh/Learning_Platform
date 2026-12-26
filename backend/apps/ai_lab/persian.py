@@ -406,9 +406,10 @@ def analysis_profile(analysis):
         row for row in (analysis.get("subjects") or ())
         if isinstance(row, dict) and isinstance(row.get("en"), str) and row["en"].strip()
     ]
+    from . import lexical
     conditions, medications, seen = [], [], set()
     for row in rows:
-        name = row["en"].strip()
+        name = lexical.strip_suspicion_qualifiers(row["en"].strip()) or row["en"].strip()
         key = ("c", name.casefold())
         if row.get("kind") in {"condition", "symptom"}:
             if key not in seen:
@@ -425,6 +426,8 @@ def analysis_profile(analysis):
             *(analysis.get("population") or ()),
         ] if isinstance(value, str) and str(value).strip()
     ))[:6]
+    from .question_profile import clean_conditions
+    conditions = clean_conditions(conditions)
     objectives = analysis_objectives(analysis)[:4]
     if not objectives:
         objectives = ["general"]
@@ -599,7 +602,9 @@ def tag_queries(analysis, question="", profile=None, *, limit=8):
     disease_labels, class_labels, other_labels = [], [], []
 
     def add_label(target, value):
-        text = " ".join(str(value or "").strip().lower().split())
+        from . import lexical
+        text = lexical.strip_suspicion_qualifiers(value)
+        text = " ".join(str(text or "").strip().lower().split())
         if text and text not in target:
             target.append(text)
 
@@ -701,18 +706,23 @@ def normalize_profile(profile):
     """
     if not isinstance(profile, dict):
         return profile
+    from . import lexical
+    from .question_profile import clean_conditions
     result = {**profile}
     conditions = {}
     for row in profile.get("conditions", ()):
         if isinstance(row, dict):
             labels = english_terms(row.get("name", ""))
-            row = {**row, "name": labels[0]} if labels else row
-            conditions.setdefault(row.get("name"), row)
+            name = labels[0] if labels else row.get("name", "")
+            name = lexical.strip_suspicion_qualifiers(name) or name
+            row = {**row, "name": name}
+            conditions.setdefault(name, row)
         elif isinstance(row, str):
             labels = english_terms(row)
             value = labels[0] if labels else row
+            value = lexical.strip_suspicion_qualifiers(value) or value
             conditions.setdefault(value, value)
-    result["conditions"] = list(conditions.values())
+    result["conditions"] = clean_conditions(list(conditions.values()))
     medications = []
     for row in profile.get("medications", ()):
         labels = english_terms(row) if isinstance(row, str) else []

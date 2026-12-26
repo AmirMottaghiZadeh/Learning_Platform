@@ -52,7 +52,8 @@ def condition_groups(question_profile):
         else:
             name = row
         words = frozenset(word for word in lexical.tokens(str(name))
-                          if word not in lexical.STOP_WORDS and word not in GENERIC_CONDITION_WORDS)
+                          if word not in lexical.STOP_WORDS and word not in GENERIC_CONDITION_WORDS
+                          and word not in lexical.SUSPICION_QUALIFIERS)
         if words and words not in groups:
             groups.append(words)
     return groups
@@ -62,7 +63,9 @@ def condition_stems(groups):
     return [frozenset(lexical.title_stem(word) for word in group) for group in groups]
 
 
-CONDITION_QUALIFIERS = frozenset({"type", "types", "stage", "stages", "grade", "grades", "class", "level", "step"})
+CONDITION_QUALIFIERS = frozenset({
+    "type", "types", "stage", "stages", "grade", "grades", "class", "level", "step",
+}) | lexical.SUSPICION_QUALIFIERS
 
 
 def primary_condition_stems(question_profile):

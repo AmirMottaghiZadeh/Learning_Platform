@@ -46,6 +46,40 @@ COMPLEMENTARY_THERAPY = (
 )
 STOP_WORDS = frozenset("a an and are as at be by for from in is it of on or the to with what which how information drug patient adult children treatment management".split())
 
+# Diagnostic uncertainty/confirmation words qualify a condition; they are not
+# part of the condition name a title or paragraph must contain. Keeping them in
+# a condition core (e.g. "suspected bacterial meningitis") made every real
+# meningitis title fail the condition gate and let titles sharing only
+# "bacterial" or "suspected" (such as bacterial vaginosis or suspected sepsis)
+# enter the scope. The profile status ("possible"/"reported") carries the
+# uncertainty separately.
+SUSPICION_QUALIFIERS = frozenset({
+    "suspected", "suspect", "suspicion", "suspicious", "possible", "possibly",
+    "probable", "probably", "likely", "presumed", "presumptive", "confirmed",
+    "unconfirmed", "potential", "rule", "ruled", "ruling", "out",
+})
+_SUSPICION_EN = re.compile(
+    r"\b(?:rule\s*out|ruled\s*out|ruling\s*out|suspected|suspicious(?:\s+for)?|suspect|"
+    r"suspicion|possible|possibly|probable|probably|likely|presumed|presumptive|"
+    r"confirmed|unconfirmed|potential)\b", re.I)
+_SUSPICION_FA = re.compile(
+    r"(?:شک\s+به|مشکوک\s+به|مشکوک|مظنون\s+به|احتمالاً?|احتمالی)")
+
+
+def strip_suspicion_qualifiers(text):
+    """Remove suspicion/confirmation wording from a condition label.
+
+    Returns the compacted label; if nothing remains the original is returned
+    so a weird one-word input is never turned into an empty condition.
+    """
+    value = " ".join(str(text or "").split())
+    if not value:
+        return ""
+    cleaned = _SUSPICION_EN.sub(" ", value)
+    cleaned = _SUSPICION_FA.sub(" ", cleaned)
+    cleaned = " ".join(cleaned.split()).strip(" ,;:-")
+    return cleaned or value
+
 # Retrieval hints only: they never constitute an answer or a medical assertion.
 INTENTS = {
     "adverse_effects": (r"عارض|عوارض|adverse|side.effect", r"significant adverse|adverse reactions?|side effects?|boxed warnings?|warnings|precautions"),

@@ -69,6 +69,46 @@ def _text(value, minimum=1):
     return cleaned
 
 
+def clean_conditions(rows):
+    """Normalize condition labels for retrieval matching.
+
+    Remove diagnostic-evidence qualifiers ("suspected", "possible", ...;
+    uncertainty already lives in ``status``) and drop a strictly more generic
+    condition when a more specific named condition is present
+    ("meningitis" beside "bacterial meningitis"). Order and status are kept;
+    equal-stem distinct rows are never dropped (e.g. numbered conditions).
+    """
+    from . import lexical
+    cleaned = []
+    seen = set()
+    for row in rows or ():
+        if isinstance(row, dict):
+            name = row.get("name", "")
+            clean = lexical.strip_suspicion_qualifiers(name) or name
+            item = {**row, "name": clean}
+            key = (clean.casefold(), row.get("status"))
+        else:
+            clean = lexical.strip_suspicion_qualifiers(row) or row
+            item = clean
+            key = clean.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        words = [word for word in lexical.tokens(clean)
+                 if word not in lexical.STOP_WORDS
+                 and word not in lexical.SUSPICION_QUALIFIERS]
+        stems = frozenset(lexical.title_stem(word) for word in words)
+        cleaned.append((item, stems))
+    kept = []
+    for index, (item, stems) in enumerate(cleaned):
+        if any(stems and stems < other_stems
+               for other_index, (_other, other_stems) in enumerate(cleaned)
+               if other_index != index):
+            continue
+        kept.append(item)
+    return kept
+
+
 def validate(value):
     """Reject malformed/unbounded model metadata before any source query."""
     # regimen_evidence is an internal flag set by for_question (never sent by
@@ -116,6 +156,7 @@ def validate(value):
                     or not isinstance(row.get(state), str) or row[state] not in choices):
                 raise ProviderError("INVALID_SEARCH_TOOL_ARGUMENTS")
             result[field].append({"name": _text(row["name"]), state: row[state]})
+    result["conditions"] = clean_conditions(result["conditions"])
     setting = value.get("care_setting", "general")
     if not isinstance(setting, str) or setting not in SETTINGS:
         raise ProviderError("INVALID_SEARCH_TOOL_ARGUMENTS")

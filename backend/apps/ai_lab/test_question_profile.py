@@ -45,6 +45,20 @@ class ProfileValidationTests(SimpleTestCase):
         self.assertIn("sublingual route", hints)
         self.assertEqual(len(hints), 8)
 
+    def test_suspicion_words_are_removed_and_generic_subset_condition_is_dropped(self):
+        value = profiles.validate({**profile(),
+            "conditions": [
+                {"name": "suspected meningitis", "status": "possible"},
+                {"name": "possible bacterial meningitis", "status": "possible"},
+            ]})
+        self.assertEqual([row["name"] for row in value["conditions"]],
+                         ["bacterial meningitis"])
+        self.assertEqual(value["conditions"][0]["status"], "possible")
+        # Distinct equal-stem rows (numbered conditions) are never collapsed.
+        numbered = profiles.validate({**profile(),
+            "conditions": [{"name": f"condition {n}", "status": "reported"} for n in range(3)]})
+        self.assertEqual(len(numbered["conditions"]), 3)
+
     def test_invalid_metadata_is_rejected_before_retrieval(self):
         examples = [None, [], {}, {**profile(), "kind": []}, {**profile(), "objectives": ["invented"]},
                     {**profile(), "objectives": ["dose", "dose"]}, {**profile(), "sql": "select *"},

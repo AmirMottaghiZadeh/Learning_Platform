@@ -51,6 +51,38 @@ class Phase1RequirementTests(SimpleTestCase):
         )
         self.assertNotIn("dose", missing)
 
+    def test_unnamed_medications_use_documented_evidence_not_an_empty_drug_name(self):
+        value = profiles.validate({
+            "kind": "clinical_scenario", "objectives": ["emergency_care", "treatment"],
+            "focus": "Initial evaluation and treatment for suspected bacterial meningitis",
+            "regimen_requested": True,
+            "conditions": [{"name": "bacterial meningitis", "status": "possible"}],
+            "medications": [], "constraints": [], "findings": [], "care_setting": "emergency",
+        })
+        dose_row = _passage("P1", "For bacterial meningitis, ceftriaxone 2 g IV every 12 hours is recommended.")
+        missing = agent.missing_facets(
+            [dose_row], value, "suspected bacterial meningitis initial treatment",
+            drugs=[], question="دوز درمان مننژیت باکتریایی")
+        self.assertNotIn("dose", missing)
+        no_dose = _passage("P2", "For bacterial meningitis, start treatment with empiric antibiotics immediately.")
+        self.assertIn("dose", agent.missing_facets(
+            [no_dose], value, "suspected bacterial meningitis initial treatment",
+            drugs=[], question="دوز درمان مننژیت باکتریایی"))
+
+    def test_persian_spelled_out_dose_number_counts_as_a_documented_dose(self):
+        dose_row = _passage("P1", "For bacterial meningitis, ceftriaxone is recommended: 2 g IV every 12 hours.")
+        value = profiles.validate({
+            "kind": "disease_question", "objectives": ["treatment", "dose"],
+            "focus": "bacterial meningitis treatment", "regimen_requested": True,
+            "conditions": [{"name": "bacterial meningitis", "status": "reported"}],
+            "medications": [], "constraints": [], "findings": [], "care_setting": "general",
+        })
+        value = {**value, "regimen_evidence": True}
+        audit = agent.dose_answer_audit(
+            "همراه vancomycin، ceftriaxone، دو گرم وریدی هر ۱۲ ساعت توصیه می‌شود.",
+            [dose_row], value, drugs=["ceftriaxone"])
+        self.assertTrue(audit["covered"], audit)
+
     def test_explicit_dose_question_still_requires_dose(self):
         value = profiles.validate({
             "kind": "disease_question", "objectives": ["dose"],

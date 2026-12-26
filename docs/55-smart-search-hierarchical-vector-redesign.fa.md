@@ -2379,3 +2379,34 @@ AI_LAB_SCOPE_FALLBACK_MAX_ROOTS=5
 - زمان کل end-to-end تحت تأثیر تعداد و تأخیر فراخوانی‌های LLM و نوسان FTS/PostgreSQL است (در اجراهای محلی بین ~۲۸ تا ~۳۹ ثانیه نوسان داشت)؛ بنابراین مقایسهٔ سرعت باید بر breakdown عملیات و میکروبنچمارک بالا تکیه کند، نه فقط یک اجرای کامل.
 - فایل‌های ترِیس: `.private/qa-traces/perf_q1_before.json`، `perf_q2_before.json`، `perf_q1_final.json`، `perf_q2_final.json` و پاسخ‌های متنی استخراج‌شده در `perf_answer_q1_before2.md`، `perf_answer_q1_after2.md`، `perf_answer_q2_before2.md`، `perf_answer_q2_after2.md`.
 - تست کامل سه اپ پس از تغییرات: **۶۵۶/۶۵۶ OK**.
+
+
+---
+
+## ۵۴. اصلاح سیستمیک conditionهای مشکوک/احتمالی و اعتبارسنجی دوز فارسی (۲۰۲۶-۱۲-۲۶)
+
+این بخش باگ پاسخ اشتباه به سؤال «در شک به مننژیت باکتریایی، بررسی و درمان اولیه چیست؟» را ریشه‌یابی و با قوانین عمومی (نه مخصوص یک سؤال) رفع می‌کند.
+
+### ۵۴.۱ ریشه‌یابی
+
+- در تحلیل فارسی، «شک به مننژیت» به‌عنوان یک condition جدا (`suspected meningitis`) استخراج می‌شد؛ planner هم `suspected bacterial meningitis` می‌ساخت.
+- `_primary_condition_core` کلمهٔ `suspected` را جزو هستهٔ شرط نگه می‌داشت و `condition_title_matches` برای مقالات مننژیت دنبال کلمهٔ `suspected` در عنوان می‌گشت. هیچ عنوان UpToDate این کلمه را ندارد، پس همهٔ ریشه‌های درست تگ (`1287`, `1290`, `1283`, ...) رد می‌شدند.
+- در fallback، کافی بود عنوان مقاله فقط یک کلمه با condition مشترک داشته باشد؛ بنابراین `Bacterial vaginosis: Initial treatment` (به‌خاطر `bacterial`) یا `Evaluation and management of suspected sepsis...` (به‌خاطر `suspected`) وارد scope می‌شدند. در سرور واژینوز و در ترِیس لوکال سپسیس انتخاب شد؛ هر دو یک ریشه داشتند.
+- علاوه بر این، condition خاص‌تر (`bacterial meningitis`) به‌خاطر اشتراک استم `meningiti` با condition مشکوک در `condition_match_names` حذف می‌شد.
+- پاسخ سرور از **کش نبود**: سؤال‌های دیفالت فقط متن کادر سؤال را پر می‌کنند و کش پاسخ سرور هم فقط پاسخ‌های `answered` را ذخیره می‌کند؛ پاسخ `partial` اصلاً ذخیره‌شدنی نیست. ترِیس تازهٔ لوکال بدون کش همین باگ را بازتولید کرد.
+
+### ۵۴.۲ تغییرات عمومی
+
+1. **`lexical.SUSPICION_QUALIFIERS` و `strip_suspicion_qualifiers`**: واژه‌های شک/احتمال/تأیید (`suspected`, `possible`, `probable`, `likely`, `rule out`, `confirmed`, ... و معادل‌های فارسی «شک به»، «مشکوک به»، «احتمال/احتمالی») از برچسب شرط حذف می‌شوند.
+2. **`question_profile.clean_conditions`**: نام conditionها در `validate`، `persian.analysis_profile` و `persian.normalize_profile` پاک‌سازی می‌شوند و اگر conditionی زیرمجموعهٔ سختِ condition خاص‌تر باشد (مثل `meningitis` در کنار `bacterial meningitis`) حذف می‌شود؛ ردیف‌های با استم مساوی (مثل `condition 0` و `condition 1`) حذف نمی‌شوند. `persian.tag_queries` نیز برچسب‌ها را پاک‌سازی می‌کند.
+3. **`regimens.prepare_condition` و `evidence.CONDITION_QUALIFIERS`**: qualifierهای شک در استم/تطبیق شرط نیز نادیده گرفته می‌شوند؛ مثلاً `condition_matches("suspected bacterial meningitis", "...acute bacterial meningitis...")` درست است.
+4. **`condition_match_names`**: condition دوم اگر استم متمایزکننده‌ای اضافه کند (مثل `bacterial` در `bacterial meningitis`) دیگر به‌دلیل اشتراک استم با condition اول حذف نمی‌شود؛ در عوض واریانت‌های صرفاً شدتی مثل `severe depression` همچنان حذف می‌مانند.
+5. **سخت‌گیری fallback relevance**: برای تطبیق entity با عنوان، علاوه بر اشتراک کلمه، وجود head stem شرط یا پوشش بیش از ۵۰٪ استم‌ها لازم است؛ بنابراین تطابق تنها یک کلمهٔ عمومی مثل `bacterial` مقالهٔ واژینوز را وارد scope نمی‌کند.
+6. **اعتبارسنجی دوز فارسی**: `_FA_DOSE` حالا اعداد حروفی فارسی (یک تا دوازده و «نیم») قبل از واحد (مثلاً «دو گرم») را می‌شناسد؛ تطبیق نام دارو با مرز واژه (`_alias_positions` / `_mentions_alias`) انجام می‌شود تا ویرگول/نگارش فارسی (`ceftriaxone، دو گرم`) نام دارو را از دست ندهد. `missing_facets` هم وقتی هیچ دارویی در profile نام‌گذاری نشده، دیگر نام داروی خالی (`""`) را بررسی نمی‌کند و وجود دوز مستند در شواهد را ملاک می‌گیرد.
+
+### ۵۴.۳ نتیجه و تست
+
+- ترِیس قبل از اصلاح (`meningitis_q1_current.json`): `partial`، ۴ آیتم، scope سپسیس/واژینوز.
+- ترِیس بعد از اصلاح (`meningitis_q1_fixed2.json`): **`answered`**، ۱۵ آیتم، ریشه‌های scope همگی مقالات `bacterial meningitis` (مثل `Initial therapy and prognosis of community-acquired bacterial meningitis in adults` و `Clinical features and diagnosis of acute bacterial meningitis in adults`) و پاسخ شامل بررسی اولیه (کشت خون/LP/CT)، رژیم تجربی vancomycin + ceftriaxone یا cefotaxime با دوزها، دگزامتازون و ملاحظات حساسیت دارویی است.
+- تست‌های جدید: حذف qualifier شک از analysis/normalize/condition matching، دورزدن واژینوز/سپسیس در `_choose_roots`، الگوهای `rule out`/`probable`/`suspected` دیگر، عدد حروفی فارسی در دوز، و `missing_facets` با medication خالی.
+- تست کامل سه اپ: **۶۶۴/۶۶۴ OK**.

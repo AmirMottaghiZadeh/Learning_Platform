@@ -428,6 +428,30 @@ def dose_line(text):
                 and not regimens.CONCENTRATION.search(text))
 
 
+@lru_cache(maxsize=512)
+def _alias_regex(aliases):
+    return re.compile(
+        r"(?<!\w)(?:" + "|".join(re.escape(alias) for alias in aliases) + r")(?!\w)")
+
+
+def _alias_positions(text, aliases):
+    """Positions of whole drug aliases in normalized text, ignoring punctuation.
+
+    Persian commas/parentheses and dashes stick to Latin drug names; a padded
+    space check missed e.g. "ceftriaxone، دو گرم" in a Persian sentence. Word
+    boundaries keep a short alias from matching inside another word.
+    """
+    normalized = normalize(text or "")
+    ordered = tuple(sorted({alias for alias in aliases if alias}))
+    if not ordered:
+        return []
+    return [match.start() for match in _alias_regex(ordered).finditer(normalized)]
+
+
+def _mentions_alias(text, aliases):
+    return bool(_alias_positions(text, aliases))
+
+
 def missing_facets(passages, profile, query="", *, drugs=(), audience="general", regimen_roles=None, question=""):
     """Retrieval hints only. Presence is never clinical verification or sufficient=true."""
     text = " ".join(p.text + " " + p.section for p in passages)
@@ -449,20 +473,28 @@ def missing_facets(passages, profile, query="", *, drugs=(), audience="general",
             p.title, p.section, *p.heading_path, p.text, *(label["quote"] for label in p.context)))) for p in passages):
         missing.extend(sorted(population))
     if profile["regimen_requested"] and question_profile.dose_required(profile, question=question, query=query):
-        names = drugs or profile.get("medications", ())
+        names = list(drugs or profile.get("medications", ()) or ())
         if regimen_roles is None:
             regimen_roles = regimens.regimen_roles(passages, names, profile, query, audience)
-        covered = set().union(*regimen_roles.values())
+        covered = set().union(*regimen_roles.values()) if regimen_roles else set()
         if question_profile.broad_general_therapy(question, profile):
             if names and not any(retrieval_evidence.DOSE_NUMBER.search(p.text or "") for p in passages):
                 missing.append("dose")
-        elif any((normalize(name), "amount") not in covered for name in (names or [""])):
+        elif names:
+            if any((normalize(name), "amount") not in covered for name in names):
+                missing.append("dose")
+        elif (not any(part == "amount" for parts in regimen_roles.values() for _drug, part in parts)
+              and not any(dose_line(p.text or "") for p in passages)):
+            # No medication was named by the planner or the caller. Do not
+            # test a synthetic empty drug name; require any documented dose
+            # row in the evidence instead.
             missing.append("dose")
     return list(dict.fromkeys(missing))
 
 
 _FA_DOSE = re.compile(
-    r"[0-9۰-۹]+(?:[.,][0-9۰-۹]+)?[\s\u200c]*(?:میلی[\s\u200c]*گرم|میکرو[\s\u200c]*گرم|گرم|"
+    r"(?:[0-9۰-۹]+(?:[.,][0-9۰-۹]+)?|یک|دو|سه|چهار|پنج|شش|هفت|هشت|نه|ده|یازده|دوازده|نیم)"
+    r"[\s\u200c]*(?:میلی[\s\u200c]*گرم|میکرو[\s\u200c]*گرم|گرم|"
     r"میلی[\s\u200c]*لیتر|واحد|درصد)",
     re.I)
 
@@ -496,8 +528,7 @@ def dose_answer_audit(answer_text, passages, profile, *, drugs=(), roles=None):
             text = passage.text or ""
             if not dose_line(text):
                 continue
-            padded = " " + normalize(text) + " "
-            if any(" " + alias + " " in padded for alias in aliases):
+            if _mentions_alias(text, aliases):
                 found = True
                 break
         if found:
@@ -511,9 +542,8 @@ def dose_answer_audit(answer_text, passages, profile, *, drugs=(), roles=None):
         aliases = regimens.drug_aliases(drug)
         covered = False
         for sentence in sentences:
-            padded = " " + normalize(sentence) + " "
             if ((retrieval_evidence.DOSE_NUMBER.search(sentence) or _FA_DOSE.search(sentence))
-                    and any(" " + alias + " " in padded for alias in aliases)):
+                    and _mentions_alias(sentence, aliases)):
                 covered = True
                 break
         if not covered:
@@ -562,26 +592,15 @@ def recommended_drugs(passages, drug_names, limit=2):
                 continue
             if regimens.EXCLUDED.search(sentence):
                 continue
-            padded = " " + normalize(sentence) + " "
             for name in names:
+                indexes = _alias_positions(sentence, regimens.drug_aliases(name))
                 if name in scores and scores[name][0] >= 0:
-                    indexes = [
-                        padded.find(" " + alias + " ")
-                        for alias in regimens.drug_aliases(name)
-                    ]
-                    indexes = [index for index in indexes if index >= 0]
                     if indexes:
                         count, first_order, first_index = scores[name]
                         scores[name] = (count + 1, first_order,
                                         min(first_index, min(indexes)))
-                else:
-                    indexes = [
-                        padded.find(" " + alias + " ")
-                        for alias in regimens.drug_aliases(name)
-                    ]
-                    indexes = [index for index in indexes if index >= 0]
-                    if indexes:
-                        scores[name] = (1, order, min(indexes))
+                elif indexes:
+                    scores[name] = (1, order, min(indexes))
     # Most frequently recommended first, then earliest recommendation passage
     # and earliest mention inside that passage.
     ranked = sorted(scores, key=lambda name: (-scores[name][0], scores[name][1], scores[name][2], name))
@@ -658,9 +677,7 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
                     candidates = [
                         passage for passage in foreground_passages
                         if dose_line(passage.text or "")
-                        and any(" " + alias + " " in " " + normalize(
-                            f"{passage.title or ''} {passage.text or ''}") + " "
-                            for alias in aliases)
+                        and _mentions_alias(f"{passage.title or ''} {passage.text or ''}", aliases)
                     ]
                 # Prefer the drug's own concise monograph dose row over a
                 # giant multi-drug table, then dose line and cosine similarity.
@@ -890,8 +907,7 @@ def _rerank_pinned_ids(ordered, roles, regimen_drugs, requirements):
         for passage in ordered:
             if not dose_line(passage.text or ""):
                 continue
-            padded = " " + normalize(passage.text or "") + " "
-            if any(" " + alias + " " in padded for alias in aliases):
+            if _mentions_alias(passage.text or "", aliases):
                 add(passage)
                 break
     needed = set(requirements or ())
