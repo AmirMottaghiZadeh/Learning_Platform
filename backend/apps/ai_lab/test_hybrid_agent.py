@@ -74,9 +74,10 @@ class HybridAgentTests(SimpleTestCase):
                           return_value=["major depressive disorder treatment", "severe depression treatment"]), \
                 patch.object(agent, "stream_chat", side_effect=[(m, {}) for m in messages]):
             agent.answer_hybrid("دارودرمانی افسردگی اساسی شدید", [], None, retriever=r)
-        self.assertEqual(
-            r.search.call_args.kwargs["tag_queries"],
-            ["major depressive disorder treatment", "severe depression treatment"])
+        sent = r.search.call_args.kwargs["tag_queries"]
+        self.assertEqual(sent[:2], ["major depressive disorder treatment", "severe depression treatment"])
+        self.assertIn("major depressive disorder", sent)
+        self.assertLessEqual(len(sent), 8)
 
     def test_tag_queries_shape_is_validated_by_the_search_tool(self):
         call = {"function": {"name": "search_references", "arguments": json.dumps({

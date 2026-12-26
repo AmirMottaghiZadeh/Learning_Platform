@@ -138,7 +138,7 @@ class SearchContext:
 
 CONTEXT_SYNONYMS = {
     "pregnancy": ("pregnancy", "pregnant", "pregestational", "gestational", "antenatal", "obstetric",
-                  "maternal", "preconception", "conception"),
+                  "maternal", "preconception", "conception", "preeclampsia", "eclampsia"),
     "renal": ("renal", "kidney", "nephro", "dialysis"),
     "pediatric": ("pediatric", "paediatric", "children", "child", "infant", "neonate", "adolescent"),
     "lactation": ("lactation", "breastfeeding", "nursing"),

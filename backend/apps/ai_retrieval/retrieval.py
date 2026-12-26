@@ -225,6 +225,78 @@ def inherit_subtree_scores(passages, subtree_ids, passage_vector_scores, *, arti
     return passage_vector_scores
 
 
+# Qualifiers that describe a narrower/conflicting subtype or treatment line
+# than the condition the profile asks about. A tag-ranked title may not pull
+# one of these branches into the scope unless the profile/question names it.
+_TAG_CONFLICT_QUALIFIERS = frozenset({
+    "pulmonary", "portal", "intracranial", "ocular", "secondary", "resistant",
+    "refractory", "psychotic", "bipolar", "seasonal", "nocturnal", "postpartum",
+    "antenatal", "prenatal", "gestational", "maternal", "palliative",
+})
+_CONTEXT_IMPLIED_QUALIFIERS = {
+    "postpartum": frozenset({"pregnancy", "postpartum"}),
+    "antenatal": frozenset({"pregnancy"}),
+    "prenatal": frozenset({"pregnancy"}),
+    "gestational": frozenset({"pregnancy"}),
+    "maternal": frozenset({"pregnancy"}),
+}
+
+
+_NON_DRUG_TITLE = re.compile(
+    r"\b(?:epidemiology|etiology|pathogenesis|mindfulness|behavioral activation|"
+    r"cognitive[- ]behavioral|psychotherapy|diagnosis|clinical features)\b", re.I)
+_DRUG_TITLE = re.compile(
+    r"\b(?:drug|medication|antidepressant|pharmacolog|pharmacotherap|dosing|dose|prescription)\b", re.I)
+
+
+def _title_conflicts_with_profile(title, profile_text, context_canon=()):
+    lower = str(title or "").lower()
+    if re.search(r"\b(?:guideline links|practice guidelines?|society guidelines?)\b", lower):
+        return True
+    for qualifier in _TAG_CONFLICT_QUALIFIERS:
+        if not re.search(rf"(?<![a-z]){re.escape(qualifier)}(?![a-z])", lower):
+            continue
+        if qualifier in profile_text:
+            continue
+        implied = _CONTEXT_IMPLIED_QUALIFIERS.get(qualifier, frozenset())
+        if context_canon and implied & set(context_canon):
+            continue
+        return True
+    return False
+
+
+def _profile_text(profile, query=""):
+    parts = [str(query or "")]
+    if isinstance(profile, dict):
+        parts.extend(str(row.get("name", "") if isinstance(row, dict) else row)
+                     for row in (profile.get("conditions") or ()))
+        parts.extend(str(item) for item in (profile.get("constraints") or ()))
+        parts.extend(str(item) for item in (profile.get("medications") or ()))
+        parts.extend(str(row.get("name", "")) for row in (profile.get("findings") or ())
+                     if isinstance(row, dict))
+        if isinstance(profile.get("focus"), str):
+            parts.append(profile["focus"])
+    return " ".join(parts).lower()
+
+
+def _primary_condition_core(profile):
+    """Stem group of the primary condition with context words removed."""
+    for row in (profile or {}).get("conditions", ()):
+        if isinstance(row, dict) and row.get("status") == "excluded":
+            continue
+        name = row.get("name", "") if isinstance(row, dict) else str(row)
+        stems = []
+        for word in lexical.tokens(name):
+            if word in lexical.STOP_WORDS or word in evidence.CONDITION_QUALIFIERS or word.isdigit():
+                continue
+            if lexical.context_categories(word):
+                continue
+            stems.append(_title_stem(word))
+        if stems:
+            return frozenset(stems)
+    return frozenset()
+
+
 class HybridRetriever:
     def __init__(self, request, *, generation=None, check_cancelled=lambda:None):
         self.request, self.consumed = request, set()
@@ -305,6 +377,55 @@ class HybridRetriever:
                                              and not word.isdigit())
                                    for row in (profile or {}).get("conditions", ())]
         context_condition_stems = [group for group in context_condition_stems if group]
+        profile_text = _profile_text(profile, query)
+        primary_core = _primary_condition_core(profile)
+        conditions_active = [
+            str(row.get("name", "") if isinstance(row, dict) else row).strip()
+            for row in (profile or {}).get("conditions", ())
+            if not (isinstance(row, dict) and row.get("status") == "excluded")
+            and str(row.get("name", "") if isinstance(row, dict) else row).strip()
+        ]
+        # A secondary severity/population variant of the same condition (e.g.
+        # 'severe depression' beside 'major depressive disorder') must not widen
+        # the condition gate; only genuinely distinct co-conditions may match.
+        condition_context = set()
+        for word in lexical.tokens(conditions_active[0] if conditions_active else ""):
+            condition_context |= set(lexical.context_categories(word))
+        condition_match_names = conditions_active[:1]
+        for name in conditions_active[1:]:
+            stems = frozenset(_title_stem(word) for word in lexical.tokens(name)
+                              if word not in lexical.STOP_WORDS and not lexical.context_categories(word))
+            if stems and not (stems & primary_core):
+                condition_match_names.append(name)
+        tag_relevance_cache = {}
+
+        def condition_title_matches(article):
+            if article.source_id in tag_relevance_cache:
+                return tag_relevance_cache[article.source_id]
+            title = article.title or ""
+            if _title_conflicts_with_profile(title, profile_text, context_canon):
+                relevant = False
+            elif (intent in {"drug_therapy", "dose", "renal_dose"}
+                  and _NON_DRUG_TITLE.search(title) and not _DRUG_TITLE.search(title)):
+                relevant = False
+            elif condition_context and not (condition_context <= lexical.context_words(title)):
+                relevant = False
+            elif primary_core:
+                title_stems = {_title_stem(token) for token in lexical.tokens(title)}
+                overlap = len(primary_core & title_stems) / len(primary_core)
+                relevant = overlap >= 1.0 or any(
+                    regimens.condition_matches(condition, title) for condition in condition_match_names)
+            else:
+                relevant = True
+            tag_relevance_cache[article.source_id] = relevant
+            return relevant
+
+        def tag_root_relevant(article):
+            if not condition_title_matches(article):
+                return False
+            if context_canon and not (context_canon <= lexical.context_words(article.title)):
+                return False
+            return True
 
         def rank(article):
             words = set(lexical.tokens(article.title))
@@ -326,13 +447,17 @@ class HybridRetriever:
             # and actual title-term overlap outrank the generic title-fit score:
             # otherwise a broad "Hypertension in adults" chapter outranks the
             # acute-stroke article that matches the stated setting and terms.
+            tag_position = tag_order.get(article.source_id)
+            tag_bad = 1 if (tag_position is not None and not tag_root_relevant(article)) else 0
             return (lookup_kind == "drug" and not drug, lookup_kind == "drug" and not exact_drug,
                 audience == "pediatric" and not pediatric,
                 (audience == "adult" or (lookup_kind == "drug" and audience == "general")) and pediatric,
                 # search.db tag order is the primary topic-discovery ranking;
-                # title heuristics below only order articles without a tag rank.
-                article.source_id not in tag_order,
-                tag_order.get(article.source_id, 10 ** 6),
+                # a tag row that fails condition/context relevance is demoted
+                # behind relevant title-catalog rows instead of polluting scope.
+                tag_bad,
+                tag_position is None,
+                tag_position if tag_position is not None else 10 ** 6,
                 not context_match,
                 not primary_match,
                 hierarchy.unwanted_title_penalty(article.title, query, profile, intent=intent),
@@ -377,9 +502,12 @@ class HybridRetriever:
                 if article.source_id in preferred:
                     return True
                 if tag_order and article.source_id in tag_order:
-                    return True
+                    return tag_root_relevant(article)
                 if any(article.source_id in group for group in groups):
                     return True
+                if lookup_kind == "topic" and (primary_core or context_canon):
+                    if not condition_title_matches(article):
+                        return False
                 words = set(lexical.tokens(article.title))
                 if any(len(words & entity) / len(entity) > 0 for entity in entities):
                     return True
@@ -444,6 +572,8 @@ class HybridRetriever:
                                article.title, re.I)),
                 key=rank)
             for article in context_rows:
+                if tag_order and article.source_id not in tag_order:
+                    continue
                 take(article)
         # The primary condition's article is the main source; a comorbid
         # modifier condition (hyperlipidemia in a pregnant diabetic patient)
@@ -455,6 +585,8 @@ class HybridRetriever:
                         for group in primary_stems)),
                 key=rank)
             for article in primary_rows[:max(1, limit // 2)]:
+                if tag_order and article.source_id not in tag_order:
+                    continue
                 take(article)
         if len(groups) > 1:
             # Each named condition keeps more than one root when the scope has
@@ -958,13 +1090,17 @@ class HybridRetriever:
                     for row in profile.get("conditions", ())
                     if not (isinstance(row, dict) and row.get("status") == "excluded")
                 ]
+                profile_text = _profile_text(profile, query)
                 extra = [
                     source_id for source_id, title in title_condition_candidates(
                         self.generation.source_generation, conditions=conditions_raw, limit=None)
                     if context_canon <= lexical.context_words(title)
+                    and not _title_conflicts_with_profile(title, profile_text, context_canon)
                 ][:30]
                 if extra:
-                    catalog = list(dict.fromkeys([*extra, *catalog]))
+                    # Tag-ranked roots keep the primary order; context-title
+                    # fill follows them instead of displacing the tag scope.
+                    catalog = list(dict.fromkeys([*catalog, *extra])) if tag_ids else list(dict.fromkeys([*extra, *catalog]))
         # No exact alias is still a fallback scope, even when the global
         # shortlist finds the article: the rebind rule keys off this flag.
         fallback = not catalog and settings.AI_LAB_INITIAL_SEARCH_FALLBACK
@@ -974,9 +1110,14 @@ class HybridRetriever:
             preferred_roots = (*update_ids, *preferred, *named_monographs)
         else:
             preferred_roots = (*update_ids, *preferred, *named_monographs)
+        root_limit = settings.AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES
+        if tag_ids:
+            # One tag scope is a bounded set of curated roots, not all 16
+            # aliases: keep top entries and reject low-rank noise.
+            root_limit = min(root_limit, max(4, settings.AI_LAB_SOURCE_CONTEXT_START_ARTICLES * 3))
         roots = self._choose_roots(identifiers, query, audience, lookup_kind, intent, profile,
                                    groups=getattr(self, "_catalog_groups", ()),
-                                   limit=settings.AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES,
+                                   limit=root_limit,
                                    preferred=preferred_roots, tag_order=tag_order)
         if fallback and not roots:
             # Cheap title metadata first. Never OR/rank the complete paragraph corpus.

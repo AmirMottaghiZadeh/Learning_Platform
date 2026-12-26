@@ -296,6 +296,11 @@ class NestedTagQueryTests(SimpleTestCase):
             ("elevated blood pressure treatment", "10", 50), ("hypertension in pregnancy", "11", 3000),
             ("hypertension treatment", "12", 400), ("elevated blood pressure", "13", 700),
             ("elevated blood pressure pregnancy", "14", 70),
+            ("psychotic depression treatment", "15", 60),
+            ("treatment-resistant severe depression treatment", "16", 60),
+            ("severe hypertension in pregnancy treatment", "17", 60),
+            ("chronic hypertension in pregnancy treatment", "18", 60),
+            ("gestational hypertension treatment", "19", 60),
         ]
         topics = {identifier: ["1725", "118269", "14685", ""] for _, identifier, _ in queries}
         self.lexicon = search_concepts.ConceptLexicon.from_catalog(
@@ -355,6 +360,26 @@ class NestedTagQueryTests(SimpleTestCase):
         self.assertTrue(queries)
         self.assertEqual(queries[0], "hypertension in pregnancy treatment")
         self.assertTrue(all("in pregnancy in pregnancy" not in query for query in queries))
+
+    def test_unrequested_qualifiers_are_dropped_from_llm_tag_queries(self):
+        q1 = "دارودرمانی افسردگی اساسی شدید"
+        a1 = persian.analyze(q1)
+        p1 = persian.analysis_profile(a1)
+        self.assertEqual(
+            persian.normalize_tag_queries([
+                "major depressive disorder", "severe major depressive disorder",
+                "psychotic depression treatment", "treatment-resistant severe depression treatment",
+            ], question=q1, analysis=a1, profile=p1),
+            ["major depressive disorder", "severe major depressive disorder"])
+        q2 = "درمان فشار خون بالا در بارداری"
+        a2 = persian.analyze(q2)
+        p2 = persian.analysis_profile(a2)
+        self.assertEqual(
+            persian.normalize_tag_queries([
+                "hypertension in pregnancy", "severe hypertension in pregnancy treatment",
+                "gestational hypertension treatment", "chronic hypertension in pregnancy treatment",
+            ], question=q2, analysis=a2, profile=p2),
+            ["hypertension in pregnancy", "gestational hypertension treatment"])
 
     def test_llm_tags_are_validated_against_catalog_aliases(self):
         self.assertEqual(

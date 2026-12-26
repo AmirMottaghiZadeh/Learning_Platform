@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.core.management import call_command
-from django.test import TestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.db import connections
 from django.test.utils import CaptureQueriesContext
 from apps.core.exceptions import PlatformAPIError
@@ -723,3 +723,21 @@ class HybridRetrievalTests(TestCase):
         self.assertTrue(passages)
         self.assertFalse(audit["drug_fact_completion"]["enabled"])
         self.assertFalse(audit["section_expansion"]["enabled"])
+
+
+class TagRootRelevanceTests(SimpleTestCase):
+    def test_unrequested_subtype_and_guideline_titles_are_rejected(self):
+        from .retrieval import _primary_condition_core, _profile_text, _title_conflicts_with_profile
+        profile = {"conditions": [{"name": "hypertension in pregnancy", "status": "reported"}],
+                   "constraints": ["pregnancy"], "focus": "Hypertension treatment during pregnancy"}
+        text = _profile_text(profile, "treatment of hypertension in pregnancy")
+        context = {"pregnancy"}
+        self.assertEqual(_primary_condition_core(profile), frozenset({"hypertens"}))
+        self.assertTrue(_title_conflicts_with_profile(
+            "Pulmonary hypertension with congenital heart disease: Pregnancy and contraception", text, context))
+        self.assertTrue(_title_conflicts_with_profile(
+            "Society guideline links: Hypertensive disorders of pregnancy", text, context))
+        self.assertFalse(_title_conflicts_with_profile(
+            "Treatment of hypertension in pregnant and postpartum patients", text, context))
+        self.assertFalse(_title_conflicts_with_profile(
+            "Chronic hypertension in pregnancy: Prenatal and postpartum care", text, context))

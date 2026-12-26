@@ -1159,9 +1159,12 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                     if set(profile["objectives"]) & {"emergency_care","diagnosis","differential"}:
                         arguments["lookup_kind"] = "topic"
             if planner_tags:
-                normalized_tags = persian.normalize_tag_queries(planner_tags)
+                normalized_tags = persian.normalize_tag_queries(
+                    planner_tags, question=original, analysis=analysis, profile=profile)
                 if normalized_tags:
-                    tag_queries = normalized_tags
+                    deterministic_tags = persian.tag_queries(analysis, original, profile)
+                    tag_queries = list(dict.fromkeys([
+                        *normalized_tags, *deterministic_tags]))[:8]
                 elif not queries:
                     tag_queries = persian.tag_queries(analysis, original, profile) or tag_queries
             elif not queries:

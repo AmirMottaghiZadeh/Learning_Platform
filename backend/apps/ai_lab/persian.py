@@ -493,17 +493,68 @@ def _tag_variants(label):
     return list(dict.fromkeys(var for var in variants if var))
 
 
-def normalize_tag_queries(values, *, limit=8):
+_TAG_QUALIFIER_GUARD = frozenset({
+    "severe", "mild", "moderate", "acute", "chronic", "psychotic", "psychosis",
+    "resistant", "refractory", "postpartum", "antenatal", "prenatal", "pregnancy",
+    "pregnant", "lactation", "breastfeeding", "pediatric", "paediatric", "children",
+    "child", "infant", "adolescent", "geriatric", "elderly", "bipolar", "seasonal",
+})
+
+
+def _tag_allowed_tokens(question="", analysis=None, profile=None):
+    """English vocabulary from the original question and validated profile.
+
+    Used to reject a model-proposed tag that invents an unrequested branch
+    (for example 'treatment-resistant' or 'psychotic' in a general severe
+    depression question)."""
+    parts = []
+    if question:
+        parts.append(str(question))
+        parts.append(english_phrase(question) or "")
+    if isinstance(analysis, dict):
+        for row in analysis.get("subjects") or ():
+            if isinstance(row, dict) and row.get("en"):
+                parts.append(str(row["en"]))
+        for key in ("contexts", "population", "english_terms"):
+            for item in analysis.get(key) or ():
+                if isinstance(item, str):
+                    parts.append(item)
+        if analysis.get("query"):
+            parts.append(str(analysis["query"]))
+    if isinstance(profile, dict):
+        for row in profile.get("conditions") or ():
+            name = row.get("name") if isinstance(row, dict) else row
+            if isinstance(name, str):
+                parts.append(name)
+        for item in profile.get("medications") or ():
+            if isinstance(item, str):
+                parts.append(item)
+        for item in profile.get("constraints") or ():
+            if isinstance(item, str):
+                parts.append(item)
+        if isinstance(profile.get("focus"), str):
+            parts.append(profile["focus"])
+        for row in profile.get("findings") or ():
+            if isinstance(row, dict) and row.get("name"):
+                parts.append(str(row["name"]))
+    return set(search_concepts.normalize(" ".join(parts)).split())
+
+
+def normalize_tag_queries(values, *, limit=8, question="", analysis=None, profile=None):
     """Validate model-proposed tag queries against the live search catalog.
 
     Only phrases that resolve to a real search.db alias (exactly or as the
     longest alias inside the phrase) survive; modifiers are never stripped.
+    When the original question/analysis/profile is supplied, a tag may not
+    invent an unrequested severity, subtype, population or treatment line
+    (e.g. treatment-resistant or psychotic in a general severe MD question).
     """
     if not isinstance(values, (list, tuple)):
         return []
     lex = lexicon()
     if lex is None:
         return []
+    allowed = _tag_allowed_tokens(question, analysis, profile) if (question or analysis or profile) else None
     result = []
     for raw in values:
         if not isinstance(raw, str):
@@ -516,6 +567,10 @@ def normalize_tag_queries(values, *, limit=8):
         normalized = search_concepts.normalize(text)
         if not normalized or not _contains_catalog_alias(lex, normalized):
             continue
+        if allowed is not None:
+            gated = set(normalized.split()) & _TAG_QUALIFIER_GUARD
+            if gated and not gated <= allowed:
+                continue
         if normalized not in result:
             result.append(normalized)
         if len(result) >= limit:
