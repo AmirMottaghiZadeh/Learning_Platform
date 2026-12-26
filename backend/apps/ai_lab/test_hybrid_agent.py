@@ -63,6 +63,25 @@ class HybridAgentTests(SimpleTestCase):
         self.assertEqual(result["parts"][0]["intent"],"drug_therapy")
         self.assertEqual(len(result["parts"][0]["items"]),2)
 
+    def test_ordered_evidence_guarantees_a_dose_line_for_the_recommended_drug(self):
+        from apps.ai_lab.test_question_profile import profile
+        recommendation = replace(
+            reference(1, "We suggest venlafaxine as the preferred SNRI for this patient."),
+            title="Major depressive disorder in adults: Initial treatment with antidepressants",
+            heading_path=("Patients with severe major depression",), section="Patients with severe major depression")
+        dose = replace(
+            reference(2, "Major depressive disorder (unipolar): Initial: 37.5 to 75 mg once daily."),
+            title="Venlafaxine: Drug information", heading_path=("Dosing: Adult",), section="Dosing: Adult")
+        ordered = agent.ordered_evidence(
+            [recommendation, dose], "severe major depressive disorder treatment",
+            ["treatment_selection", "drug_regimen"], question="درمان افسردگی اساسی",
+            question_profile=profile(kind="disease_question", objectives=["drug_therapy"],
+                                     regimen_requested=True),
+            intent="drug_therapy", regimen_roles=None,
+            vector_scores={recommendation.id: 0.9, dose.id: 0.2},
+            regimen_drugs=["venlafaxine"])
+        self.assertIn(dose.id, [p.id for p in ordered[:2]])
+
     def test_validated_planner_tag_queries_reach_the_retriever(self):
         r = self.retriever([[reference(1)]])
         messages = [

@@ -633,26 +633,45 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
         used_ids = set()
         regimen_req = bool(question_profile and (
             lexical.regimen_evidence(question_profile) or question_profile.get("medications")))
-        if regimen_req and regimen_roles:
+        if regimen_req:
             dose_cap = max(1, int(getattr(settings, "AI_LAB_SOURCE_CONTEXT_DOSE_DRUGS", 10) or 10))
+            foreground_passages = [passage for _idx, passage in foreground]
             by_drug = {}
-            for _idx, passage in foreground:
-                for drug, part in (regimen_roles.get(passage.id) or ()):
+            for passage in foreground_passages:
+                for drug, part in ((regimen_roles or {}).get(passage.id) or ()):
                     if part == "amount":
                         by_drug.setdefault(drug, []).append(passage)
+            drug_names = list(dict.fromkeys([*(regimen_drugs or ()), *by_drug.keys()]))
             ordered_drugs = recommended_drugs(
-                [passage for _idx, passage in foreground],
-                list(dict.fromkeys([*(regimen_drugs or ()), *by_drug.keys()])),
-            )
-            ordered_drugs = [
-                drug for drug in ordered_drugs if drug in by_drug
-            ]
-            ordered_drugs += [drug for drug in by_drug if drug not in ordered_drugs]
+                foreground_passages, drug_names, limit=min(4, dose_cap))
+            ordered_drugs = [drug for drug in ordered_drugs if drug in by_drug] or ordered_drugs
+            ordered_drugs += [drug for drug in drug_names if drug not in ordered_drugs]
             for drug in ordered_drugs[:dose_cap]:
-                # Best dose_line rows first, then highest cosine similarity.
+                candidates = list(by_drug.get(drug) or ())
+                if not candidates:
+                    # Role extraction can miss a monograph row even when the
+                    # selected block is correct; keep the dose line that names
+                    # a recommended drug rather than dropping it behind the
+                    # token ceiling.
+                    aliases = regimens.drug_aliases(drug)
+                    candidates = [
+                        passage for passage in foreground_passages
+                        if dose_line(passage.text or "")
+                        and any(" " + alias + " " in " " + normalize(
+                            f"{passage.title or ''} {passage.text or ''}") + " "
+                            for alias in aliases)
+                    ]
+                # Prefer the drug's own concise monograph dose row over a
+                # giant multi-drug table, then dose line and cosine similarity.
                 candidates_for_drug = sorted(
-                    by_drug[drug],
-                    key=lambda p: (not dose_line(p.text or ""), -float(vector_scores.get(p.id, 0.0) or 0.0)),
+                    candidates,
+                    key=lambda p: (
+                        "drug information" not in (p.title or "").lower(),
+                        bool(getattr(p, "media", ())),
+                        not dose_line(p.text or ""),
+                        len(p.text or ""),
+                        -float(vector_scores.get(p.id, 0.0) or 0.0),
+                    ),
                 )
                 for p in candidates_for_drug[:2]:
                     if p.id not in used_ids:
@@ -678,7 +697,11 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
             ]
             if not matched:
                 continue
-            matched.sort(key=lambda p: -float(vector_scores.get(p.id, 0.0) or 0.0))
+            matched.sort(key=lambda p: (
+                bool(getattr(p, "media", ())),
+                not dose_line(p.text or ""),
+                -float(vector_scores.get(p.id, 0.0) or 0.0),
+            ))
             for p in matched[:2 if name == "treatment_selection" else 1]:
                 if p.id not in used_ids:
                     guaranteed.append(p)
@@ -825,7 +848,7 @@ def _rerank_pinned_ids(ordered, roles, regimen_drugs, requirements):
             seen.add(passage.id)
             pinned.append(passage.id)
 
-    top_drugs = recommended_drugs(ordered, regimen_drugs, limit=2)
+    top_drugs = recommended_drugs(ordered, regimen_drugs, limit=4)
     if not top_drugs:
         # No recommendation sentence was found in the evidence; keep the old
         # bounded fallback order instead of hiding the dose rows entirely.
@@ -1292,10 +1315,13 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                     if originals.get("status") == "answered":
                         break
                 vector_scores = audit.get("vector_scores") or {}
-                regimen_drugs = list(dict.fromkeys(
-                    (audit.get("source_context") or {}).get("regimen_drugs", ())
-                    or (profile or {}).get("medications", ())
-                ))
+                completed = audit.get("drug_fact_completion") or {}
+                regimen_drugs = list(dict.fromkeys([
+                    *((audit.get("source_context") or {}).get("regimen_drugs", ())
+                      or (profile or {}).get("medications", ())),
+                    *(completed.get("drugs") or ()),
+                    *(completed.get("covered") or ()),
+                ]))
                 roles = (
                     regimens.regimen_roles(passages, regimen_drugs, profile, query, audience)
                     if profile and (lexical.regimen_evidence(profile) or profile.get("medications")) else {}

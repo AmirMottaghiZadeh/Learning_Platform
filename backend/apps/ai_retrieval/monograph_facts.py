@@ -17,7 +17,9 @@ ROUTE_LABEL = re.compile(
     r"^(?:oral|intravenous|intramuscular|subcutaneous|topical|rectal|intranasal|parenteral|"
     r"intermittent|continuous|initial|maintenance|maximum|loading|bolus|infusion|note|dosage|dose|"
     r"titration|conversion|transition|patients?|prior|during|after|before|when|if|those|children|"
-    r"adolescents|adults|infants|neonates|alternative|immediate.release|extended.release)\b", re.I)
+    r"adolescents|adults|infants|neonates|alternative|immediate.release|extended.release|"
+    r"er|ir|sr|xl|dr|tablets?|capsules?|solutions?|suspensions?|injections?|patch|gel|cream|ointment|spray)\b",
+    re.I)
 
 
 def stem_terms(text):
@@ -28,9 +30,29 @@ def entity_terms(title):
     return stem_terms(title) - {lexical.title_stem(word) for word in GENERIC_TITLE}
 
 
-def is_indication_label(text):
+def indication_label(text):
+    """Return the indication label of a row, including combined label+note rows.
+
+    UpToDate sometimes writes the label and its first route/note in one row:
+    "Major depressive disorder (unipolar): Oral: Note: ...". Treating that
+    whole row as an ordinary body row hides the indication boundary and makes
+    the first block of the section (often GAD or another indication) supply
+    every dose. Return the short indication part in that case.
+    """
     value = (text or "").strip()
-    return bool(value.endswith(":") and len(value) <= 220 and not ROUTE_LABEL.search(value))
+    if value.endswith(":") and len(value) <= 220 and not ROUTE_LABEL.search(value):
+        return value
+    head, separator, rest = value.partition(":")
+    head, rest = head.strip(), rest.strip()
+    if (separator and head and len(head) <= 120 and not ROUTE_LABEL.search(head)
+            and (ROUTE_LABEL.search(rest) or rest.lower().startswith((
+                "note", "usual", "initial", "for ", "patients", "when", "if ", "dose", "dosing")))):
+        return head + ":"
+    return ""
+
+
+def is_indication_label(text):
+    return bool(indication_label(text))
 
 
 def split_blocks(rows):
@@ -57,7 +79,8 @@ def split_blocks(rows):
 
 def _block_score(block, context, entities):
     label_rows = block["labels"] or block["rows"][:2]
-    label_terms = stem_terms(" ".join(row.text or "" for row in label_rows))
+    label_terms = stem_terms(" ".join(
+        indication_label(row.text) or (row.text or "") for row in label_rows))
     if not label_terms:
         return 0.0
     overlap = len(label_terms & context)
@@ -97,7 +120,8 @@ def select_rows(rows, *, context="", title="", limit=6):
     score, block = ranked[0]
     if score <= 0:
         return [], {"score": 0.0}
-    label = (block["labels"][0].text if block["labels"] else (block["rows"][0].text or ""))
+    label = (indication_label(block["labels"][0].text) if block["labels"]
+             else (indication_label(block["rows"][0].text) or block["rows"][0].text or ""))
     # Heading/label rows are attached to the dose rows as preceding context by
     # the passage builder; only content rows consume the paragraph budget.
     content = [row for row in block["rows"]

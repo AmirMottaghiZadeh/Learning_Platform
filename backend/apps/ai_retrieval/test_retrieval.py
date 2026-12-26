@@ -802,6 +802,30 @@ class HybridRetrievalTests(TestCase):
         self.assertFalse(audit["section_expansion"]["enabled"])
 
 
+class MonographIndicationBlockTests(SimpleTestCase):
+    def test_combined_indication_rows_split_into_real_blocks(self):
+        from types import SimpleNamespace
+        from . import monograph_facts
+        rows = [
+            SimpleNamespace(section_id=1, ordinal=0,
+                            text="Generalized anxiety disorder: Oral: Note: Do not initiate therapy."),
+            SimpleNamespace(section_id=1, ordinal=1,
+                            text="ER besylate: Initial: 112.5 mg once daily."),
+            SimpleNamespace(section_id=1, ordinal=2,
+                            text="Major depressive disorder (unipolar): Oral: Note: Do not initiate therapy."),
+            SimpleNamespace(section_id=1, ordinal=3,
+                            text="ER hydrochloride: Initial: 37.5 to 75 mg once daily."),
+        ]
+        self.assertEqual(monograph_facts.indication_label(rows[2].text),
+                         "Major depressive disorder (unipolar):")
+        blocks = monograph_facts.split_blocks(rows)
+        self.assertEqual(len(blocks), 2)
+        chosen, meta = monograph_facts.select_rows(
+            rows, context="severe major depressive disorder antidepressant venlafaxine",
+            title="Major depressive disorder in adults: Initial treatment with antidepressants", limit=4)
+        self.assertTrue(chosen and chosen[0].text.startswith("Major depressive disorder"))
+        self.assertIn("Major depressive", meta.get("label", ""))
+
 class DrugPriorityTests(SimpleTestCase):
     def test_recommended_first_line_drug_outranks_a_later_line_mention(self):
         from types import SimpleNamespace
