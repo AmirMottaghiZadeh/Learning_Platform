@@ -195,6 +195,24 @@ class HybridRetrievalTests(TestCase):
         self.assertEqual(audit["semantic_source_ids"], ["3851"])
         self.assertTrue(audit["lexical_scoped"])
 
+    def test_out_of_scope_channel_chunk_is_filtered_before_selection(self):
+        concept = SearchConcept.objects.create(
+            generation=self.generation, source_id="scope-filter",
+            topic_lists=["3851", "", "", ""])
+        SearchAlias.objects.create(generation=self.generation, concept=concept,
+                                   alias="scoped filter condition", weight=100)
+        other = SearchChunk.objects.filter(generation=self.generation, source_id="3852").first()
+        retriever = self.retriever()
+        retriever.generation.embedding_ready = True
+        with patch.object(retriever, "semantic_scores",
+                          return_value=({other.pk: 0.99}, {"requests": 0})), \
+                patch.object(retriever, "lexical_ids", return_value=([], [])):
+            passages, audit = retriever.search("scoped filter condition", intent="treatment")
+        self.assertTrue(all(p.article_id in retriever.scope.ids for p in passages))
+        self.assertNotIn("3852", {p.article_id for p in passages})
+        self.assertGreaterEqual(audit["scope_filtered_candidates"], 1)
+        self.assertTrue(audit["lexical_scoped"])
+
     def test_followup_cannot_reopen_global_search_or_reinterpret_the_roots(self):
         concept=SearchConcept.objects.create(generation=self.generation,source_id="scope",topic_lists=["3851","","",""])
         SearchAlias.objects.create(generation=self.generation,concept=concept,alias="scoped synonym",weight=100)

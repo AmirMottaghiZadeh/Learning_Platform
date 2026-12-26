@@ -441,6 +441,13 @@ class SourceContext:
         drug = "drug information" in article.title.lower()
         if drug and not self.drug_intents:
             return
+        if (not drug and settings.AI_LAB_TAG_SCOPED_SEARCH
+                and getattr(self.r.scope, "established", False)
+                and getattr(self.r.scope, "ids", None)
+                and article.source_id not in set(self.r.scope.ids)):
+            # Tag-scoped retrieval expands only its bound topic roots; drug
+            # monographs stay allowed because they carry the requested dosing.
+            return
         identifier = link.get("section_id", "")
         if identifier:
             rows = self.linked_section_rows(article, identifier)

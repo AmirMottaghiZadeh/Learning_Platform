@@ -2058,10 +2058,15 @@ class HybridRetriever:
                 getattr(settings, "AI_LAB_HIERARCHY_ARTICLES", 8)
                 or settings.AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES))
             condition_catalog = []
-            if followup:
-                # A follow-up refinement keeps the roots chosen by the first
-                # search: it must not reselect the catalog or reinterpret scope.
-                shortlist = list(self.scope.ids) if settings.AI_LAB_TAG_SCOPED_SEARCH else []
+            scope_ordered = (list(self.scope.ids)
+                             if settings.AI_LAB_TAG_SCOPED_SEARCH and self.scope.established and self.scope.ids
+                             else [])
+            if followup or scope_ordered:
+                # A follow-up refinement and a tag-scoped first topic both keep
+                # the already-bound scope order: hierarchy must not reselect a
+                # different catalog of articles.
+                shortlist = scope_ordered or (
+                    list(self.scope.ids) if settings.AI_LAB_TAG_SCOPED_SEARCH else [])
             else:
                 catalog = self.catalog_ids(query, audience, intent, lookup_kind, question_profile,
                                            tag_queries=getattr(self, "_active_tag_queries", ()))
@@ -2082,11 +2087,16 @@ class HybridRetriever:
             # the lowest level of the tree and may only break ties inside a
             # selected section). Chunk articles are a last-resort fallback when
             # no title-based candidate exists at all.
+            allowed_selected_articles = set(scope_ordered)
             top_article_ids = list(dict.fromkeys([
                 *shortlist,
-                *(self.scope.ids if settings.AI_LAB_TAG_SCOPED_SEARCH else ()),
-                *[str(aid) for aid in article_ids],
+                *([aid for aid in self.scope.ids if aid not in shortlist]
+                  if settings.AI_LAB_TAG_SCOPED_SEARCH else ()),
+                *[str(aid) for aid in article_ids
+                  if not allowed_selected_articles or str(aid) in allowed_selected_articles],
             ]))
+            if scope_ordered:
+                hierarchy_audit["scope_roots"] = list(scope_ordered)
             if not top_article_ids:
                 top_article_ids = list(dict.fromkeys(
                     row.source_id for row in candidates))[:hierarchy_limit]
@@ -2587,6 +2597,12 @@ class HybridRetriever:
         if not passages and not supplement and self._quota_error is not None:
             raise self._quota_error
         media_count=sum(bool(p.media) for p in passages)
+        scope_ids_audit = set(self.scope.ids) if (settings.AI_LAB_TAG_SCOPED_SEARCH
+                                                 and self.scope.established and self.scope.ids) else set()
+        scope_violation_count = sum(
+            1 for p in passages
+            if scope_ids_audit and not p.media and p.article_id not in scope_ids_audit
+            and "drug information" not in (p.title or "").lower())
         self.consume_passages(passages)
         self.validate()
         return passages, {"engine":"hybrid" if semantic else "lexical", "supplement":supplement, "lexical_candidates":len(lexical_ids),
@@ -2608,6 +2624,7 @@ class HybridRetriever:
             "semantic_source_ids":list(scoped_sources or ()),
             "lexical_scoped":bool(settings.AI_LAB_TAG_SCOPED_SEARCH and self.scope.established and self.scope.ids),
             "scope_filtered_candidates":scope_filtered_candidates,
+            "scope_violation_count":scope_violation_count,
             "scope_fallback":False,
             "tag_queries":list(tag_queries),
             "score_mode":"cosine" if real_vector_scores else "lexical",
