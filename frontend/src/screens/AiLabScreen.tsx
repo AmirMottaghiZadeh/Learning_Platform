@@ -325,17 +325,32 @@ export function AiLabScreen() {
       if (current()) setOpeningThread(false);
     }
   };
-  const sourceLink = (citation: LabCitation, number: number) => (
-    <Pressable key={citation.source_id} testID="reference-inline-citation" accessibilityRole="link" onPress={() => open(citation)}
-      hitSlop={{ top: 6, bottom: 6, left: 2, right: 2 }}
-      accessibilityLabel={`${isFa ? "منبع" : "Source"} ${number} · ${citation.title}${sectionName(citation) ? ` · ${sectionName(citation)}` : ""}`}
-      style={({ pressed }) => ({ minHeight: 32, paddingHorizontal: 10, flexDirection: "row", alignItems: "center", justifyContent: "center",
-        gap: 4, borderRadius: 999, borderWidth: 1, borderColor: colors.accent, backgroundColor: colors.cardBg, opacity: pressed ? 0.72 : 1 })}>
-      <AppText size={12} color={colors.accent} weight="700" style={{ writingDirection: "ltr", textDecorationLine: "underline" }}>
-        [{number}] ↗
-      </AppText>
-    </Pressable>
-  );
+  const citationExcerpt = (citation: LabCitation, limit = 150) => {
+    const text = (citation.quote || citation.summary_fa || "").replace(/\s+/g, " ").trim();
+    if (!text) return "";
+    return text.length > limit ? `${text.slice(0, limit).trimEnd()}…` : text;
+  };
+
+  const sourceLink = (citation: LabCitation, number: number) => {
+    const excerpt = citationExcerpt(citation);
+    return (
+      <Pressable key={citation.source_id} testID="reference-inline-citation" accessibilityRole="link" onPress={() => open(citation)}
+        hitSlop={{ top: 6, bottom: 6, left: 2, right: 2 }}
+        accessibilityLabel={`${isFa ? "منبع" : "Source"} ${number} · ${citation.title}${sectionName(citation) ? ` · ${sectionName(citation)}` : ""}`}
+        style={({ pressed }) => ({ minHeight: 32, maxWidth: "100%", paddingVertical: 6, paddingHorizontal: 10,
+          flexDirection: "row", alignItems: "flex-start", gap: 8, borderRadius: 14,
+          borderWidth: 1, borderColor: colors.accent, backgroundColor: colors.cardBg, opacity: pressed ? 0.72 : 1 })}>
+        <AppText size={12} color={colors.accent} weight="700" style={{ writingDirection: "ltr", textDecorationLine: "underline" }}>
+          [{number}] ↗
+        </AppText>
+        {excerpt ? (
+          <AppText size={11} muted numberOfLines={2} style={{ flexShrink: 1, writingDirection: "ltr", textAlign: "left" }}>
+            {excerpt}
+          </AppText>
+        ) : null}
+      </Pressable>
+    );
+  };
 
   return <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1, backgroundColor: colors.appBg, paddingBottom: clearance }}>
     <SmartSearchThreads userId={userId} visible={threadsOpen} currentId={conversationId}
