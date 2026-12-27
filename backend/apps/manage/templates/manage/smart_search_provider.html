@@ -1,0 +1,80 @@
+{% extends "manage/base.html" %}
+{% load billing_extras %}
+{% block title %}مدل سرچ هوشمند{% endblock %}
+{% block module_css %}
+<style>
+.sp-wrap{max-width:980px;display:flex;flex-direction:column;gap:16px}
+.sp-card{background:var(--mg-card);border:1px solid var(--mg-line);border-radius:18px;padding:18px 20px}
+.sp-card h2{margin:0 0 4px;font-size:15px;font-weight:800}
+.sp-lead{margin:0 0 16px;color:var(--mg-mut);font-size:12.5px;line-height:1.9}
+.sp-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.sp-opt{position:relative;display:flex;flex-direction:column;gap:8px;border:1px solid var(--mg-line);border-radius:15px;padding:14px 15px;cursor:pointer;background:var(--mg-soft)}
+.sp-opt input{position:absolute;opacity:0;width:1px;height:1px}
+.sp-opt:has(input:checked){border:2px solid var(--mg-acc);padding:13px 14px;background:var(--mg-card);box-shadow:var(--mg-shadow)}
+.sp-opt:has(input:focus-visible){outline:2px solid var(--mg-focus);outline-offset:2px}
+.sp-opt b{font-size:13.5px;font-weight:800}
+.sp-opt small{color:var(--mg-mut);font-size:11.5px;line-height:1.8;word-break:break-word}
+.sp-opt code{direction:ltr;font-family:ui-monospace,Menlo,monospace;font-size:11px}
+.sp-chip{display:inline-flex;align-self:flex-start;font-size:10.5px;font-weight:800;border-radius:999px;padding:2px 9px;background:var(--mg-okbg);color:var(--mg-ok)}
+.sp-chip.warn{background:var(--mg-hibg);color:var(--mg-hi)}
+.sp-field{display:flex;flex-direction:column;gap:5px;font-size:12.5px;font-weight:700;margin-top:16px}
+.sp-field input[type=password]{direction:ltr;font-family:ui-monospace,Menlo,monospace;font-size:12px;width:100%;min-height:42px;border:1px solid var(--mg-line);border-radius:11px;padding:0 12px;background:var(--mg-card);color:var(--mg-ink)}
+.sp-field small{font-weight:500;color:var(--mg-mut);font-size:11.5px}
+.sp-check{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;margin-top:10px}
+.sp-check input{width:17px;height:17px;accent-color:var(--mg-acc)}
+.sp-actions{display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin-top:16px;border-top:1px solid var(--mg-line);padding-top:14px}
+.sp-error{background:var(--mg-badbg);color:var(--mg-bad);border-radius:10px;padding:9px 12px;font-size:12px;font-weight:700}
+.sp-note{background:var(--mg-soft);border-radius:10px;padding:9px 12px;color:var(--mg-mut);font-size:11.5px;line-height:1.9}
+@media(max-width:760px){.sp-grid{grid-template-columns:1fr}}
+</style>
+{% endblock %}
+{% block module %}
+<div class="mg-head">
+  <div>
+    <p>اپ</p>
+    <h1>مدل سرچ هوشمند</h1>
+    <p class="lead">سرویس مدل زبانی که سرچ هوشمند اپ از آن استفاده می‌کند را اینجا انتخاب کن. تغییر برای جست‌وجوی بعدی اعمال می‌شود و نیازی به ری‌استارت نیست.</p>
+  </div>
+</div>
+<div class="sp-wrap">
+  {% if error %}<div class="sp-error" role="alert">{{ error }}</div>{% endif %}
+  <form method="post" autocomplete="off">
+    {% csrf_token %}
+    <section class="sp-card">
+      <h2>سرویس فعال</h2>
+      <p class="sp-lead">هر جست‌وجو با سرویس انتخاب‌شده به GapGPT یا Tars وصل می‌شود. کلیدها در صفحه نمایش داده نمی‌شوند و کلید Tars به‌صورت رمزگذاری‌شده در پایگاه‌داده نگه داشته می‌شود.</p>
+      <div class="sp-grid" role="radiogroup" aria-label="سرویس مدل سرچ هوشمند">
+        <label class="sp-opt">
+          <input type="radio" name="provider" value="gapgpt" {% if form_provider == "gapgpt" %}checked{% endif %}>
+          <b>GapGPT</b>
+          <small>مدل: <code>{{ gapgpt.model }}</code><br>نشانی: <code>{{ gapgpt.base_url }}</code></small>
+          {% if gapgpt.key_configured %}<span class="sp-chip">کلید تنظیم شده</span>{% else %}<span class="sp-chip warn">کلید تنظیم نشده</span>{% endif %}
+          {% if state.provider == "gapgpt" %}<span class="sp-chip">فعال</span>{% endif %}
+        </label>
+        <label class="sp-opt">
+          <input type="radio" name="provider" value="tars" {% if form_provider == "tars" %}checked{% endif %}>
+          <b>Tars</b>
+          <small>مدل: <code>{{ tars.model }}</code><br>نشانی: <code>{{ tars.base_url }}</code></small>
+          {% if tars.key_configured %}<span class="sp-chip">کلید تنظیم شده{% if tars.key_source == "env" %} (env){% elif tars.key_source == "dashboard" %} (داشبورد){% endif %}</span>{% else %}<span class="sp-chip warn">کلید تنظیم نشده</span>{% endif %}
+          {% if state.provider == "tars" %}<span class="sp-chip">فعال</span>{% endif %}
+        </label>
+      </div>
+      <div class="sp-field">
+        <label for="tars-api-key">کلید API تازه برای Tars</label>
+        <input id="tars-api-key" name="tars_api_key" type="password" autocomplete="new-password" placeholder="برای تغییر کلید وارد کن؛ خالی بگذار تا کلید فعلی بماند">
+        <small>کلید فقط یک بار ذخیره می‌شود و دیگر نمایش داده نمی‌شود.</small>
+      </div>
+      {% if tars.key_saved %}
+      <label class="sp-check"><input type="checkbox" name="clear_tars_api_key" value="1"> کلید ذخیره‌شدهٔ Tars حذف شود</label>
+      {% endif %}
+      <div class="sp-actions">
+        <button class="mg-b" type="submit">ذخیرهٔ انتخاب سرویس</button>
+        <a class="mg-b ghost" href="{{ back_url }}">بازگشت</a>
+      </div>
+      <div class="sp-note" style="margin-top:14px">
+        کلید Tars را می‌توان از داشبورد همین‌جا ذخیره کرد یا با متغیر محیطی <code>AI_LAB_TARS_API_KEY</code> روی سرور تنظیم کرد. مدل و نشانی با <code>AI_LAB_TARS_MODEL</code> و <code>AI_LAB_TARS_BASE_URL</code> قابل تغییر است.
+      </div>
+    </section>
+  </form>
+</div>
+{% endblock %}

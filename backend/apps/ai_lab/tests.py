@@ -19,7 +19,7 @@ from rest_framework.test import APIClient
 from apps.core.exceptions import PlatformAPIError
 from apps.uptodate import services as utd
 from apps.uptodate.tests import _make_snapshot, _add_concept_snapshot
-from . import job_store, jobs, passages, provider, services, telemetry, views, warmup, workflow
+from . import job_store, jobs, passages, provider, provider_store, services, streaming, telemetry, views, warmup, workflow
 from .models import SearchRun
 
 QUOTE = "This is an original reference passage describing the population and intervention with its qualifications."
@@ -720,3 +720,93 @@ class ApiTests(TestCase):
         cache.set(key, record)
         result = self.client.get(f"/api/v1/ai-lab/results/{job_id}/")
         self.assertEqual(result.data["status"], "running")
+
+
+class ProviderSelectionTests(TestCase):
+    databases = "__all__"
+
+    def setUp(self):
+        from .models import SearchProviderSetting
+        SearchProviderSetting.objects.all().delete()
+        self.addCleanup(SearchProviderSetting.objects.all().delete)
+
+    def test_tars_switch_uses_tars_base_model_key_and_omits_unsupported_reasoning(self):
+        key = "pk-" + "t" * 24
+        provider_store.save(provider_store.PROVIDER_TARS, tars_api_key=key)
+        from .models import SearchProviderSetting
+        row = SearchProviderSetting.objects.get(pk=1)
+        self.assertNotIn(key, row.encrypted_tars_api_key)
+        self.assertEqual(provider_store.decrypt_tars_key(row.encrypted_tars_api_key), key)
+        offer = {"model": "qwen3.8-flash", "choices": [{"message": {"content": '{"ok":true}'}, "finish_reason": "stop"}]}
+        opener = MagicMock()
+        opener.open.return_value.__enter__.return_value.read.return_value = json.dumps(offer).encode()
+        with override_settings(AI_LAB_PROVIDER="gapgpt", AI_LAB_API_KEY="gapgpt-key", AI_LAB_MODEL="gpt-6-luna",
+                               AI_LAB_BASE_URL="https://api.gapgpt.ir/v1", AI_LAB_REASONING_EFFORT="low",
+                               AI_LAB_TARS_API_KEY="", AI_LAB_TARS_BASE_URL="https://api.tars.chat/v1",
+                               AI_LAB_TARS_MODEL="qwen3.8-flash", AI_LAB_TARS_REASONING_EFFORT=""):
+            self.assertEqual(provider.runtime()["provider"], "tars")
+            self.assertEqual(provider.configured_models(), {"luna": "qwen3.8-flash"})
+            self.assertEqual(provider.credentials(), {"luna": key})
+            with patch.object(provider, "build_opener", return_value=opener):
+                result, meta = provider.chat("luna", "Return JSON", {})
+            request = opener.open.call_args.args[0]
+            self.assertEqual(request.full_url, "https://api.tars.chat/v1/chat/completions")
+            self.assertEqual(request.get_header("Authorization"), "Bearer " + key)
+            sent = json.loads(request.data)
+            self.assertEqual(sent["model"], "qwen3.8-flash")
+            self.assertNotIn("reasoning_effort", sent)
+            self.assertEqual(result, {"ok": True})
+            self.assertEqual(meta["model"], "qwen3.8-flash")
+
+    def test_tars_switch_routes_stream_to_tars_and_scrubs_its_key(self):
+        key = "pk-" + "s" * 24
+        provider_store.save(provider_store.PROVIDER_TARS, tars_api_key=key)
+        lines = [
+            "data: " + json.dumps({"model": "qwen3.8-flash", "choices": [
+                {"index": 0, "delta": {"reasoning_content": "internal"}, "finish_reason": None}]}), "",
+            "data: " + json.dumps({"model": "qwen3.8-flash", "choices": [
+                {"index": 0, "delta": {"content": "پاسخ کامل"}, "finish_reason": None}]}), "",
+            "data: " + json.dumps({"model": "qwen3.8-flash", "choices": [
+                {"index": 0, "delta": {}, "finish_reason": "stop"}]}), "",
+            "data: " + json.dumps({"choices": [], "usage": {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5}}), "",
+            "data: [DONE]", "",
+        ]
+        client = MagicMock()
+        response = client.return_value.__enter__.return_value.stream.return_value.__enter__.return_value
+        response.status_code = 200
+        response.iter_lines.return_value = iter(lines)
+        output = []
+        with override_settings(AI_LAB_PROVIDER="tars", AI_LAB_TARS_API_KEY=key,
+                               AI_LAB_TARS_BASE_URL="https://api.tars.chat/v1",
+                               AI_LAB_TARS_MODEL="qwen3.8-flash"), \
+                patch.object(streaming.httpx, "Client", client):
+            message, meta = streaming.stream_chat([{"role": "user", "content": "سؤال"}], on_delta=output.append)
+        call = client.return_value.__enter__.return_value.stream.call_args
+        self.assertEqual(call.args[1], "https://api.tars.chat/v1/chat/completions")
+        self.assertEqual(call.kwargs["headers"]["Authorization"], "Bearer " + key)
+        self.assertEqual(call.kwargs["json"]["model"], "qwen3.8-flash")
+        self.assertNotIn("reasoning_effort", call.kwargs["json"])
+        self.assertEqual("".join(output), "پاسخ کامل")
+        self.assertEqual(message["content"], "پاسخ کامل")
+        self.assertEqual(meta["reported_model"], "qwen3.8-flash")
+
+    def test_switching_back_to_gapgpt_restores_gapgpt_settings(self):
+        with override_settings(AI_LAB_PROVIDER="gapgpt", AI_LAB_API_KEY="gapgpt-key", AI_LAB_MODEL="gpt-6-luna",
+                               AI_LAB_BASE_URL="https://api.gapgpt.ir/v1", AI_LAB_REASONING_EFFORT="low"):
+            self.assertEqual(provider.runtime()["provider"], "gapgpt")
+            self.assertEqual(provider.configured_models(), {"luna": "gpt-6-luna"})
+            self.assertEqual(provider.credentials(), {"luna": "gapgpt-key"})
+            provider_store.save(provider_store.PROVIDER_TARS, tars_api_key="pk-" + "x" * 24)
+            self.assertEqual(provider.runtime()["provider"], "tars")
+            provider_store.save(provider_store.PROVIDER_GAPGPT)
+            self.assertEqual(provider.runtime()["provider"], "gapgpt")
+            self.assertEqual(provider.configured_models(), {"luna": "gpt-6-luna"})
+            self.assertEqual(provider.credentials(), {"luna": "gapgpt-key"})
+
+    def test_tars_key_falls_back_to_environment_and_rejects_corrupt_encrypted_key(self):
+        from .models import SearchProviderSetting
+        SearchProviderSetting.objects.create(pk=1, provider="tars", encrypted_tars_api_key="not-a-token")
+        with override_settings(AI_LAB_PROVIDER="tars", AI_LAB_TARS_API_KEY="pk-" + "e" * 24):
+            self.assertEqual(provider.credentials(), {"luna": "pk-" + "e" * 24})
+        with override_settings(AI_LAB_PROVIDER="tars", AI_LAB_TARS_API_KEY=""):
+            self.assertEqual(provider_store.tars_config()["api_key"], "")

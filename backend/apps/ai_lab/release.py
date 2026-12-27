@@ -33,15 +33,15 @@ def frontend_digest():
 
 def runtime_profile():
     stamp = reference_index.source_stamp()
-    base = settings.AI_LAB_BASE_URL.strip().rstrip("/")
+    from .provider import runtime
+    active = runtime()
+    base = active.get("base_url", "").strip().rstrip("/")
     parsed = urlsplit(base)
     if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
         raise evaluation.EvaluationError("INVALID_PROVIDER_URL")
-    effort = settings.AI_LAB_REASONING_EFFORT
-    if effort is None:
-        effort = settings.AI_LAB_LUNA_REASONING_EFFORT
+    effort = active.get("reasoning_effort") or ""
     profile = {"schema": GATE_VERSION, "code_digest": response_cache.code_signature(),
-        "model": settings.AI_LAB_MODEL, "base_url": base,
+        "provider": active.get("provider"), "model": active.get("model"), "base_url": base,
         "response_model_aliases": response_model_aliases(),
         "reasoning_effort": effort.strip().lower(), "source_identity": stamp.identity,
         "source_revision": stamp.revision, "generation": str(reference_index.active_generation(stamp)),

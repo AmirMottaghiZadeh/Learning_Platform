@@ -122,3 +122,27 @@ class SearchRun(models.Model):
                        models.UniqueConstraint(fields=["owner"], condition=models.Q(status__in=["admitting","queued","running"]), name="ai_search_one_active_owner"),
                        models.UniqueConstraint(fields=["slot"], condition=models.Q(status__in=["admitting","queued","running"]) & ~models.Q(slot=""), name="ai_search_one_active_slot")]
         indexes = [models.Index(fields=["status", "heartbeat_at"], name="ai_search_heartbeat_idx")]
+
+
+class SearchProviderSetting(models.Model):
+    """Active chat provider for smart search, chosen in the manage dashboard.
+
+    Credentials are never stored in plain text; the Tars key (when entered in
+    the dashboard) is encrypted with the deployment SECRET_KEY.
+    """
+    PROVIDER_GAPGPT = "gapgpt"
+    PROVIDER_TARS = "tars"
+    PROVIDER_CHOICES = [
+        (PROVIDER_GAPGPT, "GapGPT — gpt-6-luna"),
+        (PROVIDER_TARS, "Tars — qwen3.8-flash"),
+    ]
+
+    provider = models.CharField(max_length=12, choices=PROVIDER_CHOICES, default=PROVIDER_GAPGPT)
+    encrypted_tars_api_key = models.TextField(blank=True)
+    updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
+                                   on_delete=models.SET_NULL, related_name="+")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "تنظیمات provider سرچ هوشمند"
+        verbose_name_plural = "تنظیمات provider سرچ هوشمند"

@@ -395,3 +395,57 @@ class PlatformRoleAccessTests(SiteTestCase):
         self.grant(user, Role.CONTENT_EDITOR, op="revoke")
         self.assertFalse(can(user, "post.publish"))
         self.assertTrue(can_support(user))
+
+
+class SmartSearchProviderTests(SiteTestCase):
+    def setUp(self):
+        super().setUp()
+        from apps.ai_lab.models import SearchProviderSetting
+        SearchProviderSetting.objects.all().delete()
+
+    def test_platform_admin_opens_the_provider_page_and_nav_exposes_it(self):
+        self.client.force_login(make("root", superuser=True))
+        res = self.client.get(reverse("manage:smart_search_provider"))
+        self.assertEqual(res.status_code, 200)
+        self.assertContains(res, "مدل سرچ هوشمند")
+        modules = {m["key"]: m for m in res.context["mg"]["modules"]}
+        keys = [p["key"] for p in modules["app"]["pages"]]
+        self.assertIn("search_provider", keys)
+
+    def test_non_platform_admin_is_forbidden(self):
+        self.client.force_login(make("ed", role=StaffRole.EDITOR))
+        res = self.client.get(reverse("manage:smart_search_provider"))
+        self.assertEqual(res.status_code, 403)
+
+    @override_settings(AI_LAB_PROVIDER="gapgpt", AI_LAB_TARS_API_KEY="")
+    def test_selecting_tars_requires_a_key_and_never_echoes_it(self):
+        from apps.ai_lab.models import SearchProviderSetting
+        from apps.ai_lab import provider_store
+        user = make("root", superuser=True)
+        self.client.force_login(user)
+        url = reverse("manage:smart_search_provider")
+        res = self.client.post(url, {"provider": "tars"})
+        self.assertEqual(res.status_code, 200)
+        self.assertContains(res, "کلید API")
+        self.assertFalse(SearchProviderSetting.objects.filter(provider="tars").exists())
+        key = "pk-" + "k" * 24
+        res = self.client.post(url, {"provider": "tars", "tars_api_key": key})
+        self.assertRedirects(res, url, fetch_redirect_response=False)
+        row = SearchProviderSetting.objects.get(pk=1)
+        self.assertEqual(row.provider, "tars")
+        self.assertNotIn(key, row.encrypted_tars_api_key)
+        self.assertEqual(provider_store.tars_config()["api_key"], key)
+        self.assertTrue(SecurityAuditEvent.objects.filter(event_type="ai_search_provider_changed", actor=user).exists())
+        page = self.client.get(url)
+        self.assertNotContains(page, key)
+
+    @override_settings(AI_LAB_PROVIDER="gapgpt", AI_LAB_TARS_API_KEY="")
+    def test_switching_back_to_gapgpt_from_dashboard(self):
+        from apps.ai_lab.models import SearchProviderSetting
+        self.client.force_login(make("root", superuser=True))
+        url = reverse("manage:smart_search_provider")
+        self.client.post(url, {"provider": "tars", "tars_api_key": "pk-" + "m" * 24})
+        self.assertEqual(SearchProviderSetting.objects.get(pk=1).provider, "tars")
+        res = self.client.post(url, {"provider": "gapgpt"})
+        self.assertRedirects(res, url, fetch_redirect_response=False)
+        self.assertEqual(SearchProviderSetting.objects.get(pk=1).provider, "gapgpt")

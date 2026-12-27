@@ -14,7 +14,7 @@ from .provider import ProviderError
 
 
 def endpoint():
-    base = settings.AI_LAB_BASE_URL.strip().rstrip("/")
+    base = provider.runtime()["base_url"].strip().rstrip("/")
     try:
         parsed = urlsplit(base)
         bad_port = parsed.port is not None and not 1 <= parsed.port <= 65535
@@ -60,6 +60,13 @@ def response_events(response):
             return
 
 
+def _unsafe(text, keys):
+    """Never let any configured credential (active or fallback) reach a client."""
+    if any(key and key in text for key in keys):
+        return True
+    return bool(re.search(r"sk-[A-Za-z0-9_-]{16,}", text))
+
+
 @sensitive_variables()
 def stream_chat(messages, *, tools=(), tool_choice="auto", max_tokens=2400,
                 on_delta=lambda _: None, check_cancelled=lambda: None, response_format=None,
@@ -68,18 +75,21 @@ def stream_chat(messages, *, tools=(), tool_choice="auto", max_tokens=2400,
         return loadtest.stream_reply(messages, tools=tools, on_delta=on_delta,
                                      response_format=response_format)
     url = endpoint()
-    model = settings.AI_LAB_MODEL
+    active = provider.runtime()
+    model = active["model"]
     if not re.fullmatch(r"[A-Za-z0-9_.:/-]{1,120}", model):
         raise ProviderError("INVALID_MODEL_CONFIGURATION")
     accepted = (model, *provider.response_model_aliases())
     secret = provider.credentials().get("luna")
     if not secret:
         raise ProviderError("KEY_NOT_CONFIGURED")
+    try:
+        scrub_keys = tuple({key for key in (secret, *provider.gapgpt_credentials().values()) if key})
+    except Exception:
+        scrub_keys = (secret,)
     effort = reasoning_effort
     if effort is None:
-        effort = settings.AI_LAB_REASONING_EFFORT
-        if effort is None:
-            effort = settings.AI_LAB_LUNA_REASONING_EFFORT
+        effort = active.get("reasoning_effort")
     effort = provider.normalize_effort(effort)
     if effort not in {"", "none", "low", "medium", "high", "xhigh", "max"}:
         raise ProviderError("INVALID_REASONING_EFFORT")
@@ -110,7 +120,7 @@ def stream_chat(messages, *, tools=(), tool_choice="auto", max_tokens=2400,
                         if raw == "[DONE]":
                             completed = True
                             continue
-                        if secret in raw or re.search(r"sk-[A-Za-z0-9_-]{16,}",raw):
+                        if _unsafe(raw, scrub_keys):
                             raise ProviderError("UNSAFE_PROVIDER_RESPONSE")
                         try:
                             value = json.loads(raw)
@@ -148,7 +158,7 @@ def stream_chat(messages, *, tools=(), tool_choice="auto", max_tokens=2400,
                                 content += text
                                 if len(content)>64000:
                                     raise ProviderError("RESPONSE_TOO_LARGE")
-                                if secret in content or re.search(r"sk-[A-Za-z0-9_-]{16,}",content):
+                                if _unsafe(content, scrub_keys):
                                     raise ProviderError("UNSAFE_PROVIDER_RESPONSE")
                                 safe_end = max(emitted,len(content)-lookbehind)
                                 if safe_end>emitted:
@@ -183,7 +193,7 @@ def stream_chat(messages, *, tools=(), tool_choice="auto", max_tokens=2400,
                 if calls and finish != "tool_calls":
                     raise ProviderError("INVALID_MODEL_OUTPUT")
                 serialized_calls = json.dumps(calls,ensure_ascii=False)
-                if secret in serialized_calls or re.search(r"sk-[A-Za-z0-9_-]{16,}",serialized_calls):
+                if _unsafe(serialized_calls, scrub_keys):
                     raise ProviderError("UNSAFE_PROVIDER_RESPONSE")
                 if not calls and emitted<len(content):
                     on_delta(content[emitted:])

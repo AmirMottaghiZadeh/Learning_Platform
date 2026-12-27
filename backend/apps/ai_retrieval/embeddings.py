@@ -10,7 +10,7 @@ import httpx
 from django.conf import settings
 from django.views.decorators.debug import sensitive_variables
 
-from apps.ai_lab.provider import ProviderError, credentials, reserve_request
+from apps.ai_lab.provider import ProviderError, credentials, gapgpt_credentials, reserve_request
 from apps.ai_lab import transport_pool, telemetry
 from .chunking import token_count
 
@@ -65,7 +65,7 @@ def api_key():
     if settings.AI_LAB_EMBEDDING_USE_CHAT_KEY:
         if base_url() != settings.AI_LAB_BASE_URL.strip().rstrip("/"):
             raise ProviderError("EMBEDDING_KEY_PROVIDER_MISMATCH")
-        key = credentials().get("luna")
+        key = gapgpt_credentials().get("luna")
         if key:
             return key
     raise ProviderError("EMBEDDING_KEY_NOT_CONFIGURED")

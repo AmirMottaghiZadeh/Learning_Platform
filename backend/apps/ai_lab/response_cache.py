@@ -27,7 +27,7 @@ MAX_PAYLOAD_BYTES = 512000
 @lru_cache(maxsize=1)
 def code_signature():
     directory = Path(__file__).parent
-    names = ["services.py", "provider.py", "http_transport.py", "passages.py", "lexical.py",
+    names = ["services.py", "provider.py", "provider_store.py", "http_transport.py", "passages.py", "lexical.py",
              "reference_index.py", "document.py", "response_cache.py", "hybrid_agent.py", "persian.py", "monographs.py", "question_profile.py", "streaming.py", "transport_pool.py", "translation_terms.py"]
     retrieval = directory.parent / "ai_retrieval"
     return sha256(b"".join((directory / name).read_bytes() for name in names) + b"".join(
@@ -97,12 +97,13 @@ def prepare(question, alias, sources, history, request):
         if generation is None:
             state("bypass")
             return None
-        effort = settings.AI_LAB_REASONING_EFFORT
-        if effort is None:
-            effort = settings.AI_LAB_LUNA_REASONING_EFFORT
+        from .provider import runtime
+        active = runtime()
+        effort = active.get("reasoning_effort") or ""
         inputs = {"v": CACHE_VERSION, "user": str(user.pk), "question": unicodedata.normalize("NFC", question.strip()),
             "history": [unicodedata.normalize("NFC", item.strip()) for item in history], "alias": alias, "sources": sources,
-            "model": settings.AI_LAB_MODEL, "base_url": settings.AI_LAB_BASE_URL.strip().rstrip("/"),
+            "provider": active.get("provider"),
+            "model": active.get("model"), "base_url": active.get("base_url"),
             "response_model_aliases": response_model_aliases(),
             "effort": effort.strip().lower(), "source": stamp.identity, "revision": stamp.revision,
             "generation": str(generation), "code": code_signature(),

@@ -10,6 +10,7 @@ from django.utils.crypto import salted_hmac
 from django.conf import settings
 from . import lexical, monographs, persian, question_profile, telemetry
 from .provider import ProviderError
+from . import provider as provider_runtime
 from .transport_pool import pooled
 from .streaming import stream_chat
 from apps.ai_retrieval import evidence as retrieval_evidence, fast_retrieval, media, regimens, reranker
@@ -177,12 +178,13 @@ def _plan_key(question, history, request, generation, lexicon="", candidates=())
     if not user or settings.AI_LAB_PLAN_CACHE_TTL_SECONDS <= 0:
         return None
     from .response_cache import code_signature
+    active = provider_runtime.runtime()
     return "hybrid-plan:" + salted_hmac("hybrid-private-plan", json.dumps([
         str(user.pk), question_key(question), [question_key(q) for q in history], question_key(lexicon),
         [str(row.get("id", "")) for row in candidates],
-        str(generation.pk), settings.AI_LAB_MODEL, settings.AI_LAB_BASE_URL,
-        settings.AI_LAB_REASONING_EFFORT, settings.AI_LAB_LUNA_REASONING_EFFORT,
-        getattr(settings, "AI_LAB_PLANNER_REASONING_EFFORT", ""), code_signature()], ensure_ascii=False)).hexdigest()
+        str(generation.pk), active.get("provider"), active.get("model"), active.get("base_url"),
+        active.get("reasoning_effort"),
+        active.get("planner_reasoning_effort"), code_signature()], ensure_ascii=False)).hexdigest()
 
 
 def _cached_plan(key):
@@ -1372,7 +1374,7 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                     )
                     stream_options = {}
                     if stage == "planning":
-                        planner_effort = getattr(settings, "AI_LAB_PLANNER_REASONING_EFFORT", None)
+                        planner_effort = provider_runtime.runtime().get("planner_reasoning_effort")
                         if planner_effort:
                             stream_options["reasoning_effort"] = planner_effort
                     message, meta = stream_chat(messages,tools=[tool],tool_choice=choice,

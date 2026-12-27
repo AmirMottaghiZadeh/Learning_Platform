@@ -83,7 +83,8 @@ def _payload(messages):
 
 
 def _meta(started):
-    return {"model": settings.AI_LAB_MODEL, "reported_model": None,
+    from .provider import runtime
+    return {"model": runtime().get("model"), "reported_model": None,
             "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
             "latency_ms": round((time.monotonic() - started) * 1000)}
 

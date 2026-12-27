@@ -91,6 +91,8 @@ MODULES = (
         Page("gateway", "درگاه پرداخت", "console:gateway", access.billing_admin, ("console:gateway*",)),
     )),
     Module("app", "اپ", ICONS["app"], (
+        Page("search_provider", "مدل سرچ هوشمند", "manage:smart_search_provider", access.platform_admin,
+             ("manage:smart_search_provider",)),
         Page("search_credit", "اعتبار سرچ هوشمند", "ai_wallet_admin:dashboard", access.billing_admin, ("ai_wallet_admin:*",)),
         Page("support", "پشتیبانی کاربران", "support_admin:inbox", access.support, ("support_admin:*",)),
         Page("devices", "دستگاه‌ها و نشست‌ها", "manage:devices", access.platform_admin, ("manage:devices", "manage:device_revoke")),

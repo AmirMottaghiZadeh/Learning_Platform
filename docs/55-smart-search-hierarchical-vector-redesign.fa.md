@@ -2568,3 +2568,25 @@ AI_LAB_SCOPE_FALLBACK_MAX_ROOTS=5
 ### ۵۹.۶ تست و بازترِیس
 - تست کامل سه اپ: ۶۷۸/۶۷۸ OK (پس از حذف retry)؛ تست‌های متمرکز پس از پاک‌سازی نهایی: ۸۹/۸۹ OK.
 - ترِیس‌های واقعی همهٔ پنج سؤال با کد نهایی `status=ok/answered` هستند (UTI ۲ item، H. pylori ۱۰ item، Asthma ۷ item، Anticoag resources ۲ item، Migraine ۷ item).
+
+
+---
+
+## ۶۰. انتخاب runtime سرویس مدل زبانی برای سرچ هوشمند (GapGPT / Tars) — ۲۰۲۶-۱۲-۲۷
+
+### ۶۰.۱ مدل و مسیر انتخاب
+- مدل جدید `ai_lab.SearchProviderSetting` (singleton `pk=1`) سرویس فعال را نگه می‌دارد: `gapgpt` یا `tars`. کلید Tars در صورت ورود از داشبورد با Fernet (مشتق از `SECRET_KEY`) رمزگذاری و ذخیره می‌شود و هرگز در صفحه یا پاسخ API نمایش داده نمی‌شود.
+- صفحهٔ جدید manage در بخش «اپ» → «مدل سرچ هوشمند» (`/manage/app/smart-search-provider/`) با دسترسی `platform_admin`: نمایش وضعیت کلید هر دو سرویس، انتخاب رادیویی سرویس فعال، ثبت/تغییر/حذف کلید Tars، ثبت رویداد امنیتی `ai_search_provider_changed`.
+- انتخاب در `provider_store.active_provider()` در هر فراخوانی تازه خوانده می‌شود؛ بنابراین سوییچ بدون ری‌استارت برای جست‌وجوی بعدی اعمال می‌شود. مقدار `AI_LAB_PROVIDER` در env فقط پیش‌فرض اولیه است.
+
+### ۶۰.۲ اتصال کامل مسیرها
+- `provider.runtime()` پیکربندی فعال را برمی‌گرداند: `base_url`، `model`، `api_key`، `reasoning_effort`، `planner_reasoning_effort`. `configured_models()` و `credentials()` هم از همین مسیر می‌خوانند تا همهٔ فراخوان‌ها (planner/writer/reranker/title reranker/resource lookup/dose repair) به سرویس فعال بروند.
+- `streaming.stream_chat` و `provider.call` به ترتیب endpoint/key/model/effort فعال را استفاده می‌کنند. برای Tars چون `reasoning_effort` پشتیبانی اعلام نشده، پیش‌فرض خالی است و پارامتر ارسال نمی‌شود؛ تنظیم‌های `AI_LAB_TARS_*` قابل تغییرند.
+- امضای کش پاسخ و کلید کش plan و `release.runtime_profile` شامل provider/model/base/effort فعال شدند تا پاسخ‌های GapGPT و Tars هرگز با هم قاطی نشوند. `code_signature` هم `provider_store.py` را پوشش می‌دهد.
+- embedding همچنان مستقل روی تنظیمات GapGPT می‌ماند و `embeddings.api_key` برای `AI_LAB_EMBEDDING_USE_CHAT_KEY=True` از credentials مخصوص GapGPT (`gapgpt_credentials`) استفاده می‌کند تا سوییچ chat به Tars باعث خطای کلید embedding نشود.
+- `scripts/provider` secret scrubbing هر دو کلید (فعال و GapGPT) را پوشش می‌دهد و کلید Tars در `streaming`/`provider.call` در پاسخ یا محتوای نشت‌شده مسدود می‌شود.
+
+### ۶۰.۳ تست و تأیید
+- تست‌های جدید: سوییچ به Tars (base/model/key/حذف reasoning_effort)، مسیر stream با Tars و پاک‌سازی کلید، بازگشت به GapGPT، رمزگذاری کلید در DB، fallback کلید env و کلید خراب، دسترسی/عدم‌نمایش کلید/ثبت رویداد امنیتی در manage.
+- تأیید زنده روی `https://api.tars.chat/v1` با مدل `qwen3.8-flash`: هم JSON chat و هم stream با tool call (`search_references`) از داخل adapter پاسخ درست دادند.
+- تست‌های هدفمند provider/streaming/runtime/hybrid/rollout/release و manage همگی OK. اجرای کامل ۷۲۴ تستِ اپ‌های ai_lab/ai_retrieval/uptodate/manage/ai_feedback فقط یک خطای متغیر در تست جدید `test_switching_back_to_gapgpt_from_dashboard` داشت که رفع و همان کلاس تست دوباره ۴/۴ OK شد.

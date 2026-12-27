@@ -3,6 +3,7 @@ from django.conf import settings
 from django.utils.crypto import salted_hmac
 from apps.core.exceptions import PlatformAPIError
 from .models import SearchAnswer, SearchFeedback
+from apps.ai_lab.provider import runtime
 
 logger = logging.getLogger(__name__)
 
@@ -17,7 +18,7 @@ def save_answer(job_id, user, question, result):
     try:
         record, created = SearchAnswer.objects.get_or_create(pk=job_id, defaults={"user_key": user_key(user), "question": question,
             "question_types": list(dict.fromkeys(p.get("intent", "general") for p in result.get("parts", []))) or ["out_of_scope"],
-            "result": result, "model": settings.AI_LAB_MODEL})
+            "result": result, "model": runtime().get("model")})
         return created or (record.user_key == user_key(user) and record.question == question and record.result == result)
     except Exception:
         # An independent store outage must neither leak connection details nor discard a clinical answer.

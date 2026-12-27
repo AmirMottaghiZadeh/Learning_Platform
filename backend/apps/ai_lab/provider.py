@@ -106,8 +106,30 @@ def evaluation_budget(max_requests, max_seconds):
         _evaluation_budget.reset(token)
 
 
+def runtime():
+    """Active chat provider, read fresh so the manage dashboard switch is live."""
+    from . import provider_store
+    if provider_store.active_provider() == provider_store.PROVIDER_TARS:
+        return provider_store.tars_config()
+    effort = settings.AI_LAB_REASONING_EFFORT
+    if effort is None:
+        effort = settings.AI_LAB_LUNA_REASONING_EFFORT
+    # Cache/release keys must not depend on credential-file availability.
+    try:
+        key = _gapgpt_api_key()
+    except ProviderError:
+        key = ""
+    return {"provider": provider_store.PROVIDER_GAPGPT, "label": "GapGPT",
+            "base_url": settings.AI_LAB_BASE_URL.strip().rstrip("/"),
+            "model": settings.AI_LAB_MODEL,
+            "api_key": key,
+            "reasoning_effort": effort,
+            "planner_reasoning_effort": getattr(settings, "AI_LAB_PLANNER_REASONING_EFFORT", ""),
+            "key_source": "env" if key else ""}
+
+
 def configured_models():
-    return {alias: settings.AI_LAB_MODEL for alias in MODEL_ALIASES}
+    return {alias: runtime()["model"] for alias in MODEL_ALIASES}
 
 
 def response_model_aliases():
@@ -129,9 +151,9 @@ def validate_reported_model(reported, accepted):
 
 
 @sensitive_variables()
-def credentials():
-    keys = {"luna": settings.AI_LAB_API_KEY or settings.AI_LAB_LUNA_API_KEY}
-    if settings.AI_LAB_CREDENTIALS_FILE and not all(keys.values()):
+def _gapgpt_api_key():
+    key = settings.AI_LAB_API_KEY or settings.AI_LAB_LUNA_API_KEY
+    if settings.AI_LAB_CREDENTIALS_FILE and not key:
         path = Path(settings.AI_LAB_CREDENTIALS_FILE)
         try:
             if path.stat().st_mode & 0o077:
@@ -159,23 +181,42 @@ def credentials():
                     labelled_key = match.group()
             elif line.strip():
                 label = line.lower()
-        keys["luna"] = (keys["luna"] or file_keys.get("AI_LAB_API_KEY")
-                        or file_keys.get("AI_LAB_LUNA_API_KEY") or labelled_key)
-    return keys
+        key = (key or file_keys.get("AI_LAB_API_KEY")
+               or file_keys.get("AI_LAB_LUNA_API_KEY") or labelled_key)
+    return key
+
+
+@sensitive_variables()
+def credentials():
+    from . import provider_store
+    if provider_store.active_provider() == provider_store.PROVIDER_TARS:
+        return {"luna": provider_store.tars_config()["api_key"]}
+    return {"luna": _gapgpt_api_key()}
+
+
+@sensitive_variables()
+def gapgpt_credentials():
+    """The original Google/GapGPT credential, independent of the active switch.
+
+    Embeddings and benchmark secret scrubbing must not accidentally use the
+    Tars key just because the chat provider was switched.
+    """
+    return {"luna": _gapgpt_api_key()}
 
 
 @sensitive_variables()
 def call(alias, payload):
     if alias not in MODEL_ALIASES:
         raise ProviderError("MODEL_NOT_SUPPORTED")
-    model = configured_models()[alias]
+    profile = runtime()
+    model = profile["model"]
     if not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9_.:/-]{1,120}", model):
         raise ProviderError("INVALID_MODEL_CONFIGURATION")
     accepted = (model, *response_model_aliases())
     key = credentials().get(alias)
     if not key:
         raise ProviderError("KEY_NOT_CONFIGURED")
-    base = settings.AI_LAB_BASE_URL.strip().rstrip("/")
+    base = profile["base_url"]
     try:
         parsed = urlsplit(base)
         invalid_port = parsed.port is not None and not 1 <= parsed.port <= 65535
@@ -198,7 +239,12 @@ def call(alias, payload):
             raise ProviderError("RESPONSE_TOO_LARGE")
         # An upstream echo cannot leak keys through answers, usage, or debug metadata.
         text = raw.decode()
-        if any(secret and secret in text for secret in credentials().values()) or re.search(r"sk-[A-Za-z0-9_-]{16,}", text):
+        secrets = set(credentials().values())
+        try:
+            secrets.update(gapgpt_credentials().values())
+        except ProviderError:
+            pass
+        if any(secret and secret in text for secret in secrets) or re.search(r"sk-[A-Za-z0-9_-]{16,}", text):
             raise ProviderError("UNSAFE_PROVIDER_RESPONSE")
         data = json.loads(text)
     except HTTPError as exc:
@@ -244,10 +290,7 @@ def parse_json(text):
 
 
 def _chat_once(alias, system, payload, max_tokens):
-    effort = settings.AI_LAB_REASONING_EFFORT
-    if effort is None:
-        effort = settings.AI_LAB_LUNA_REASONING_EFFORT
-    effort = normalize_effort(effort)
+    effort = normalize_effort(runtime().get("reasoning_effort"))
     if effort not in {"", "none", "low", "medium", "high", "xhigh", "max"}:
         raise ProviderError("INVALID_REASONING_EFFORT")
     request = {"messages": [

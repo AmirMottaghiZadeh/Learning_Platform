@@ -681,6 +681,14 @@ AI_LAB_PLANNER_REASONING_EFFORT = config("AI_LAB_PLANNER_REASONING_EFFORT", defa
 AI_LAB_LUNA_API_KEY = config("AI_LAB_LUNA_API_KEY", default="")
 AI_LAB_LUNA_REASONING_EFFORT = config("AI_LAB_LUNA_REASONING_EFFORT", default="low").strip().lower()
 AI_LAB_BASE_URL = config("AI_LAB_BASE_URL", default="https://api.gapgpt.app/v1").strip()
+# Active smart-search chat provider: "gapgpt" or "tars". The manage dashboard
+# can override this at runtime; this environment value is the startup default.
+AI_LAB_PROVIDER = config("AI_LAB_PROVIDER", default="gapgpt").strip().lower()
+AI_LAB_TARS_BASE_URL = config("AI_LAB_TARS_BASE_URL", default="https://api.tars.chat/v1").strip()
+AI_LAB_TARS_MODEL = config("AI_LAB_TARS_MODEL", default="qwen3.8-flash").strip()
+AI_LAB_TARS_API_KEY = config("AI_LAB_TARS_API_KEY", default="")
+AI_LAB_TARS_REASONING_EFFORT = config("AI_LAB_TARS_REASONING_EFFORT", default="").strip().lower()
+AI_LAB_TARS_PLANNER_REASONING_EFFORT = config("AI_LAB_TARS_PLANNER_REASONING_EFFORT", default="").strip().lower()
 AI_LAB_TIMEOUT_SECONDS = config("AI_LAB_TIMEOUT_SECONDS", default=90, cast=int)
 # Wall-clock ceiling for one search. It is a safety net, not a target: a
 # normal hybrid search takes ~45s. Zero disables the ceiling.
