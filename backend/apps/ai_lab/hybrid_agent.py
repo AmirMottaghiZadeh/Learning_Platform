@@ -1377,9 +1377,24 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                         planner_effort = provider_runtime.runtime().get("planner_reasoning_effort")
                         if planner_effort:
                             stream_options["reasoning_effort"] = planner_effort
-                    message, meta = stream_chat(messages,tools=[tool],tool_choice=choice,
-                        max_tokens=call_max_tokens,on_delta=draft,
-                        check_cancelled=check_cancelled, **stream_options)
+                    # A provider that drops the connection mid-stream leaves a
+                    # partial draft on screen. Reset it and ask once more; a
+                    # second cut-off still fails loudly.
+                    retries_left = max(0, int(getattr(settings, "AI_LAB_STREAM_RETRY_ATTEMPTS", 1)))
+                    while True:
+                        try:
+                            message, meta = stream_chat(messages,tools=[tool],tool_choice=choice,
+                                max_tokens=call_max_tokens,on_delta=draft,
+                                check_cancelled=check_cancelled, **stream_options)
+                            break
+                        except ProviderError as exc:
+                            if exc.code != "PROVIDER_STREAM_INCOMPLETE" or retries_left <= 0:
+                                raise
+                            retries_left -= 1
+                            logger.warning("stream_retry stage=%s", stage)
+                            stages.append({"stage": stage + "_retry", "code": exc.code})
+                            if stage == "answering":
+                                on_event({"type": "answer_reset", "part_index": part_index})
                 stages.append({"stage":stage,**meta})
             calls = message.get("tool_calls",[])
             if not calls:

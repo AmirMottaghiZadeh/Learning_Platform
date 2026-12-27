@@ -1,5 +1,6 @@
 """Stream Chat Completions text/tools without exposing provider bodies or reasoning."""
 import json
+import logging
 import re
 import time
 from urllib.parse import urlsplit
@@ -11,6 +12,14 @@ from . import provider, telemetry
 from . import transport_pool
 from . import loadtest
 from .provider import ProviderError
+
+
+logger = logging.getLogger(__name__)
+
+# Gateways spell the same terminal states differently; map them instead of
+# calling a finished stream "incomplete".
+FINISH_ALIASES = {"end_turn": "stop", "stop_sequence": "stop", "eos": "stop", "completed": "stop",
+                  "function_call": "tool_calls", "tool_use": "tool_calls"}
 
 
 def endpoint():
@@ -102,6 +111,7 @@ def stream_chat(messages, *, tools=(), tool_choice="auto", max_tokens=2400,
     if response_format:
         payload["response_format"] = response_format
     content, calls, usage, finish, reported, completed, emitted = "", {}, {}, None, None, False, 0
+    event_count = 0
     # Retain enough trailing characters to detect a credential spanning token
     # boundaries BEFORE any part of that credential reaches a client callback.
     lookbehind = max(128, len(secret) + 8)
@@ -117,6 +127,7 @@ def stream_chat(messages, *, tools=(), tool_choice="auto", max_tokens=2400,
                         raise ProviderError("PROVIDER_HTTP_ERROR",response.status_code)
                     for raw in response_events(response):
                         check_cancelled(); provider.check_deadline()
+                        event_count += 1
                         if raw == "[DONE]":
                             completed = True
                             continue
@@ -148,6 +159,8 @@ def stream_chat(messages, *, tools=(), tool_choice="auto", max_tokens=2400,
                             if not isinstance(choice,dict) or choice.get("index",0) != 0:
                                 raise ProviderError("INVALID_PROVIDER_RESPONSE")
                             finish = choice.get("finish_reason") or finish
+                            if isinstance(finish, str):
+                                finish = FINISH_ALIASES.get(finish.strip().lower(), finish)
                             delta = choice.get("delta") or {}
                             if not isinstance(delta,dict):
                                 raise ProviderError("INVALID_PROVIDER_RESPONSE")
@@ -185,6 +198,13 @@ def stream_chat(messages, *, tools=(), tool_choice="auto", max_tokens=2400,
                                     if len(call["function"][field])>8000:
                                         raise ProviderError("INVALID_MODEL_OUTPUT")
                 if not completed or finish not in {"stop","tool_calls","length"}:
+                    # Say WHICH way it ended so a cut-off stream (no terminator)
+                    # is never confused with a finished one with an odd reason.
+                    logger.warning(
+                        "provider_stream_incomplete provider=%s model=%s done_seen=%s finish=%r events=%s "
+                        "content_chars=%s tool_calls=%s elapsed_ms=%s", active.get("provider"), model,
+                        completed, finish if isinstance(finish, str) else None, event_count, len(content),
+                        len(calls), round((time.monotonic()-started)*1000))
                     raise ProviderError("PROVIDER_STREAM_INCOMPLETE")
                 if finish == "length":
                     raise ProviderError("MODEL_OUTPUT_TRUNCATED")

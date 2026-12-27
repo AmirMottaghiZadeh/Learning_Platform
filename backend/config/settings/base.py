@@ -684,6 +684,8 @@ AI_LAB_BASE_URL = config("AI_LAB_BASE_URL", default="https://api.gapgpt.app/v1")
 # Active smart-search chat provider: "gapgpt" or "tars". The manage dashboard
 # can override this at runtime; this environment value is the startup default.
 AI_LAB_PROVIDER = config("AI_LAB_PROVIDER", default="gapgpt").strip().lower()
+# One re-ask when the provider cuts a stream off before its terminator (0 disables).
+AI_LAB_STREAM_RETRY_ATTEMPTS = config("AI_LAB_STREAM_RETRY_ATTEMPTS", default=1, cast=int)
 AI_LAB_TARS_BASE_URL = config("AI_LAB_TARS_BASE_URL", default="https://api.tars.chat/v1").strip()
 AI_LAB_TARS_MODEL = config("AI_LAB_TARS_MODEL", default="qwen3.8-flash").strip()
 AI_LAB_TARS_API_KEY = config("AI_LAB_TARS_API_KEY", default="")

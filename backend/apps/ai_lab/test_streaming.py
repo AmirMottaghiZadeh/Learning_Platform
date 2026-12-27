@@ -178,3 +178,20 @@ class StreamingProviderTests(SimpleTestCase):
             with self.assertRaisesMessage(provider.ProviderError,"SEARCH_CANCELLED"):
                 streaming.stream_chat([],check_cancelled=MagicMock(side_effect=provider.ProviderError("SEARCH_CANCELLED")))
         client.return_value.__enter__.return_value.stream.assert_not_called()
+
+
+class StreamEndingTests(StreamingProviderTests):
+    def test_gateway_finish_aliases_are_a_finished_stream(self):
+        for alias in ("end_turn", "stop_sequence", "eos"):
+            with self.subTest(alias=alias):
+                client = self.mock_client([{"content": "پاسخ مستند فارسی. "*20}], finish=alias)
+                with patch.object(streaming.httpx, "Client", client):
+                    message, _ = streaming.stream_chat([])
+                self.assertTrue(message["content"])
+
+    def test_cut_off_stream_logs_which_way_it_ended(self):
+        client = self.mock_client([{"content": "پاسخ"}], done=False)
+        with patch.object(streaming.httpx, "Client", client), self.assertLogs(streaming.logger, "WARNING") as logs, \
+                self.assertRaisesMessage(provider.ProviderError, "PROVIDER_STREAM_INCOMPLETE"):
+            streaming.stream_chat([])
+        self.assertIn("done_seen=False", logs.output[0])

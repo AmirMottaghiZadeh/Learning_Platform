@@ -82,6 +82,33 @@ class HybridAgentTests(SimpleTestCase):
             regimen_drugs=["venlafaxine"])
         self.assertIn(dose.id, [p.id for p in ordered[:2]])
 
+    def test_cut_off_answer_stream_is_reset_and_asked_once_more(self):
+        r=self.retriever([[reference(1)]])
+        messages=[tool(),ProviderError("PROVIDER_STREAM_INCOMPLETE"),
+                  {"role":"assistant","content":"پاسخ فارسی مستند با توضیح کافی. [P1]"}]
+        events=[]
+        def stream(*args, **kwargs):
+            item = messages.pop(0)
+            if isinstance(item, Exception):
+                raise item
+            return item, {}
+        with patch.object(agent,"stream_chat",side_effect=stream), patch.object(agent,"chat",side_effect=approved):
+            result=agent.answer_hybrid("سؤال؟",[],None,retriever=r,on_event=events.append)
+        self.assertEqual(result["parts"][0]["status"],"answered")
+        self.assertTrue(any(e.get("type")=="answer_reset" for e in events))
+
+    def test_second_cut_off_still_fails_loudly(self):
+        r=self.retriever([[reference(1)]])
+        messages=[tool(),ProviderError("PROVIDER_STREAM_INCOMPLETE"),ProviderError("PROVIDER_STREAM_INCOMPLETE")]
+        def stream(*args, **kwargs):
+            item = messages.pop(0)
+            if isinstance(item, Exception):
+                raise item
+            return item, {}
+        with patch.object(agent,"stream_chat",side_effect=stream), patch.object(agent,"chat",side_effect=approved):
+            with self.assertRaisesMessage(ProviderError,"PROVIDER_STREAM_INCOMPLETE"):
+                agent.answer_hybrid("سؤال؟",[],None,retriever=r)
+
     def test_validated_planner_tag_queries_reach_the_retriever(self):
         r = self.retriever([[reference(1)]])
         messages = [
