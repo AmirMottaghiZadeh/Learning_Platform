@@ -819,6 +819,13 @@ def analyze(question):
         contexts.append(key.split(":", 1)[-1])
     for key in tagging.keys("intent"):
         intents.append(key.split(":", 1)[-1])
+    # «بدون عارضه» / «بی‌عارضه» means uncomplicated (no complication), not a
+    # request for adverse effects. Keep the intent only when the question also
+    # names an actual adverse-effect request.
+    if ("adverse" in intents
+            and re.search(r"(?:بدون|بی|فاقد)\s*[\u200c ]?عارضه", question)
+            and not re.search(r"عوارض|عارضه\s*(?:جانبی|دارویی)|side effect|adverse", question, re.I)):
+        intents = [item for item in intents if item != "adverse"]
     for key in tagging.keys("population"):
         population.append(key.split(":", 1)[-1])
 

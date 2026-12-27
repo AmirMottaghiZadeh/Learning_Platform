@@ -69,6 +69,13 @@ def _text(value, minimum=1):
     return cleaned
 
 
+_NON_CONDITION_WORDS = frozenset({
+    "attention", "risk", "risks", "uncomplicated", "complicated", "simple", "complex",
+    "multiple", "treatment", "management", "evaluation", "diagnosis", "overview",
+    "patient", "info", "information", "therapy", "general", "adult", "adults",
+})
+
+
 def clean_conditions(rows):
     """Normalize condition labels for retrieval matching.
 
@@ -97,6 +104,10 @@ def clean_conditions(rows):
         words = [word for word in lexical.tokens(clean)
                  if word not in lexical.STOP_WORDS
                  and word not in lexical.SUSPICION_QUALIFIERS]
+        if not words or all(word in _NON_CONDITION_WORDS for word in words):
+            # Generic meta words recorded by the planner/lexicon are not
+            # clinical conditions and must not steer scope.
+            continue
         stems = frozenset(lexical.title_stem(word) for word in words)
         cleaned.append((item, stems))
     kept = []

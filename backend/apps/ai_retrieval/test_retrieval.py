@@ -662,6 +662,25 @@ class HybridRetrievalTests(TestCase):
             trusted_tag_ids={"3851", "3852"})
         self.assertEqual(roots, ["3851"])
 
+    def test_joint_condition_article_is_preferred_for_multi_condition_question(self):
+        from apps.ai_lab.question_profile import validate
+        self.write_article("3851", fixtures.html("Beta blockers", "Asthma caution source."),
+                           title="Treatment of hypertension in asthma and COPD")
+        self.write_article("3852", fixtures.html("Treatment", "Hypertension source."),
+                           title="Treatment of hypertension in adults")
+        self.build_reference(force=True)
+        call_command("build_hybrid_index", stdout=StringIO())
+        self.generation = RetrievalGeneration.objects.latest("created_at")
+        profile = validate({"kind": "drug_disease", "objectives": ["treatment"],
+            "focus": "hypertension medication in asthma", "regimen_requested": True,
+            "conditions": [{"name": "asthma", "status": "reported"},
+                           {"name": "hypertension", "status": "reported"}],
+            "medications": [], "findings": [], "constraints": [], "care_setting": "general"})
+        roots = self.retriever()._choose_roots(
+            ["3852", "3851"], "hypertension treatment in asthma", "general", "topic",
+            "treatment", profile, limit=1, tag_order={"3852": 0, "3851": 1})
+        self.assertEqual(roots, ["3851"])
+
     def test_patient_handout_does_not_become_a_clinical_root(self):
         from apps.ai_lab.question_profile import validate
         self.write_article("3851", fixtures.html("Treatment", "Patient handout source."),

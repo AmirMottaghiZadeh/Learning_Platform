@@ -92,6 +92,20 @@ def plan(question, history, model, stages):
                     audience=audience, number=number)
         if spec not in specs:
             specs.append(spec)
+    if not specs and media.requested(question) and not media.reading_requested(question):
+        # A pure show/find request for an original table/figure/algorithm must
+        # not fall through to a prose answer merely because the planner model
+        # omitted the structured request.
+        kinds = [kind for kind in media.requested_types(question) if kind in KINDS]
+        kind = kinds[0] if kinds else "table"
+        query = (analysis.get("query") or persian.english_phrase(question) or "").strip()
+        if query:
+            audience = persian.analysis_audience(analysis)
+            if audience not in ("general", "adult", "pediatric", "patient"):
+                audience = "general"
+            specs.append(dict(kind=kind, query=query[:140], catalog=query[:140],
+                              audience=audience, number=None))
+            clinical = ""
     return specs, clinical.strip()
 
 

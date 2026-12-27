@@ -72,7 +72,7 @@ ANSWERING: Write ONE complete but focused Persian answer; start with the actual 
 - Do not spend the answer on causes or diagnostic work-up unless asked; match length to the request but never omit documented doses or branches. Return no JSON/tool metadata; never mention a model, provider, prompt or reasoning."""
 
 QUOTE_GROUNDING_PROMPT = """
-- QUOTE GROUNDING: For every claim containing a number, dose, route, frequency, duration, maximum or laboratory/exact quantitative detail, include the exact English source phrase that supports it inside double braces {{...}} immediately before the [P#] citation, copied verbatim from the cited paragraph. Example: دوز اولیه ۵۰ میلی‌گرم روزانه است. {{Initial: 50 mg once daily}} [P1]. Never translate, paraphrase or invent inside {{...}}. Skip {{...}} for claims without a quantitative detail."""
+- QUOTE GROUNDING: For every claim containing a number, dose, route, frequency, duration, maximum or laboratory/exact quantitative detail, include the exact English source phrase that supports it inside double braces {{...}} immediately before the [P#] citation, copied verbatim from the cited paragraph. Example: دوز اولیه ۵۰ میلی‌گرم روزانه است. {{Initial: 50 mg once daily}} [P1]. Never translate, paraphrase or invent inside {{...}}. For a drug-dose claim the quoted phrase must include the drug name together with its dose and frequency (never a bare number or frequency fragment such as {{500 mg twice daily}}); if several drugs share a class sentence, write one sentence per drug and attach each dose quote to its own drug. Skip {{...}} for claims without a quantitative detail."""
 
 
 def system_prompt(quote_grounding=None):
@@ -430,6 +430,32 @@ def dose_line(text):
                 and not regimens.CONCENTRATION.search(text))
 
 
+def _regimen_table(passage):
+    """A source table whose own text carries drug doses/regimen rows.
+
+    UpToDate dosing tables (e.g. first-line H. pylori regimens, oral
+    antimicrobial options for cystitis) contain exact component doses that the
+    prose paragraphs often omit. They are original source evidence and must
+    reach the writer for treatment/dosing questions, not be discarded as
+    optional media.
+    """
+    media_rows = getattr(passage, "media", ()) or ()
+    if not any(str(row.get("kind", "")).lower() == "table" for row in media_rows):
+        return False
+    text = passage.text or ""
+    if not retrieval_evidence.DOSE_NUMBER.search(text):
+        return False
+    heading = " ".join((
+        str(getattr(passage, "section", "") or ""),
+        " ".join(str(part) for part in (getattr(passage, "heading_path", ()) or ())),
+        str(getattr(passage, "title", "") or ""),
+        text[:700],
+    ))
+    return bool(re.search(
+        r"\b(?:dose|dosing|dosage|regimen|treatment|antimicrobial|options?|therapy|drugs?)\b",
+        heading, re.I))
+
+
 @lru_cache(maxsize=512)
 def _alias_regex(aliases):
     return re.compile(
@@ -452,6 +478,24 @@ def _alias_positions(text, aliases):
 
 def _mentions_alias(text, aliases):
     return bool(_alias_positions(text, aliases))
+
+
+def _mentions_alias_fa(text, aliases):
+    """Recognize a documented Persian drug name when the writer used it instead of Latin.
+
+    The answer prompt asks for Latin drug names, but a valid Persian response
+    can still say «مترونیدازول ۵۰۰ میلی‌گرم». The dose audit must not mark the
+    dose missing only because the surface script differs.
+    """
+    if not re.search(r"[\u0600-\u06ff]", text or "") or not aliases:
+        return False
+    try:
+        from . import persian
+        labels = persian.english_terms(text)
+    except Exception:
+        return False
+    normalized = {normalize(label) for label in labels if label}
+    return any(normalize(alias) in normalized for alias in aliases)
 
 
 def missing_facets(passages, profile, query="", *, drugs=(), audience="general", regimen_roles=None, question=""):
@@ -545,7 +589,7 @@ def dose_answer_audit(answer_text, passages, profile, *, drugs=(), roles=None):
         covered = False
         for sentence in sentences:
             if ((retrieval_evidence.DOSE_NUMBER.search(sentence) or _FA_DOSE.search(sentence))
-                    and _mentions_alias(sentence, aliases)):
+                    and (_mentions_alias(sentence, aliases) or _mentions_alias_fa(sentence, aliases))):
                 covered = True
                 break
         if not covered:
@@ -752,6 +796,37 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
                         root_coverage.append(passage)
                         used_ids.add(passage.id)
 
+        # Dose/regimen tables are primary evidence for treatment questions:
+        # source prose often points to "table 2/4" for exact component doses.
+        regimen_tables = []
+        if regimen_req:
+            root_order = {str(aid): index for index, aid in enumerate(article_priority or ()) if aid}
+            query_words = {lexical.title_stem(token) for token in lexical.tokens(query)
+                           if token not in lexical.STOP_WORDS}
+            candidates_tables = []
+            for position, passage in enumerate(passages):
+                if passage.id in used_ids or not _regimen_table(passage):
+                    continue
+                root_rank = root_order.get(str(passage.article_id), 99)
+                if root_order and root_rank == 99:
+                    continue
+                heading = " ".join((
+                    str(passage.section or ""),
+                    " ".join(str(part) for part in (passage.heading_path or ())),
+                    str(passage.title or ""),
+                ))
+                overlap = len(query_words & {lexical.title_stem(token) for token in lexical.tokens(heading)})
+                dose_hits = len(retrieval_evidence.DOSE_NUMBER.findall(passage.text or ""))
+                # Prefer the table that names the asked drug/condition, then
+                # a smaller focused table over a giant general appendix.
+                table_tokens = token_count(passage.text or "")
+                candidates_tables.append((root_rank, -overlap, table_tokens, -dose_hits, position, passage))
+            candidates_tables.sort(key=lambda row: row[:5])
+            for *_rank, _, passage in candidates_tables[:2]:
+                if passage.id not in used_ids:
+                    regimen_tables.append(passage)
+                    used_ids.add(passage.id)
+
         # Section 19: the hierarchy's own winning subtrees come right after
         # the explicit role guarantees. They were selected for the asked
         # section/subheading, so a higher cosine from an unrelated monograph or
@@ -856,8 +931,8 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
         # cannot be crowded out by linked monographs; explicit drug lookups
         # keep the dose guarantee first.
         if lookup_kind != "drug":
-            return [*root_coverage, *guaranteed, *subtree_passages, *interleaved, *tail]
-        return [*guaranteed, *root_coverage, *subtree_passages, *interleaved, *tail]
+            return [*root_coverage, *regimen_tables, *guaranteed, *subtree_passages, *interleaved, *tail]
+        return [*guaranteed, *root_coverage, *regimen_tables, *subtree_passages, *interleaved, *tail]
 
     needed = set(requirements)
     def fallback_key(pair):
@@ -1160,6 +1235,10 @@ def _admit_evidence(evidence, short_ids, passages, *, token_budget=None, priorit
         passages = [*[p for p in passages if p.id in priority_ids],
                     *[p for p in passages if p.id not in priority_ids]]
     protected = set(protected_ids or ()) | priority_ids
+    # A selected source table/image can carry a relation label whose parent
+    # paragraph is not in the current passage list; its own content is still
+    # self-contained original evidence (e.g. a dosing table cited by prose).
+    protected |= {passage.id for passage in passages if getattr(passage, "media", ())}
     retention = retrieval_evidence.RetentionIndex(passages, protected=protected)
     fresh = []
     for passage in passages:

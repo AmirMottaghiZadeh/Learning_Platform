@@ -31,7 +31,9 @@ ALGORITHM_LABEL = re.compile(
 LOOKUP_WORDS = set("show find display table tables figure figures image images picture pictures please give chart diagram text reference original article".split())
 RESULT_LIMIT = 2
 TABLE_READING = re.compile(
-    r"توضیح|بخوان|بخون|خواندن|تفسیر|تحلیل|خلاصه|مقایسه|طبق\s+جدول|(?:بر\s+اساس|از\s+روی)\s+جدول|"
+    r"توضیح|بخوان|بخون|خواندن|تفسیر|تحلیل|خلاصه|"
+    r"(?:مقایسه|تحلیل|بررسی)\s*(?:کن|نمایید|بکن|کنید)|مقایسهٔ\s+جدول|"
+    r"طبق\s+جدول|(?:بر\s+اساس|از\s+روی)\s+جدول|"
     r"جدول(?:\s+\d+)?\s+(?:چی\s+می[\s‌]*گ|چه\s+می[\s‌]*گو|چه چیزی)|"
     r"\b(?:read|explain|interpret|analy[sz]e|summari[sz]e)\b|\baccording to (?:the )?table\b",
     re.I,

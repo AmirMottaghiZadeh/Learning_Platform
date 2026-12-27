@@ -11,6 +11,10 @@ class MediaIntentTests(SimpleTestCase):
         for query in ["جدول درمان کودکان","عکس بیماری","شکل شماره ۲","show the management table"]:
             self.assertTrue(media.requested(query))
 
+    def test_comparison_table_show_request_is_not_a_table_reading_request(self):
+        self.assertFalse(media.reading_requested("جدول مقایسهٔ داروهای ضدانعقاد خوراکی را نشان بده."))
+        self.assertTrue(media.reading_requested("جدول مقایسه را تحلیل کن و توضیح بده"))
+
 
 class MediaSearchTests(TestCase):
     # CI/local runs can route retrieval to default; a dedicated alias exists

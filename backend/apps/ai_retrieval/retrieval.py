@@ -279,6 +279,11 @@ _GENERIC_TAG_ALIASES = frozenset({
     "patient", "patients", "patient education", "drug", "drugs", "medication", "medications",
     "treatment", "therapy", "management", "disease", "diseases", "disorder", "disorders",
     "syndrome", "condition", "conditions", "acute", "chronic", "severe", "mild",
+    "uncomplicated", "complicated", "simple", "complex", "antibiotic", "antibiotics",
+    "analgesic", "analgesics", "attention", "risk", "risks", "recurrence", "recurrent",
+    "primary", "secondary", "initial", "first", "second", "multiple", "asymptomatic",
+    "symptomatic", "prevention", "screening", "evaluation", "diagnosis", "comparison",
+    "pharmacotherapy", "drug therapy",
 })
 
 
@@ -429,6 +434,34 @@ class HybridRetriever:
             return True
         return self.scope.follow(parent, target, limit=max(1, settings.AI_LAB_SOURCE_CONTEXT_LINKED_ARTICLES), kind=kind)
 
+    def _joint_condition_article_ids(self, profile, *, limit=12):
+        """Articles whose titles cover every active condition of a multi-condition question.
+
+        A co-condition chapter can be absent from each individual condition's
+        topic list (e.g. "Treatment of hypertension in asthma and COPD" for
+        asthma + hypertension). Title metadata is immutable, so this scan is
+        cheap and never queries paragraphs or embeddings.
+        """
+        names = [
+            str(row.get("name", "") if isinstance(row, dict) else row).strip()
+            for row in (profile or {}).get("conditions", ()) or ()
+            if not (isinstance(row, dict) and row.get("status") == "excluded")
+            and str(row.get("name", "") if isinstance(row, dict) else row).strip()
+        ]
+        if len(names) < 2:
+            return []
+        prepared = [regimens.prepare_condition(name) for name in names]
+        prepared = [item for item in prepared if item is not None]
+        if len(prepared) < 2:
+            return []
+        result = []
+        for source_id, _title, _stems, scope in article_title_catalog(self.generation.source_generation):
+            if all(regimens.condition_matches_prepared(item, scope) for item in prepared):
+                result.append(source_id)
+                if len(result) >= limit:
+                    break
+        return result
+
     def _choose_roots(self, identifiers, query, audience, lookup_kind, intent, profile, *, groups=(), limit=None, preferred=(), tag_order=None, trusted_tag_ids=()):
         rows = list(ReferenceArticle.objects.filter(generation_id=self.generation.source_generation,
             source_id__in=list(dict.fromkeys(identifiers))[:200], is_directory=False).only(
@@ -537,6 +570,19 @@ class HybridRetriever:
                 return False
             return True
 
+        joint_condition_names = [
+            str(row.get("name", "") if isinstance(row, dict) else row).strip()
+            for row in (profile or {}).get("conditions", ()) or ()
+            if not (isinstance(row, dict) and row.get("status") == "excluded")
+            and str(row.get("name", "") if isinstance(row, dict) else row).strip()
+        ]
+
+        def joint_condition_match(article):
+            if len(joint_condition_names) < 2:
+                return False
+            title = article.title or ""
+            return all(regimens.condition_matches(name, title) for name in joint_condition_names)
+
         requested_context = set(context_canon)
         for row in (profile or {}).get("conditions", ()) or ():
             name = row.get("name", "") if isinstance(row, dict) else str(row)
@@ -616,6 +662,9 @@ class HybridRetriever:
             return (lookup_kind == "drug" and not drug, lookup_kind == "drug" and not exact_drug,
                 audience == "pediatric" and adult_only,
                 (audience == "adult" or (lookup_kind == "drug" and audience == "general")) and pediatric,
+                # A chapter that covers every named co-condition is the most
+                # specific source for a multi-condition question.
+                not joint_condition_match(article),
                 # search.db tag order is the primary topic-discovery ranking;
                 # a tag row that fails condition/context relevance is demoted
                 # behind relevant title-catalog rows instead of polluting scope.
@@ -874,12 +923,10 @@ class HybridRetriever:
                                        tag_queries=tag_queries)
         named_monographs = self._named_monographs(query, profile, audience)
         update_ids = self._update_article_ids(query, audience)
+        joint_ids = self._joint_condition_article_ids(profile)
         identifiers = self.article_shortlist(
-            [*update_ids, *named_monographs, *catalog], query, audience, intent, lookup_kind, profile)
-        if lookup_kind == "drug":
-            preferred = (*update_ids, *named_monographs)
-        else:
-            preferred = (*update_ids, *named_monographs)
+            [*joint_ids, *update_ids, *named_monographs, *catalog], query, audience, intent, lookup_kind, profile)
+        preferred = (*joint_ids, *update_ids, *named_monographs)
         roots = self._choose_roots(identifiers, query, audience, lookup_kind, intent, profile,
                                    groups=getattr(self, "_catalog_groups", ()), limit=limit,
                                    preferred=preferred, tag_order=tag_order,
@@ -1316,13 +1363,11 @@ class HybridRetriever:
         # No exact alias is still a fallback scope, even when the global
         # shortlist finds the article: the rebind rule keys off this flag.
         fallback = not catalog and settings.AI_LAB_INITIAL_SEARCH_FALLBACK
-        catalog = list(dict.fromkeys([*update_ids, *catalog, *named_monographs]))
+        joint_ids = self._joint_condition_article_ids(profile)
+        catalog = list(dict.fromkeys([*joint_ids, *update_ids, *catalog, *named_monographs]))
         with telemetry.operation("scope_shortlist"):
             identifiers = self.article_shortlist([*preferred, *catalog], query, audience, intent, lookup_kind, profile)
-        if lookup_kind == "drug":
-            preferred_roots = (*update_ids, *preferred, *named_monographs)
-        else:
-            preferred_roots = (*update_ids, *preferred, *named_monographs)
+        preferred_roots = (*joint_ids, *update_ids, *preferred, *named_monographs)
         root_limit = settings.AI_LAB_SOURCE_CONTEXT_SHORTLIST_ARTICLES
         if tag_ids:
             # One tag scope is a bounded set of curated roots, not all 16
@@ -1543,6 +1588,7 @@ class HybridRetriever:
             normalize(query) for query in (tag_queries or ())
             if isinstance(query, str) and normalize(query)
         ))[:8]
+        queries = [query for query in queries if query not in _GENERIC_TAG_ALIASES]
         if not queries:
             return [], []
         cache_key = "tag-topic-ids:v2:" + salted_hmac("tag-topic-ids", json.dumps([
@@ -2416,9 +2462,12 @@ class HybridRetriever:
             if followup or scope_ordered:
                 # A follow-up refinement and a tag-scoped first topic both keep
                 # the already-bound scope order: hierarchy must not reselect a
-                # different catalog of articles.
+                # different catalog of articles. The bound roots themselves are
+                # the curated condition anchor, including synonym-titled
+                # articles such as "Acute simple cystitis" for UTI.
                 shortlist = scope_ordered or (
                     list(self.scope.ids) if settings.AI_LAB_TAG_SCOPED_SEARCH else [])
+                condition_catalog = [str(item) for item in (self.scope.roots or ())]
             else:
                 catalog = self.catalog_ids(query, audience, intent, lookup_kind, question_profile,
                                            tag_queries=getattr(self, "_active_tag_queries", ()))

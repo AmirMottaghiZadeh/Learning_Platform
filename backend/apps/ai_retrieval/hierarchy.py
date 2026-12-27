@@ -739,7 +739,7 @@ def select_section_subtrees(generation_id, articles, query, *, context,
     if float(min_title_score or 0.0) > 0:
         above = [
             (article, score) for article, score in ranked_scored
-            if score >= float(min_title_score)
+            if score >= float(min_title_score) or article.source_id in catalog_ids
         ]
         ranked_scored = above or ranked_scored[:1]
     # Semantic condition gate: embeddings compare each candidate's head title

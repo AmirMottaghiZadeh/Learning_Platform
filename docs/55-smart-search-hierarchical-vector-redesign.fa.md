@@ -2532,3 +2532,39 @@ AI_LAB_SCOPE_FALLBACK_MAX_ROOTS=5
 
 ### ۵۸.۶ تست
 - تست کامل سه اپ پس از این تغییرات: **۶۷۶/۶۷۶ OK** (۱۶۲ ثانیه).
+
+
+---
+
+## ۵۹. ریشه‌یابی و اصلاح پنج سؤال گزارش‌شده + گزارش خام ۵ فاز (۲۰۲۶-۱۲-۲۷)
+
+خروجی واقعی مرحله‌به‌مرحلهٔ قبل/بعد این پنج سؤال در فایل جداگانهٔ `docs/59-five-phase-qa-report.fa.md` ثبت شده است. خلاصهٔ ریشه‌ای:
+
+### ۵۹.۱ عفونت ادراری بدون عارضه
+- `بدون عارضه` در `persian.analyze` به‌اشتباه intent `adverse` می‌ساخت؛ اصلاح شد که فقط در حضور درخواست واقعی عوارض (`عوارض/عارضه جانبی/عارضه دارویی/side effect/adverse`) بماند.
+- تگ‌های عمومی (`uncomplicated`, `antibiotics`, `attention`, ...) از `tag_topic_ids` حذف و `_GENERIC_TAG_ALIASES` گسترش یافت (کش `tag-topic-ids:v2`). `question_profile.clean_conditions` هم واژه‌های عمومی را شرط بالینی حساب نمی‌کند.
+- در search اسکوپ‌شده، `scope.roots` به‌عنوان `condition_catalog` به hierarchy داده می‌شود تا مقالهٔ synonym-titled (`Acute simple cystitis`) لنگر بماند و گیت `min_title_score` آن را حذف نکند.
+- نتیجه: جدول `Oral antimicrobial options for acute simple cystitis in nonpregnant adults` وارد شواهد شد و پاسخ دوز هر دارو را با نام همان دارو آورد.
+
+### ۵۹.۲ هلیکوباکتر پیلوری
+- جدول‌های دوز/رژیم media در admission به‌دلیل relation orphan و بودجه حذف می‌شدند. `_regimen_table` اضافه شد و `ordered_evidence` تا دو جدول دوز/رژیم را با اولویت ریشه و هم‌پوشانی پرس‌وجو جلو می‌اندازد.
+- `_admit_evidence` همهٔ passages دارای media را از drop رابطه‌ای محافظت می‌کند.
+- راهنمای ترجمه: شمارش کامل هر رژیم با نام اجزا، دوز، فرکانس و مدت؛ ممنوعیت گفتن «دوز در دسترس نیست» وقتی جدول آن را دارد.
+- `dose_answer_audit` با `_mentions_alias_fa` نام داروی فارسی را هم می‌شناسد تا پاسخ درست به‌اشتباه partial نشود.
+
+### ۵۹.۳ آسم + فشار خون بالا
+- `_joint_condition_article_ids` عنوان‌هایی را که همهٔ شرایط فعال را پوشش می‌دهند از کاتالوگ عنوان‌ها پیدا می‌کند (بدون کوئری متن/embedding) و در `_bind_scope` و `_choose_roots` اولویت می‌دهد.
+- نتیجه: مقالهٔ `Treatment of hypertension in asthma and COPD` (۳۸۳۱) ریشهٔ اول شد و پاسخ احتیاط بتابلوکر، گزینهٔ ACE/ARB + CCB و ملاحظات دیورتیک را آورد.
+
+### ۵۹.۴ درخواست «جدول مقایسهٔ ضدانعقادها»
+- `TABLE_READING` دیگر واژهٔ «مقایسه» را به‌تنهایی reading request نمی‌داند (فقط افعال خواندن/تحلیل/بررسی یا «مقایسهٔ جدول»).
+- `resource_lookup.plan` برای درخواست صریح media و نبود spec از planner یک fallback قطعی می‌سازد (نوع از `requested_types`، پرس‌وجو از `analysis.query`/`english_phrase`).
+- نتیجه: پاسخ `result_type=resources` با دو جدول اصلی (مقایسهٔ warfarin/DOACs و کارآزمایی‌های DOAC vs warfarin در AF).
+
+### ۵۹.۵ میگرن و `PROVIDER_STREAM_INCOMPLETE`
+- ریشه در provider است نه retrieval: در لاگ خام SSE (`/tmp/stream_debug.log`) استریم upstream پیش از `finish_reason`/`[DONE]` تمام شد؛ parser سخت‌گیر `streaming.py` این را `PROVIDER_STREAM_INCOMPLETE` می‌کند و تست‌ها هم عمداً replay پاسخ ناقص را رد می‌کنند.
+- fallback غیراستریمی و retry موقت هر دو حذف شدند تا خطا پنهان نشود. چند اجرای مجدد همان سؤال با کد نهایی سالم بود و `stages` فقط `planning`/`answering` داشت؛ پاسخ کامل با تریپتان/سوماتریپتان و دوزها تولید شد.
+
+### ۵۹.۶ تست و بازترِیس
+- تست کامل سه اپ: ۶۷۸/۶۷۸ OK (پس از حذف retry)؛ تست‌های متمرکز پس از پاک‌سازی نهایی: ۸۹/۸۹ OK.
+- ترِیس‌های واقعی همهٔ پنج سؤال با کد نهایی `status=ok/answered` هستند (UTI ۲ item، H. pylori ۱۰ item، Asthma ۷ item، Anticoag resources ۲ item، Migraine ۷ item).
