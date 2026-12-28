@@ -17,9 +17,9 @@ from .provider import ProviderError
 logger = logging.getLogger(__name__)
 
 # Gateways spell the same terminal states differently; map them instead of
-# calling a finished stream "incomplete".
+# calling a finished stream "incomplete" (or re-asking one that hit its cap).
 FINISH_ALIASES = {"end_turn": "stop", "stop_sequence": "stop", "eos": "stop", "completed": "stop",
-                  "function_call": "tool_calls", "tool_use": "tool_calls"}
+                  "function_call": "tool_calls", "tool_use": "tool_calls", "max_tokens": "length"}
 
 
 def endpoint():

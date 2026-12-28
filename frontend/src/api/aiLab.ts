@@ -24,7 +24,8 @@ export type LabResult = {
     overview_fa?: string; retrieval?: { selected_passages?: number; reviewed_passages?: number; selected_articles?: number;
       reviewed_articles?: number; early_stopped?: boolean; stop_reason?: string; limited?: boolean } }[];
   warnings: { source: string; code: string }[];
-  stages: { stage: string; model: string; latency_ms: number; usage: Record<string, number> }[];
+  stages: ({ stage: string; model: string; latency_ms: number; usage: Record<string, number> }
+    | { stage: string; code: string })[];
 };
 export type LabJob = {
   status: "running" | "complete" | "failed"; stage?: string; result?: LabResult;

@@ -2590,3 +2590,20 @@ AI_LAB_SCOPE_FALLBACK_MAX_ROOTS=5
 - تست‌های جدید: سوییچ به Tars (base/model/key/حذف reasoning_effort)، مسیر stream با Tars و پاک‌سازی کلید، بازگشت به GapGPT، رمزگذاری کلید در DB، fallback کلید env و کلید خراب، دسترسی/عدم‌نمایش کلید/ثبت رویداد امنیتی در manage.
 - تأیید زنده روی `https://api.tars.chat/v1` با مدل `qwen3.8-flash`: هم JSON chat و هم stream با tool call (`search_references`) از داخل adapter پاسخ درست دادند.
 - تست‌های هدفمند provider/streaming/runtime/hybrid/rollout/release و manage همگی OK. اجرای کامل ۷۲۴ تستِ اپ‌های ai_lab/ai_retrieval/uptodate/manage/ai_feedback فقط یک خطای متغیر در تست جدید `test_switching_back_to_gapgpt_from_dashboard` داشت که رفع و همان کلاس تست دوباره ۴/۴ OK شد.
+
+---
+
+## ۶۱. قطع‌شدن استریم پاسخ: تشخیص پایان استریم + یک retry محدود — ۲۰۲۶-۱۲-۲۷
+
+### ۶۱.۱ نشانه و محدودهٔ خطا
+- لاگ سرور برای «دارودرمانی حمله حاد میگرن شدید»: مرحلهٔ `answering`، `first_answer_delta_ms≈18s`، بخشی از پاسخ استریم شده و سپس `PROVIDER_STREAM_INCOMPLETE` raise شده (`streaming.py`، بررسی پایانی پس از پایان iteration).
+- این خطا فقط دو راه دارد: `[DONE]` دیده نشده، یا `finish_reason` در `{stop, tool_calls, length}` نبوده. لاگ قبلی نمی‌گفت کدام؛ «provider وسط تولید قطع کرده» استنتاج بود، نه اثبات.
+
+### ۶۱.۲ تغییرها
+- **رده‌بندی پایان**: `FINISH_ALIASES` نام‌های مختلف gatewayها برای یک پایان یکسان را نگاشت می‌کند: `end_turn`/`stop_sequence`/`eos`/`completed` → `stop`، `function_call`/`tool_use` → `tool_calls`، `max_tokens` → `length` (یعنی `MODEL_OUTPUT_TRUNCATED`، نه استریم ناقص و نه retry بیهوده). استریمی که نه `finish_reason` معتبر دارد و نه `[DONE]` همچنان رد می‌شود؛ سخت‌گیری parser حفظ شده.
+- **لاگ تشخیصی**: درست پیش از raise یک `warning` ثبت می‌شود: `provider_stream_incomplete provider=… model=… done_seen=… finish=… events=… content_chars=… tool_calls=… elapsed_ms=…`. فقط شکل استریم، بدون محتوا. تفسیر: `done_seen=False finish=None` = قطع وسط تولید توسط سرویس‌دهنده؛ `done_seen=False finish='stop'` = پایان اعلام شده ولی `[DONE]` نفرستاده؛ `done_seen=True finish='…'` = واژگان پایان ناشناخته (رشتهٔ دقیق در لاگ).
+- **یک retry محدود** (`AI_LAB_STREAM_RETRY_ATTEMPTS`، پیش‌فرض ۱، `0` = خاموش): فقط برای `PROVIDER_STREAM_INCOMPLETE`. در `answering` رویداد موجود `answer_reset` ارسال می‌شود تا draft کلاینت و Job پاک شود (بدون متن تکراری) و همان درخواست دوباره پرسیده می‌شود؛ قطع دوم همان خطا را بلند برمی‌گرداند. در `planning` چیزی استریم نمی‌شود و فقط retry می‌شود. یک رکورد `{stage: "answering_retry", code}` به `stages` اضافه می‌شود تا در ترِیس دیده شود؛ نوع `LabResult.stages` در `frontend/src/api/aiLab.ts` هم‌خوان شد.
+- بدون تغییر env سرور: پیش‌فرض در settings است و `AI_LAB_STREAM_RETRY_ATTEMPTS` در `.env.example` فقط مستندسازی است.
+
+### ۶۱.۳ محدودیت صادقانه
+- retry یک mitigation است، نه ریشه‌یابی. علت واقعی (قطع وسط تولید سمت سرویس‌دهنده، یا پایان بدون `[DONE]`) دفعهٔ بعد از روی خط لاگ جدید مشخص می‌شود و اصلاح systemic بعدی بر اساس همان انجام می‌شود (مثلاً اگر `done_seen=False finish='stop'` باشد، پایانِ اعلام‌شده باید معیار کامل‌بودن باشد، نه `[DONE]`).

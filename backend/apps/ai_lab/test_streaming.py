@@ -189,6 +189,12 @@ class StreamEndingTests(StreamingProviderTests):
                     message, _ = streaming.stream_chat([])
                 self.assertTrue(message["content"])
 
+    def test_output_cap_under_another_name_is_truncation_not_a_cut_off_stream(self):
+        client = self.mock_client([{"content": "پاسخ"}], finish="max_tokens")
+        with patch.object(streaming.httpx, "Client", client), \
+                self.assertRaisesMessage(provider.ProviderError, "MODEL_OUTPUT_TRUNCATED"):
+            streaming.stream_chat([])
+
     def test_cut_off_stream_logs_which_way_it_ended(self):
         client = self.mock_client([{"content": "پاسخ"}], done=False)
         with patch.object(streaming.httpx, "Client", client), self.assertLogs(streaming.logger, "WARNING") as logs, \
