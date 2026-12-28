@@ -222,6 +222,8 @@ export interface MyEntitlement {
 export interface MyAccess {
   enforced: boolean;
   entitlements: MyEntitlement[];
+  /** The plan that ended most recently (null while a plan is still active). */
+  expired?: MyEntitlement | null;
 }
 
 // --- buying (GET /billing/catalog/, POST /billing/quote/ and /checkout/) ---

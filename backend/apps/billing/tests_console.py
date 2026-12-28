@@ -236,6 +236,45 @@ class PlanBuilderTests(ConsoleTestCase):
         price.refresh_from_db()
         self.assertFalse(price.is_active)
 
+    def test_six_month_duration_is_not_offered_anymore(self):
+        res = self.client.get(reverse("console:plan_prices", args=[self.plan.pk]))
+        self.assertNotContains(res, "۶ ماهه")
+        self.assertContains(res, "۱ ماهه")
+        self.assertContains(res, "۳ ماهه")
+        self.assertContains(res, "۱ ساله")
+
+    def test_data_migration_removes_six_month_prices_of_plus_and_pro_only(self):
+        from importlib import import_module
+        from types import SimpleNamespace
+
+        from django.apps import apps
+        from django.db import connection
+
+        migrate = import_module("apps.billing.migrations.0015_remove_six_month_plus_pro_and_three_day_gift")
+        plus = Plan.objects.create(slug="plus", name_fa="پلاس")
+        pro = Plan.objects.create(slug="pro", name_fa="پرو")
+        clinical = Plan.objects.create(slug="clinical-two", name_fa="بالینی")
+        other = Plan.objects.create(slug="other", name_fa="سایر")
+        plus_180 = PlanPrice.objects.create(plan=plus, duration_days=180, price_toman=1)
+        plus_90 = PlanPrice.objects.create(plan=plus, duration_days=90, price_toman=1)
+        pro_180 = PlanPrice.objects.create(plan=pro, duration_days=180, price_toman=1)
+        Order.objects.create(user=self.learner, plan=pro, price=pro_180, amount_toman=1, payable_toman=1)
+        clinical_180 = PlanPrice.objects.create(plan=clinical, duration_days=180, price_toman=1)
+        other_180 = PlanPrice.objects.create(plan=other, duration_days=180, price_toman=1)
+        row = BillingSettings.objects.create(signup_gift_plan=pro, signup_gift_days=30)
+
+        migrate.apply(apps, SimpleNamespace(connection=connection))
+
+        self.assertFalse(PlanPrice.objects.filter(pk=plus_180.pk).exists())
+        self.assertTrue(PlanPrice.objects.filter(pk=plus_90.pk).exists())
+        self.assertFalse(PlanPrice.objects.get(pk=pro_180.pk).is_active)
+        self.assertTrue(PlanPrice.objects.filter(pk=clinical_180.pk).exists())
+        self.assertTrue(PlanPrice.objects.filter(pk=other_180.pk).exists())
+        row.refresh_from_db()
+        self.assertEqual(row.signup_gift_days, 3)
+        # The model's own default is three days too.
+        self.assertEqual(BillingSettings.objects.create(signup_gift_plan=pro).signup_gift_days, 3)
+
 
 class FeatureTests(ConsoleTestCase):
     def test_new_content_and_custom_features(self):
@@ -502,14 +541,14 @@ class SignupGiftSettingTests(ConsoleTestCase):
         }, follow=True)
 
     def test_the_gift_plan_and_days_are_saved_and_shown(self):
-        res = self.save(self.pro, "۳۰")
+        res = self.save(self.pro, "۳")
         self.assertContains(res, "از ثبت‌نام بعدی اعمال می‌شود")
         row = BillingSettings.objects.get()
-        self.assertEqual((row.signup_gift_plan, row.signup_gift_days), (self.pro, 30))
+        self.assertEqual((row.signup_gift_plan, row.signup_gift_days), (self.pro, 3))
         self.assertContains(self.client.get(reverse("console:access")), f'value="{self.pro.pk}" selected')
 
     def test_turning_it_off_and_bad_input(self):
-        self.save(self.pro, "30")
+        self.save(self.pro, "3")
         self.save(None, "")
         self.assertIsNone(BillingSettings.objects.get().signup_gift_plan)
         self.assertContains(self.save(self.pro, "0"), "بین ۱ و ۳۶۵")

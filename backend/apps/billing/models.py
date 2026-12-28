@@ -444,9 +444,9 @@ class BillingSettings(models.Model):
     # for showing the content to a reviewer (sms.ir's site check).
     guest_access_enabled = models.BooleanField(default=False)
     # Every newly created account gets this plan for this many days (the
-    # owner's one month of Pro, 2026-11-01). No plan: no gift.
+    # owner's terms, 2026-12-29: 3 days of Pro). No plan: no gift.
     signup_gift_plan = models.ForeignKey(Plan, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
-    signup_gift_days = models.PositiveSmallIntegerField(default=30)
+    signup_gift_days = models.PositiveSmallIntegerField(default=3)
     updated_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )

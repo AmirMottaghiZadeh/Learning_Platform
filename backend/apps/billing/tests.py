@@ -129,6 +129,19 @@ class AccessTests(TestCase):
         services.grant(self.user, pack, days=None, source=Entitlement.SOURCE_ADMIN)
         self.assertEqual(services.content_lock(self.user, "topic_category", "cardio-blood"), [])
 
+    def test_my_access_reports_the_most_recently_ended_plan_only_without_an_active_one(self):
+        plan = make_plan("plus", [("lexicomp", None, "day")])
+        ended = services.grant(self.user, plan, days=30, source=Entitlement.SOURCE_PURCHASE)
+        Entitlement.objects.filter(pk=ended.pk).update(
+            starts_at=timezone.now() - timedelta(days=40), ends_at=timezone.now() - timedelta(days=10))
+        client = APIClient()
+        client.force_authenticate(self.user)
+        body = client.get("/api/v1/billing/me/").json()
+        self.assertEqual(body["expired"]["plan_name_fa"], "plus")
+        self.assertEqual(body["expired"]["days_left"], 0)
+        services.grant(self.user, plan, days=3, source=Entitlement.SOURCE_PURCHASE)
+        self.assertIsNone(client.get("/api/v1/billing/me/").json()["expired"])
+
 
 class DiscountTests(TestCase):
     def setUp(self):

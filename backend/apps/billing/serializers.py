@@ -101,6 +101,9 @@ class MyAccessSerializer(serializers.Serializer):
     enforced = serializers.BooleanField()
     features = MyFeatureSerializer(many=True)
     entitlements = MyEntitlementSerializer(many=True)
+    # The plan that ended most recently (null while a plan is still active),
+    # so the app can show "your subscription has ended" and a renewal button.
+    expired = MyEntitlementSerializer(allow_null=True, required=False, default=None)
 
 
 class PurchaseRequestSerializer(serializers.Serializer):

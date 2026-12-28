@@ -61,6 +61,20 @@ def active_entitlements(user, when=None):
     )
 
 
+def latest_ended_entitlement(user, when=None):
+    """The plan the learner held last, once it has run out: `GET /billing/me/`
+    uses it to keep telling them their subscription ended and offer a
+    renewal."""
+    when = when or timezone.now()
+    return (
+        Entitlement.objects.filter(user=user, revoked_at__isnull=True, starts_at__lte=when, ends_at__lte=when)
+        .exclude(plan__is_free=True)
+        .select_related("plan")
+        .order_by("-ends_at")
+        .first()
+    )
+
+
 def _monthly(grant):
     if grant["limit"] is None:
         return float("inf")

@@ -348,7 +348,7 @@ export const strings = {
     subscriptionDaysLeft: "روز باقی‌مانده",
     subscriptionUntil: "تا {date}",
     subscriptionPermanent: "بدون تاریخ پایان",
-    subscriptionTrial: "هدیهٔ یک‌ماههٔ ثبت‌نام",
+    subscriptionTrial: "هدیهٔ ثبت‌نام",
     subscriptionEndingSoon: "به پایان نزدیک است؛ برای ادامه اشتراک بخرید.",
     profileGuestSignIn: "ورود یا ثبت‌نام",
 
@@ -855,7 +855,7 @@ export const strings = {
     subscriptionDaysLeft: "days left",
     subscriptionUntil: "until {date}",
     subscriptionPermanent: "No end date",
-    subscriptionTrial: "Sign-up gift: one month",
+    subscriptionTrial: "Sign-up gift",
     subscriptionEndingSoon: "Ending soon; buy a subscription to continue.",
     profileGuestSignIn: "Sign in or sign up",
 

@@ -91,10 +91,13 @@ class MyAccessView(APIView):
             }
             for key, grant in have.items()
         ]
+        active = list(services.active_entitlements(user))
+        expired = None if any(e.plan.kind == Plan.KIND_PLAN for e in active) else services.latest_ended_entitlement(user)
         return Response(MyAccessSerializer({
             "enforced": config.current().enforcement,
             "features": features,
-            "entitlements": services.active_entitlements(user),
+            "entitlements": active,
+            "expired": expired,
         }).data)
 
 

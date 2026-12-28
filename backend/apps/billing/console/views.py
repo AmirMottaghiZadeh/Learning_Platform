@@ -1100,7 +1100,7 @@ def access(request):
         "active": "access",
         "cfg": current,
         "gift_plan": row.signup_gift_plan if row else None,
-        "gift_days": row.signup_gift_days if row else 30,
+        "gift_days": row.signup_gift_days if row else 3,
         "gift_choices": Plan.objects.filter(kind=Plan.KIND_PLAN, is_free=False).exclude(status=Plan.STATUS_INACTIVE),
         "gift_count": Entitlement.objects.filter(source=Entitlement.SOURCE_TRIAL).count(),
         "gift_change": AdminAction.objects.filter(action="signup_gift").select_related("actor").first(),

@@ -6,6 +6,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { CACHE_BUSTER, CACHE_MAX_AGE, queryClient, queryPersister } from "@/api/queryClient";
 import { UpdatePrompt } from "@/components/UpdatePrompt";
 import { PlanLimitModal } from "@/components/PlanLimitModal";
+import { SubscriptionExpiryModal } from "@/components/SubscriptionExpiryModal";
 import { LoadingState } from "@/components/primitives/LoadingState";
 import { LanguageProvider, useLang } from "@/i18n/LanguageProvider";
 import { Navigator } from "@/navigation/Navigator";
@@ -55,6 +56,8 @@ function Gate() {
       <Navigator />
       {/* Any paid option hitting its plan or period limit (HTTP 402). */}
       <PlanLimitModal />
+      {/* A subscription near its end (or ended): a reminder on every app open. */}
+      <SubscriptionExpiryModal />
       {/* The section's guided tour, over everything but system dialogs. */}
       <TourOverlay />
       <SupportAlerts />
