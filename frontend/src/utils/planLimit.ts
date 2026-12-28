@@ -52,6 +52,12 @@ const integer = (value: unknown): number | null => {
 const strings = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 
+/** Features whose 402 never opens the global plan-limit box. Statistics and
+ * study planning are called from the home screen and profile on every app
+ * open; the warning there was noise for learners who only use the free
+ * parts, while their own screens still show the subscription notice. */
+const SILENT_FEATURES = new Set(["stats"]);
+
 export function reportPlanLimitError(error: { code?: string; details?: unknown } | null | undefined): void {
   if (!error) return;
   reportPlanLimit(402, { code: error.code, details: error.details });
@@ -67,9 +73,11 @@ export function reportPlanLimit(status: number, body: unknown): void {
   if (code !== "QUOTA_EXCEEDED" && code !== "PREMIUM_REQUIRED") return;
   const raw = payload.details && typeof payload.details === "object" ? (payload.details as Record<string, unknown>) : {};
   const names = strings(raw.features);
+  const feature = text(raw.feature) || names[0] || "";
+  if (SILENT_FEATURES.has(feature)) return;
   usePlanLimit.getState().show({
     kind: code === "QUOTA_EXCEEDED" ? "quota" : "premium",
-    feature: text(raw.feature) || names[0] || "",
+    feature,
     featureNameFa: text(raw.feature_name_fa),
     featureNameEn: text(raw.feature_name_en),
     unitFa: text(raw.unit_fa),
