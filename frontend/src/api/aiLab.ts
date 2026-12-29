@@ -16,11 +16,12 @@ export type LabCitation = {
   media?: ReferenceMedia[];
   target: { screen: string; params: Record<string, unknown> };
 };
+export type LabAnswerBlock = { text_fa: string; source_ids: string[]; quotes?: string[] };
 export type LabResult = {
   model: LabModel; pipeline: string; elapsed_ms: number;
   parts: { question_fa: string; queries: string[]; status: string; clarification_fa: string; items: LabCitation[];
     result_type?: "resources"; missing_resources?: { kind: ResourceKind; query: string }[];
-    answer_blocks?: { text_fa: string; source_ids: string[]; quotes?: string[] }[]; related_items?: LabCitation[];
+    answer_blocks?: LabAnswerBlock[]; related_items?: LabCitation[];
     overview_fa?: string; retrieval?: { selected_passages?: number; reviewed_passages?: number; selected_articles?: number;
       reviewed_articles?: number; early_stopped?: boolean; stop_reason?: string; limited?: boolean } }[];
   warnings: { source: string; code: string }[];
@@ -32,6 +33,7 @@ export type LabJob = {
   feedback_available?: boolean; revision?: number; findings?: LabFinding[]; findings_limited?: boolean; first_result_ms?: number;
   workflow?: LabWorkflowPart[]; stages_seen?: string[];
   answer_drafts?: Record<string, string>;
+  answer_blocks_draft?: Record<string, { block: LabAnswerBlock; citations: LabCitation[] }[]>;
   cancellable?: boolean;
   error?: { code: string; provider_status?: number; model?: string; details?: unknown };
 };
@@ -47,6 +49,7 @@ export type LabEvent = { sequence: number } & (
   { type: "snapshot" | "complete"; job: LabJob }
   | { type: "sources"; findings: LabFinding[] }
   | { type: "answer_delta"; part_index: number; text: string }
+  | { type: "answer_block"; part_index: number; block_index: number; block: LabAnswerBlock; citations: LabCitation[] }
   | { type: "answer_reset"; part_index: number }
   | { type: "progress"; stage: string }
   | { type: "heartbeat" }

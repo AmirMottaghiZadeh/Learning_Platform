@@ -867,35 +867,22 @@ AI_LAB_RERANK_CANDIDATES = config("AI_LAB_RERANK_CANDIDATES", default=30, cast=i
 AI_LAB_RERANK_TOP_K = config("AI_LAB_RERANK_TOP_K", default=20, cast=int)
 AI_LAB_RERANK_SNIPPET_CHARS = config("AI_LAB_RERANK_SNIPPET_CHARS", default=700, cast=int)
 AI_LAB_RERANK_CACHE_TTL_SECONDS = config("AI_LAB_RERANK_CACHE_TTL_SECONDS", default=3600, cast=int)
-# Phase 0 rollout flags (docs/55 §37). Every new path stays off until its
-# benchmark gate passes; switching a flag off restores the legacy path.
-AI_LAB_FAST_PATH_ENABLED = config("AI_LAB_FAST_PATH_ENABLED", default=False, cast=bool)
-AI_LAB_FAST_TOP_K = config("AI_LAB_FAST_TOP_K", default=10, cast=int)
-AI_LAB_FAST_CANDIDATES = config("AI_LAB_FAST_CANDIDATES", default=40, cast=int)
-AI_LAB_FAST_LEXICAL_CANDIDATES = config("AI_LAB_FAST_LEXICAL_CANDIDATES", default=50, cast=int)
-AI_LAB_FAST_LEXICAL_TIMEOUT_MS = config("AI_LAB_FAST_LEXICAL_TIMEOUT_MS", default=2500, cast=int)
-AI_LAB_FAST_WIDEN_NEIGHBORS = config("AI_LAB_FAST_WIDEN_NEIGHBORS", default=1, cast=int)
-AI_LAB_FAST_MAX_CHUNKS = config("AI_LAB_FAST_MAX_CHUNKS", default=24, cast=int)
-AI_LAB_FAST_DRUG_COMPLETION_MAX = config("AI_LAB_FAST_DRUG_COMPLETION_MAX", default=4, cast=int)
-AI_LAB_DECOMPOSE_QUERIES = config("AI_LAB_DECOMPOSE_QUERIES", default=False, cast=bool)
-AI_LAB_DECOMPOSE_MAX_QUERIES = config("AI_LAB_DECOMPOSE_MAX_QUERIES", default=4, cast=int)
+# Smart search has one retrieval path only: the hierarchical, source-context
+# enriched search. The former chunk-level fast path was removed so an identical
+# question can never be routed to a lighter pipeline on one run and the full
+# pipeline on another.
 AI_LAB_QUOTE_GROUNDING = config("AI_LAB_QUOTE_GROUNDING", default=False, cast=bool)
-# Phase 6: on a fast path with conditional rerank, only low-confidence or
-# timed-out retrieval asks the LLM reranker; dose repair is an opt-in second
-# bounded writer call when documented doses exist but the answer omitted them.
-AI_LAB_RERANK_CONDITIONAL_MIN_SCORE = config(
-    "AI_LAB_RERANK_CONDITIONAL_MIN_SCORE", default=0.30, cast=float)
+# Dosing/repair and reproducibility knobs. AI_LAB_TEMPERATURE is opt-in: the
+# luna provider rejects an explicit temperature, so the default omits it; set
+# a numeric value only for a provider/model that accepts it.
+AI_LAB_TEMPERATURE = config("AI_LAB_TEMPERATURE", default="").strip()
 AI_LAB_DOSE_REPAIR_ENABLED = config("AI_LAB_DOSE_REPAIR_ENABLED", default=False, cast=bool)
 AI_LAB_RERANK_MODE = config(
     "AI_LAB_RERANK_MODE",
-    default=("conditional" if AI_LAB_FAST_PATH_ENABLED
-             else ("on" if AI_LAB_RERANK_ENABLED else "off")),
+    default=("on" if AI_LAB_RERANK_ENABLED else "off"),
 ).strip().lower()
-AI_LAB_ENRICHMENT_MODE = config("AI_LAB_ENRICHMENT_MODE", default="legacy").strip().lower()
 if AI_LAB_RERANK_MODE not in {"off", "conditional", "on"}:
     AI_LAB_RERANK_MODE = "off"
-if AI_LAB_ENRICHMENT_MODE not in {"legacy", "conditional", "off"}:
-    AI_LAB_ENRICHMENT_MODE = "legacy"
 # How many of the best-ranked articles get neighbour and link expansion. It is
 # larger than the old three roots so a correct article ranked fourth still has
 # its own dose paragraph read.
@@ -918,10 +905,14 @@ AI_LAB_SECTION_MAX_TOKENS = config("AI_LAB_SECTION_MAX_TOKENS", default=2000, ca
 # Any drug named in the selected evidence gets the asked facts (dosing,
 # indications, adverse effects, ...) from the same article or its own monograph.
 AI_LAB_DRUG_FACT_COMPLETION_ENABLED = config("AI_LAB_DRUG_FACT_COMPLETION_ENABLED", default=True, cast=bool)
-AI_LAB_DRUG_FACT_MAX_DRUGS = config("AI_LAB_DRUG_FACT_MAX_DRUGS", default=8, cast=int)
+AI_LAB_DRUG_FACT_MAX_DRUGS = config("AI_LAB_DRUG_FACT_MAX_DRUGS", default=10, cast=int)
 AI_LAB_DRUG_FACT_MAX_ROWS_PER_DRUG = config("AI_LAB_DRUG_FACT_MAX_ROWS_PER_DRUG", default=6, cast=int)
-AI_LAB_DRUG_FACT_MAX_TOKENS = config("AI_LAB_DRUG_FACT_MAX_TOKENS", default=1800, cast=int)
-AI_LAB_DRUG_FACT_MAX_PARAGRAPHS = config("AI_LAB_DRUG_FACT_MAX_PARAGRAPHS", default=24, cast=int)
+AI_LAB_DRUG_FACT_MAX_TOKENS = config("AI_LAB_DRUG_FACT_MAX_TOKENS", default=3200, cast=int)
+AI_LAB_DRUG_FACT_MAX_PARAGRAPHS = config("AI_LAB_DRUG_FACT_MAX_PARAGRAPHS", default=32, cast=int)
+# How many recommended drugs the answer's dose audit checks for a documented
+# dose. A broad therapy question often recommends several agents; checking only
+# the first two let a missing dose for the third/fourth agent pass silently.
+AI_LAB_DOSE_AUDIT_MAX_DRUGS = config("AI_LAB_DOSE_AUDIT_MAX_DRUGS", default=6, cast=int)
 AI_LAB_SOURCE_LINK_CACHE_TTL_SECONDS = config("AI_LAB_SOURCE_LINK_CACHE_TTL_SECONDS", default=86400, cast=int)
 AI_LAB_EVENT_REDIS_URL = config("AI_LAB_EVENT_REDIS_URL", default=REDIS_URL)
 AI_LAB_EXECUTOR = config("AI_LAB_EXECUTOR", default="thread" if ENVIRONMENT == "local" else "celery")
@@ -931,7 +922,7 @@ AI_LAB_EXECUTOR = config("AI_LAB_EXECUTOR", default="thread" if ENVIRONMENT == "
 # of an empty skeleton.
 AI_LAB_STREAM_ANSWER_DRAFTS = config("AI_LAB_STREAM_ANSWER_DRAFTS", default=True, cast=bool)
 AI_LAB_RETRIEVAL_CACHE_TTL_SECONDS = config("AI_LAB_RETRIEVAL_CACHE_TTL_SECONDS", default=120, cast=int)
-AI_LAB_PLAN_CACHE_TTL_SECONDS = config("AI_LAB_PLAN_CACHE_TTL_SECONDS", default=300, cast=int)
+AI_LAB_PLAN_CACHE_TTL_SECONDS = config("AI_LAB_PLAN_CACHE_TTL_SECONDS", default=3600, cast=int)
 # Prometheus scrape endpoint for the load-test stack. Both values are required;
 # without them /metrics answers 404.
 METRICS_ENABLED = config("METRICS_ENABLED", default=False, cast=bool)

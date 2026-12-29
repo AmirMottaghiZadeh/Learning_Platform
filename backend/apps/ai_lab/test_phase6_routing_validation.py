@@ -8,7 +8,7 @@ from django.test import SimpleTestCase, override_settings
 from apps.ai_lab import hybrid_agent as agent, question_profile as profiles
 from apps.ai_lab.passages import Passage
 from apps.ai_lab.test_hybrid_agent import reference, tool
-from apps.ai_retrieval import fast_retrieval, reranker
+from apps.ai_retrieval import reranker
 
 
 def _profile(conditions=None, constraints=None, kind="disease_question",
@@ -34,40 +34,6 @@ def _passage(identifier, text, title="Major depressive disorder: Initial treatme
     )
 
 
-class Phase6RouterTests(SimpleTestCase):
-    def test_simple_dose_question_stays_fast(self):
-        profile = _profile(objectives=["dose"])
-        complex_flag, _reason = fast_retrieval.needs_legacy(
-            "initial antidepressant dosing", profile, intent="dose", audience="adult")
-        self.assertFalse(complex_flag)
-
-    def test_complex_cases_route_to_legacy(self):
-        pregnancy = _profile(constraints=["pregnancy"])
-        multi = _profile(conditions=[
-            {"name": "major depressive disorder", "status": "reported"},
-            {"name": "hypertension", "status": "reported"},
-        ])
-        interaction = _profile(kind="drug_interaction", objectives=["interaction"])
-        cases = [
-            ("", pregnancy, {}, "constraints"),
-            ("", multi, {}, "multi_condition"),
-            ("", interaction, {}, "kind"),
-            ("", _profile(objectives=["differential"]), {"intent": "differential"}, "intent"),
-            ("", _profile(objectives=["drug_therapy"]), {"explicit_media": True}, "media"),
-            ("", _profile(objectives=["drug_therapy"]), {"audience": "pediatric"}, "pediatric"),
-            ("", _profile(objectives=["drug_therapy"]), {"contexts": ["pregnancy"]}, "context"),
-        ]
-        for question, profile, kwargs, expected in cases:
-            complex_flag, reason = fast_retrieval.needs_legacy(
-                question, profile, intent=kwargs.get("intent", "drug_therapy"),
-                audience=kwargs.get("audience", "general"),
-                explicit_media=kwargs.get("explicit_media", False),
-                contexts=kwargs.get("contexts", ()),
-            )
-            self.assertTrue(complex_flag, reason)
-            self.assertEqual(reason, expected)
-
-
 class Phase6RerankPolicyTests(SimpleTestCase):
     def _ordered(self):
         return [SimpleNamespace(id="P1"), SimpleNamespace(id="P2")]
@@ -80,38 +46,15 @@ class Phase6RerankPolicyTests(SimpleTestCase):
     def test_mode_on_always_reranks(self):
         self.assertEqual(reranker.should_rerank({}, self._ordered())[0], True)
 
-    @override_settings(AI_LAB_RERANK_MODE="conditional",
-                       AI_LAB_RERANK_CONDITIONAL_MIN_SCORE=0.30)
-    def test_conditional_reranks_low_confidence_timeout_or_single_candidate(self):
-        low = {"fast_path": True, "hierarchy": {"paragraph_scores": {"P1": 0.1, "P2": 0.2}}}
-        should, details = reranker.should_rerank(low, self._ordered())
-        self.assertTrue(should)
-        self.assertEqual(details["reason"], "low_confidence")
+    @override_settings(AI_LAB_RERANK_MODE="conditional", AI_LAB_RERANK_ENABLED=True)
+    def test_conditional_mode_follows_the_legacy_rerank_switch(self):
+        self.assertTrue(reranker.should_rerank({}, self._ordered())[0])
 
-        confident = {"fast_path": True, "hierarchy": {"paragraph_scores": {"P1": 0.8, "P2": 0.7}}}
-        should, details = reranker.should_rerank(confident, self._ordered())
+    @override_settings(AI_LAB_RERANK_MODE="conditional", AI_LAB_RERANK_ENABLED=False)
+    def test_conditional_mode_is_off_when_rerank_is_disabled(self):
+        should, details = reranker.should_rerank({}, self._ordered())
         self.assertFalse(should)
-        self.assertEqual(details["reason"], "confident")
-
-        timed_out = {**confident, "lexical_timeout": True}
-        should, details = reranker.should_rerank(timed_out, self._ordered())
-        self.assertFalse(should)
-        self.assertEqual(details["reason"], "confident")
-
-        normalized_fast = {"fast_path": True,
-                           "hierarchy": {"paragraph_scores": {"P1": 1.0, "P2": 0.9}},
-                           "vector_scores": {"P1": 0.1, "P2": 0.2}}
-        should, details = reranker.should_rerank(normalized_fast, self._ordered())
-        self.assertTrue(should)
-        self.assertEqual(details["reason"], "low_confidence")
-
-        should, details = reranker.should_rerank(confident, self._ordered()[:1])
-        self.assertTrue(should)
-        self.assertEqual(details["reason"], "single_candidate")
-
-        should, details = reranker.should_rerank(confident, [])
-        self.assertFalse(should)
-        self.assertEqual(details["reason"], "no_evidence")
+        self.assertEqual(details["reason"], "legacy_rerank_disabled")
 
 
 class Phase6DoseAuditTests(SimpleTestCase):
@@ -139,6 +82,24 @@ class Phase6DoseAuditTests(SimpleTestCase):
             drugs=["escitalopram"])
         self.assertTrue(english["covered"])
 
+    def test_audit_checks_more_than_two_recommended_drugs(self):
+        profile = _profile(kind="disease_question", objectives=["drug_therapy"],
+                           regimen_requested=True)
+        rec = _passage("P1", "We recommend olanzapine, lithium, or valproate as first-line options.")
+        dose1 = _passage("P2", "Olanzapine: Initial: 10 mg once daily.",
+                         title="Olanzapine: Drug information")
+        dose2 = _passage("P3", "Lithium: Initial: 300 mg twice daily.",
+                         title="Lithium: Drug information")
+        dose3 = _passage("P4", "Valproate: Initial: 500 mg twice daily.",
+                         title="Valproate: Drug information")
+        result = agent.dose_answer_audit(
+            "دوز olanzapine 10 mg روزانه و lithium 300 mg است.",
+            [rec, dose1, dose2, dose3], profile,
+            drugs=["olanzapine", "lithium", "valproate"])
+        self.assertTrue(result["expected"])
+        self.assertFalse(result["covered"])
+        self.assertEqual(result["missing"], ["valproate"])
+
     def test_no_documented_dose_means_no_expected_audit(self):
         profile = _profile()
         passages = [_passage("P1", "We recommend escitalopram as first-line treatment.")]
@@ -150,10 +111,9 @@ class Phase6DoseAuditTests(SimpleTestCase):
 
 
 class Phase6AgentTests(SimpleTestCase):
-    @override_settings(AI_LAB_FAST_PATH_ENABLED=True, AI_LAB_ENRICHMENT_MODE="conditional",
-                       AI_LAB_TAG_SCOPED_SEARCH=False, AI_LAB_HYBRID_MAX_SEARCH_ROUNDS=1,
+    @override_settings(AI_LAB_TAG_SCOPED_SEARCH=False, AI_LAB_HYBRID_MAX_SEARCH_ROUNDS=1,
                        AI_LAB_RERANK_MODE="off")
-    def test_complex_pregnancy_question_keeps_the_legacy_path(self):
+    def test_complex_pregnancy_question_uses_the_single_retrieval_path(self):
         retriever = MagicMock()
         retriever.generation = SimpleNamespace(pk=uuid.uuid4())
         retriever.search.return_value = ([reference(1)], {"engine": "lexical"})
@@ -163,18 +123,14 @@ class Phase6AgentTests(SimpleTestCase):
                  question_profile=profile),
             {"role": "assistant", "content": "پاسخ مستند. [P1]"},
         ]
-        with patch.object(fast_retrieval, "search_fast") as fast, \
-                patch.object(agent, "stream_chat",
+        with patch.object(agent, "stream_chat",
                              side_effect=[(message, {}) for message in messages]):
             agent.answer_hybrid("دارودرمانی بارداری چگونه است؟", [], None, retriever=retriever)
-        fast.assert_not_called()
         retriever.search.assert_called_once()
         audit = retriever.search.call_args.kwargs
         self.assertTrue(audit)  # legacy search was given the normal scope kwargs
 
-    @override_settings(AI_LAB_FAST_PATH_ENABLED=True, AI_LAB_ENRICHMENT_MODE="conditional",
-                       AI_LAB_FAST_TOP_K=2, AI_LAB_FAST_MAX_CHUNKS=4,
-                       AI_LAB_TAG_SCOPED_SEARCH=False, AI_LAB_HYBRID_MAX_SEARCH_ROUNDS=1,
+    @override_settings(AI_LAB_TAG_SCOPED_SEARCH=False, AI_LAB_HYBRID_MAX_SEARCH_ROUNDS=1,
                        AI_LAB_RERANK_MODE="off", AI_LAB_DOSE_REPAIR_ENABLED=True)
     def test_missing_documented_dose_triggers_one_bounded_rewrite(self):
         retriever = MagicMock()
@@ -184,7 +140,7 @@ class Phase6AgentTests(SimpleTestCase):
         dose = _passage("P2", "Escitalopram: Initial: 10 mg once daily.",
                         title="Escitalopram: Drug information")
         audit = {
-            "engine": "hybrid_fast", "fast_path": True,
+            "engine": "hybrid",
             "vector_scores": {"P1": 0.9, "P2": 0.9},
             "hierarchy": {"paragraph_scores": {"P1": 0.9, "P2": 0.9}},
             "subtree_passage_ids": ["P1", "P2"], "subtree_table_ids": [],
@@ -197,12 +153,10 @@ class Phase6AgentTests(SimpleTestCase):
             {"role": "assistant", "content": "توصیهٔ اولیه یک مهارکنندهٔ بازجذب سروتونین است. [P1]"},
             {"role": "assistant", "content": "دوز escitalopram برابر ۱۰ میلی‌گرم روزانه است. [P2]"},
         ]
-        with patch.object(fast_retrieval, "search_fast",
-                          return_value=([rec, dose], audit)) as fast, \
-                patch.object(agent, "stream_chat",
-                             side_effect=[(message, {}) for message in messages]) as stream:
+        retriever.search.return_value = ([rec, dose], audit)
+        with patch.object(agent, "stream_chat",
+                          side_effect=[(message, {}) for message in messages]) as stream:
             result = agent.answer_hybrid("دارودرمانی اولیه افسردگی اساسی", [], None, retriever=retriever)
-        self.assertEqual(fast.call_count, 1)
         self.assertEqual(stream.call_count, 3)  # plan + writer + one repair
         part = result["parts"][0]
         self.assertTrue(part["retrieval"]["dose_validation"]["repair"]["attempted"])
@@ -212,9 +166,7 @@ class Phase6AgentTests(SimpleTestCase):
         self.assertIn("۱۰ میلی‌گرم", part["overview_fa"])
         self.assertEqual(part["status"], "answered")
 
-    @override_settings(AI_LAB_FAST_PATH_ENABLED=True, AI_LAB_ENRICHMENT_MODE="conditional",
-                       AI_LAB_FAST_TOP_K=2, AI_LAB_FAST_MAX_CHUNKS=4,
-                       AI_LAB_TAG_SCOPED_SEARCH=False, AI_LAB_HYBRID_MAX_SEARCH_ROUNDS=1,
+    @override_settings(AI_LAB_TAG_SCOPED_SEARCH=False, AI_LAB_HYBRID_MAX_SEARCH_ROUNDS=1,
                        AI_LAB_RERANK_MODE="off", AI_LAB_DOSE_REPAIR_ENABLED=True)
     def test_uncited_meta_rewrite_is_rejected_and_original_answer_is_kept(self):
         retriever = MagicMock()
@@ -224,7 +176,7 @@ class Phase6AgentTests(SimpleTestCase):
         dose = _passage("P2", "Escitalopram: Initial: 10 mg once daily.",
                         title="Escitalopram: Drug information")
         audit = {
-            "engine": "hybrid_fast", "fast_path": True,
+            "engine": "hybrid",
             "vector_scores": {"P1": 0.9, "P2": 0.9},
             "hierarchy": {"paragraph_scores": {"P1": 0.9, "P2": 0.9}},
             "subtree_passage_ids": ["P1", "P2"], "subtree_table_ids": [],
@@ -240,10 +192,9 @@ class Phase6AgentTests(SimpleTestCase):
             {"role": "assistant", "content": "توصیهٔ اولیه یک مهارکنندهٔ بازجذب سروتونین است. [P1]"},
             {"role": "assistant", "content": meta},
         ]
-        with patch.object(fast_retrieval, "search_fast",
-                          return_value=([rec, dose], audit)), \
-                patch.object(agent, "stream_chat",
-                             side_effect=[(message, {}) for message in messages]) as stream:
+        retriever.search.return_value = ([rec, dose], audit)
+        with patch.object(agent, "stream_chat",
+                          side_effect=[(message, {}) for message in messages]) as stream:
             result = agent.answer_hybrid("دارودرمانی اولیه افسردگی اساسی", [], None, retriever=retriever)
         self.assertEqual(stream.call_count, 3)
         part = result["parts"][0]

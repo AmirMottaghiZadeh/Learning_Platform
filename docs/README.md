@@ -65,6 +65,7 @@
 | ۵۳ | [53-otp-queue.fa.md](53-otp-queue.fa.md) | صف ارسال SMS/ایمیل، سقف‌های ثبت‌نام گروهی، نقش `otp-worker`، متغیرهای Redis و اندازه‌گیری صد ثبت‌نام هم‌زمان | مسئول استقرار، توسعه‌دهنده |
 | ۵۳ (بار) | [53-load-testing-and-monitoring.fa.md](53-load-testing-and-monitoring.fa.md) | تست بار Locust، پایش Prometheus/Grafana و دستورهای آمادهٔ ساخت و حذف حساب‌های تست | مسئول استقرار، توسعه‌دهنده |
 | ۵۴ | [54-mcqa-pharmacology-exam.fa.md](54-mcqa-pharmacology-exam.fa.md) | آزمون فارماکولوژی از بانک MedMCQA، تطبیق خودکار دارو/ATC، پنهان‌کردن بانک AI از مسیر آزمون و اطلاع‌رسانی خودارزیابی مونوگراف | توسعه‌دهنده، مالک پروژه |
+| ۵۶ | [56-smart-search-single-path-structured-streaming.fa.md](56-smart-search-single-path-structured-streaming.fa.md) | حذف کامل مسیر fast، قطعی‌سازی planner/rerank/writer، نگاشت برند ایرانی به ژنریک، تکمیل و audit دوز داروهای توصیه‌شده و استریم بلوک‌محور با سایتیشن | توسعه‌دهنده، مالک پروژه |
 | — | [search/README.md](search/README.md) | مسیر جست‌وجوی عادی و هوشمند، گزارش‌های زمان‌گیری و سابقهٔ طرح حذف‌شده | مالک محصول، توسعه‌دهنده |
 | — | [اجرای معماری tagging و پیوندها](search/smart-search-tag-scoped-implementation-2026-11-18.fa.md) | اصلاح مسیر بحرانی، دامنهٔ محدود منابع، نقشهٔ پیوند آماده، استریم و فرمان‌های استقرار | مالک پروژه، توسعه‌دهنده، مسئول انتشار |
 | — | [گلوگاه‌های پیاده‌سازی سرچ هوشمند](search/smart-search-implementation-latency-issues-2026-11-18.fa.md) | فراخوانی‌های سریالی، FTS کند، نگهداشت اتصال، هزینهٔ انتشار استریم و ترتیب اصلاح با شواهد ۱۸ نوامبر | مالک پروژه، توسعه‌دهنده، مسئول نگهداری |

@@ -10,7 +10,7 @@ class DraftBuffer:
         self.last = clock()
 
     def add(self, event):
-        if event["type"] == "answer_reset":
+        if event["type"] in {"answer_reset", "answer_block"}:
             self.flush()
             self.publish(event)
             return

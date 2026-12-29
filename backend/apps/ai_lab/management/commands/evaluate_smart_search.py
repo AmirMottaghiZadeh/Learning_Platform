@@ -19,7 +19,7 @@ from django.core.management.base import BaseCommand, CommandError
 
 from apps.ai_lab import evaluation, hybrid_agent as agent, lexical, persian, phase_c
 from apps.ai_lab import question_profile as profiles, telemetry
-from apps.ai_retrieval import fast_retrieval, regimens, reranker
+from apps.ai_retrieval import regimens, reranker
 from apps.ai_retrieval.models import RetrievalGeneration, RetrievalHead
 from apps.ai_retrieval.retrieval import HybridRetriever
 
@@ -40,8 +40,8 @@ class Command(BaseCommand):
         parser.add_argument("--baseline", default="", help="Previous --json report or summary JSON for comparison.")
         parser.add_argument("--json", default="", help="Write the full report to this new file.")
         parser.add_argument("--no-gate", action="store_true", help="Report without failing on gate violations.")
-        parser.add_argument("--mode", choices=["legacy", "fast", "both"], default="legacy",
-                            help="Retrieval path to evaluate; fast/both arrive in Phase 4.")
+        parser.add_argument("--mode", choices=["legacy"], default="legacy",
+                            help="Kept for compatibility; smart search has one retrieval path.")
         parser.add_argument("--ks", nargs="+", type=int, default=[1, 5, 10])
 
     def handle(self, *args, **options):
@@ -81,15 +81,12 @@ class Command(BaseCommand):
         generation = self._generation(options["generation"])
         request = SimpleNamespace(
             user=SimpleNamespace(pk="phase-c-eval", is_authenticated=True, is_staff=True))
-        modes = ["legacy", "fast"] if mode == "both" else [mode]
+        modes = ["legacy"]
         rows_by_mode, summaries = {}, {}
         for current in modes:
             rows = [self._run_case(case, request, generation, ks, mode=current)
                     for case in cases]
-            if current == "fast":
-                rows = [{**row, "mode": "fast"} for row in rows]
-            else:
-                rows = [{**row, "mode": "legacy"} for row in rows]
+            rows = [{**row, "mode": "legacy"} for row in rows]
             rows_by_mode[current] = rows
             summaries[current] = phase_c.summarize(rows, ks=ks)
         issues = []
@@ -100,28 +97,20 @@ class Command(BaseCommand):
                 previous = json.loads(Path(options["baseline"]).read_text())
                 baseline = previous.get("summary", previous)
             for current in modes:
-                found = phase_c.evaluate_gate(summaries[current], gates, baseline=baseline)
-                if mode == "both":
-                    issues.extend({**issue, "mode": current} for issue in found)
-                else:
-                    issues.extend(found)
+                issues.extend(phase_c.evaluate_gate(summaries[current], gates, baseline=baseline))
         report = {
             "schema": 1,
             "kind": "smart_search_phase_c_evaluation",
             "generated_at": datetime.now(timezone.utc).isoformat(),
             "dataset": str(dataset_path),
             "dataset_version": dataset.get("version"),
-            "mode": mode,
+            "mode": "legacy",
             "generation": str(generation.pk),
             "ks": ks,
-            "summary": summaries["fast"] if mode == "fast" else summaries["legacy"],
+            "summary": summaries["legacy"],
             "gate": {"ok": not issues, "issues": issues},
-            "runs": rows_by_mode["fast"] if mode == "fast" else rows_by_mode["legacy"],
+            "runs": rows_by_mode["legacy"],
         }
-        if mode == "both":
-            report["summaries"] = summaries
-            report["runs_legacy"] = rows_by_mode["legacy"]
-            report["runs_fast"] = rows_by_mode["fast"]
         self._print(report)
         if options["json"]:
             evaluation.write_private_json(options["json"], report)
@@ -168,29 +157,8 @@ class Command(BaseCommand):
                         audience=audience, keywords=[],
                     )
 
-                if mode == "fast":
-                    fast_queries = [query]
-                    if getattr(settings, "AI_LAB_DECOMPOSE_QUERIES", False):
-                        fast_queries = fast_retrieval.decompose_queries(
-                            query, question=question, question_profile=profile,
-                            intent=intent, audience=audience)
-                    try:
-                        with telemetry.operation("retrieval"):
-                            passages, audit = fast_retrieval.search_fast(
-                                retriever, fast_queries, question=search_question,
-                                audience=audience, intent=intent, lookup_kind=lookup_kind,
-                                question_profile=profile,
-                            )
-                        if not passages:
-                            with telemetry.operation("retrieval"):
-                                passages, audit = legacy_search()
-                    except Exception:
-                        logger.warning("phase_c_fast_path_fallback", exc_info=True)
-                        with telemetry.operation("retrieval"):
-                            passages, audit = legacy_search()
-                else:
-                    with telemetry.operation("retrieval"):
-                        passages, audit = legacy_search()
+                with telemetry.operation("retrieval"):
+                    passages, audit = legacy_search()
                 vector_scores = audit.get("vector_scores") or {}
                 regimen_drugs = list(dict.fromkeys(
                     (audit.get("source_context") or {}).get("regimen_drugs", ())
@@ -258,8 +226,6 @@ class Command(BaseCommand):
                 selected_passages=len(admitted),
                 audit={
                     "engine": audit.get("engine"),
-                    "fast_path": bool(audit.get("fast_path")),
-                    "queries": (audit.get("fast") or {}).get("queries"),
                     "score_mode": audit.get("score_mode"),
                     "degraded": audit.get("degraded"),
                     "hierarchy_articles": (audit.get("hierarchy") or {}).get("articles"),
@@ -280,7 +246,7 @@ class Command(BaseCommand):
     def _print(self, report):
         summaries = report.get("summaries")
         if summaries:
-            for name in ("legacy", "fast"):
+            for name in ("legacy",):
                 self.stdout.write(f"mode={name}")
                 self._print_summary(summaries[name])
         else:

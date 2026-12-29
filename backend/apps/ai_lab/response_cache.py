@@ -28,10 +28,10 @@ MAX_PAYLOAD_BYTES = 512000
 def code_signature():
     directory = Path(__file__).parent
     names = ["services.py", "provider.py", "provider_store.py", "http_transport.py", "passages.py", "lexical.py",
-             "reference_index.py", "document.py", "response_cache.py", "hybrid_agent.py", "persian.py", "monographs.py", "question_profile.py", "streaming.py", "transport_pool.py", "translation_terms.py"]
+             "reference_index.py", "document.py", "response_cache.py", "hybrid_agent.py", "persian.py", "monographs.py", "question_profile.py", "streaming.py", "transport_pool.py", "translation_terms.py", "brands.py", "answer_stream.py"]
     retrieval = directory.parent / "ai_retrieval"
     return sha256(b"".join((directory / name).read_bytes() for name in names) + b"".join(
-        (retrieval / name).read_bytes() for name in ["retrieval.py", "title_reranker.py", "fast_retrieval.py", "hierarchy.py", "query_terms.py", "scope.py", "evidence.py", "media.py", "media_catalog.py", "embeddings.py", "local_embeddings.py", "chunking.py", "vectors.py", "source_links.py", "source_context.py", "regimens.py"])
+        (retrieval / name).read_bytes() for name in ["retrieval.py", "title_reranker.py", "hierarchy.py", "query_terms.py", "scope.py", "evidence.py", "media.py", "media_catalog.py", "embeddings.py", "local_embeddings.py", "chunking.py", "vectors.py", "source_links.py", "source_context.py", "regimens.py"])
         +(directory.parent/"uptodate"/"media.py").read_bytes()
         +(directory.parent/"uptodate"/"search_concepts.py").read_bytes()).hexdigest()
 
@@ -50,25 +50,12 @@ class Lookup:
 
 
 def rollout_inputs():
-    """Phase 0 rollout flags: every path change invalidates cached answers."""
+    """Rollout flags that change answer behaviour and invalidate cached answers."""
     return {
-        "fast_path": bool(getattr(settings, "AI_LAB_FAST_PATH_ENABLED", False)),
-        "fast_top_k": int(getattr(settings, "AI_LAB_FAST_TOP_K", 10) or 10),
-        "fast": [
-            int(getattr(settings, "AI_LAB_FAST_CANDIDATES", 40) or 40),
-            int(getattr(settings, "AI_LAB_FAST_LEXICAL_CANDIDATES", 50) or 50),
-            int(getattr(settings, "AI_LAB_FAST_LEXICAL_TIMEOUT_MS", 2500) or 2500),
-            int(getattr(settings, "AI_LAB_FAST_WIDEN_NEIGHBORS", 1) or 0),
-            int(getattr(settings, "AI_LAB_FAST_MAX_CHUNKS", 24) or 24),
-        ],
-        "decompose": [bool(getattr(settings, "AI_LAB_DECOMPOSE_QUERIES", False)),
-                      int(getattr(settings, "AI_LAB_DECOMPOSE_MAX_QUERIES", 4) or 4)],
         "quote_grounding": bool(getattr(settings, "AI_LAB_QUOTE_GROUNDING", False)),
         "rerank_mode": getattr(settings, "AI_LAB_RERANK_MODE", "off"),
-        "rerank_min_score": float(getattr(settings, "AI_LAB_RERANK_CONDITIONAL_MIN_SCORE", 0.30) or 0.30),
         "dose_repair": bool(getattr(settings, "AI_LAB_DOSE_REPAIR_ENABLED", False)),
-        "enrichment_mode": getattr(settings, "AI_LAB_ENRICHMENT_MODE", "legacy"),
-        "fast_drug_completion_max": int(getattr(settings, "AI_LAB_FAST_DRUG_COMPLETION_MAX", 4) or 4),
+        "temperature": str(getattr(settings, "AI_LAB_TEMPERATURE", "") or "").strip(),
         "planner_reasoning_effort": str(getattr(settings, "AI_LAB_PLANNER_REASONING_EFFORT", "low") or "").strip().lower(),
         "title_rerank": str(getattr(settings, "AI_LAB_TITLE_RERANK_MODE", "conditional") or "conditional").strip().lower(),
         "scope_fallback": [

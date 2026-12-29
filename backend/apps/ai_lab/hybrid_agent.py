@@ -13,7 +13,7 @@ from .provider import ProviderError
 from . import provider as provider_runtime
 from .transport_pool import pooled
 from .streaming import stream_chat
-from apps.ai_retrieval import evidence as retrieval_evidence, fast_retrieval, media, regimens, reranker
+from apps.ai_retrieval import evidence as retrieval_evidence, media, regimens, reranker
 from apps.ai_retrieval.chunking import token_count
 from apps.ai_retrieval.retrieval import HybridRetriever
 from apps.ai_retrieval.evidence import retain_with_context
@@ -184,7 +184,8 @@ def _plan_key(question, history, request, generation, lexicon="", candidates=())
         [str(row.get("id", "")) for row in candidates],
         str(generation.pk), active.get("provider"), active.get("model"), active.get("base_url"),
         active.get("reasoning_effort"),
-        active.get("planner_reasoning_effort"), code_signature()], ensure_ascii=False)).hexdigest()
+        active.get("planner_reasoning_effort"), provider_runtime.temperature(),
+        code_signature()], ensure_ascii=False)).hexdigest()
 
 
 def _cached_plan(key):
@@ -558,14 +559,15 @@ def dose_answer_audit(answer_text, passages, profile, *, drugs=(), roles=None):
     if not profile or not lexical.regimen_evidence(profile):
         return empty
     passages = list(passages or ())
-    recommended = recommended_drugs(passages, drugs, limit=2) if drugs else []
+    audit_limit = max(1, int(getattr(settings, "AI_LAB_DOSE_AUDIT_MAX_DRUGS", 6) or 6))
+    recommended = recommended_drugs(passages, drugs, limit=audit_limit) if drugs else []
     if not recommended:
         from_roles = []
         for parts in (roles or {}).values():
             for drug, part in parts:
                 if part == "amount" and drug and drug not in from_roles:
                     from_roles.append(drug)
-        recommended = from_roles[:2]
+        recommended = from_roles[:audit_limit]
     expected = []
     for drug in recommended:
         aliases = regimens.drug_aliases(drug)
@@ -655,6 +657,36 @@ def recommended_drugs(passages, drug_names, limit=2):
     return ranked[:max(1, int(limit or 1))]
 
 
+def _treatment_drug_names(passages, retriever):
+    """Drug names that the evidence's own recommendation sentences mention.
+
+    A broad disease-therapy question names no drug in its text, so the profile's
+    medication list is empty. The recommended agents only exist inside the
+    retrieved paragraphs; this deterministic scan adds them to the dose audit
+    and ordering candidates so every recommended drug gets its monograph dose.
+    """
+    try:
+        generation = getattr(getattr(retriever, "generation", None), "source_generation", None)
+        if not isinstance(generation, (str, int)) or not generation:
+            return []
+        from apps.ai_retrieval.retrieval import drug_name_catalog
+        from apps.ai_retrieval.source_context import CLASS_FOLLOW
+        catalog = drug_name_catalog(generation)
+        if not catalog:
+            return []
+        names = []
+        for passage in passages or ():
+            if getattr(passage, "media", ()) or "drug information" in (getattr(passage, "title", "") or "").lower():
+                continue
+            for key in regimens.treatment_drugs(passage, catalog, CLASS_FOLLOW):
+                name = " ".join(key)
+                if name and name not in names:
+                    names.append(name)
+        return names
+    except Exception:
+        return []
+
+
 def ordered_evidence(passages, query, requirements, question="", *, question_profile=None,
                      intent="general", lookup_kind="topic", audience="general", keywords=(),
                      regimen_roles=None, vector_scores=None, subtree_ids=None,
@@ -711,7 +743,7 @@ def ordered_evidence(passages, query, requirements, question="", *, question_pro
                         by_drug.setdefault(drug, []).append(passage)
             drug_names = list(dict.fromkeys([*(regimen_drugs or ()), *by_drug.keys()]))
             ordered_drugs = recommended_drugs(
-                foreground_passages, drug_names, limit=min(4, dose_cap))
+                foreground_passages, drug_names, limit=min(6, dose_cap))
             if not ordered_drugs:
                 ordered_drugs = drug_names[:min(4, dose_cap)]
             for drug in ordered_drugs[:dose_cap]:
@@ -973,7 +1005,7 @@ def _rerank_pinned_ids(ordered, roles, regimen_drugs, requirements):
             seen.add(passage.id)
             pinned.append(passage.id)
 
-    top_drugs = recommended_drugs(ordered, regimen_drugs, limit=4)
+    top_drugs = recommended_drugs(ordered, regimen_drugs, limit=6)
     if not top_drugs:
         # No recommendation sentence was found in the evidence; keep the old
         # bounded fallback order instead of hiding the dose rows entirely.
@@ -1177,30 +1209,6 @@ def related_citations(passages, cited, *, include_unquoted=False):
     return result[:24] + attachments
 
 
-def _early_source_batch(passages, audit, *, limit_articles=4, per_article=3):
-    """Phase 7: a small, score-ranked subset to publish before the writer runs."""
-    scores = ((audit.get("hierarchy") or {}).get("paragraph_scores")
-              or audit.get("vector_scores") or {})
-    ranked = sorted(
-        passages,
-        key=lambda passage: (
-            -float(scores.get(passage.id, 0.0) or 0.0),
-            getattr(passage, "ordinal", 0) or 0,
-            str(passage.id),
-        ),
-    )
-    grouped = {}
-    for passage in ranked:
-        article_id = passage.article_id or passage.id
-        if article_id not in grouped and len(grouped) >= limit_articles:
-            continue
-        bucket = grouped.setdefault(article_id, [])
-        if len(bucket) >= per_article:
-            continue
-        bucket.append(passage)
-    return grouped
-
-
 def _evidence_payload(passages):
     contexts, sources = {}, []
     for passage in passages:
@@ -1358,10 +1366,16 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                 message = cached_plan
             else:
                 evidence_tokens_sent += used_tokens
+                streamer = None
                 def draft(text):
+                    nonlocal streamer
                     if evidence:
+                        if streamer is None:
+                            from .answer_stream import AnswerBlockStream
+                            streamer = AnswerBlockStream(
+                                list(evidence.values()), on_event, part_index=part_index)
                         telemetry.mark("first_answer_delta_ms")
-                        on_event({"type":"answer_delta","part_index":part_index,"text":text})
+                        streamer.feed(text)
                 with telemetry.operation(stage):
                     tool = SEARCH_TOOL
                     if not queries:
@@ -1394,7 +1408,11 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                             logger.warning("stream_retry stage=%s", stage)
                             stages.append({"stage": stage + "_retry", "code": exc.code})
                             if stage == "answering":
+                                if streamer is not None:
+                                    streamer.reset(list(evidence.values()))
                                 on_event({"type": "answer_reset", "part_index": part_index})
+                    if streamer is not None:
+                        streamer.flush()
                 stages.append({"stage":stage,**meta})
             calls = message.get("tool_calls",[])
             if not calls:
@@ -1405,7 +1423,9 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
             messages.append({**message,"content":None})
             arguments = _arguments(calls[0])
             candidate_profile = arguments.pop("question_profile",None)
-            planner_queries = arguments.pop("queries", None) or []
+            # ``queries`` stays in the planner schema for compatibility with
+            # cached plans; the single hierarchical retrieval path ignores it.
+            arguments.pop("queries", None)
             planner_tags = arguments.pop("tag_queries", None) or []
             if not queries:
                 profile = question_profile.for_question(candidate_profile, original) if candidate_profile else None
@@ -1471,87 +1491,13 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                     **({"tag_queries": tag_queries} if tag_queries else {}),
                     **arguments,
                 }
-                enrichment_mode = str(getattr(settings, "AI_LAB_ENRICHMENT_MODE", "legacy")).strip().lower()
-                fast_enabled = (
-                    bool(getattr(settings, "AI_LAB_FAST_PATH_ENABLED", False))
-                    and enrichment_mode != "off"
-                )
-                if fast_enabled and enrichment_mode == "conditional":
-                    complex_question, route_reason = fast_retrieval.needs_legacy(
-                        original, profile, intent=intent, audience=audience,
-                        explicit_media=explicit_media,
-                        contexts=analysis.get("contexts") or ())
-                    use_fast = not complex_question
-                    if use_fast:
-                        route_reason = "fast_simple"
-                else:
-                    use_fast = fast_enabled and not explicit_media
-                    route_reason = ("fast" if use_fast
-                                    else ("legacy_media" if explicit_media else "legacy"))
-                if use_fast:
-                    search_queries = [query]
-                    if getattr(settings, "AI_LAB_DECOMPOSE_QUERIES", False):
-                        seen_queries = {query.strip().casefold()}
-                        decomposed = [
-                            *planner_queries,
-                            *fast_retrieval.decompose_queries(
-                                query, question=original, question_profile=profile,
-                                intent=intent, audience=audience),
-                        ]
-                        for item in decomposed:
-                            text = " ".join(str(item or "").split())
-                            if text and text.casefold() not in seen_queries:
-                                seen_queries.add(text.casefold())
-                                search_queries.append(text)
-                        max_queries = max(1, min(6, int(getattr(
-                            settings, "AI_LAB_DECOMPOSE_MAX_QUERIES", 4) or 4)))
-                        search_queries = search_queries[:max_queries]
-                    try:
-                        with telemetry.operation("retrieval"):
-                            fast_kwargs = {
-                                "question": persian.retrieval_question(original, analysis),
-                                "audience": audience, "intent": intent, "lookup_kind": kind,
-                                "question_profile": profile,
-                                "source_ids": [str(row["id"]) for row in candidates
-                                               if isinstance(row, dict) and row.get("id")],
-                            }
-                            if tag_queries:
-                                fast_kwargs["tag_queries"] = tag_queries
-                            passages, audit = fast_retrieval.search_fast(
-                                retriever, search_queries, **fast_kwargs)
-                        if not passages:
-                            logger.warning("fast_path_empty_fallback_to_legacy query=%s", query)
-                            with telemetry.operation("retrieval"):
-                                passages, audit = retriever.search(query, **search_kwargs)
-                    except Exception:
-                        logger.warning("fast_path_failed_fallback_to_legacy query=%s", query, exc_info=True)
-                        with telemetry.operation("retrieval"):
-                            passages, audit = retriever.search(query, **search_kwargs)
-                else:
-                    with telemetry.operation("retrieval"):
-                        passages,audit=retriever.search(query, **search_kwargs)
-                if use_fast and not audit.get("fast_path"):
-                    route_reason = "fast_fallback_legacy"
-                audit["routing"] = route_reason
+                # One retrieval path only: the hierarchical, multi-query,
+                # source-context enriched search. There is no fast/legacy split
+                # whose route could change between two identical questions.
+                with telemetry.operation("retrieval"):
+                    passages, audit = retriever.search(query, **search_kwargs)
+                audit["routing"] = "legacy_media" if explicit_media else "legacy"
                 searches.append(audit)
-                if audit.get("fast_path") and passages:
-                    early = _early_source_batch(passages, audit)
-                    if early:
-                        observe({
-                            "type": "titles", "part_index": part_index,
-                            "question_fa": original, "query": query,
-                            "articles": [
-                                {"id": article_id, "title": rows[0].title}
-                                for article_id, rows in early.items()
-                            ],
-                        })
-                        for article_id, rows in early.items():
-                            publish({
-                                "part_index": part_index, "question_fa": original,
-                                "article_id": article_id,
-                                "citations": [_citation(passage, retrieved=True) for passage in rows],
-                            })
-                        telemetry.mark("first_source_ms")
                 if explicit_media:
                     media_passages.extend(passage for passage in passages if passage.media)
                     originals = media.media_answer(original, media_passages)
@@ -1564,6 +1510,8 @@ def _answer_agent_loop(question, history, request, *, progress=lambda _:None,pub
                       or (profile or {}).get("medications", ())),
                     *(completed.get("drugs") or ()),
                     *(completed.get("covered") or ()),
+                    *(_treatment_drug_names(passages, retriever)
+                      if profile and lexical.regimen_evidence(profile) else ()),
                 ]))
                 roles = (
                     regimens.regimen_roles(passages, regimen_drugs, profile, query, audience)

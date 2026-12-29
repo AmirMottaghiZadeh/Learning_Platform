@@ -312,7 +312,12 @@ def english_terms(name):
         return []
     value = name.strip()
     if _ASCII.search(value):
-        return [value]
+        try:
+            from . import brands
+            ingredients = brands.ingredients_for(value)
+        except Exception:
+            ingredients = []
+        return ingredients or [value]
     nested = analyze(value)
     return list(dict.fromkeys(row["en"] for row in nested.get("subjects", ()) if row.get("en")))
 
@@ -828,6 +833,36 @@ def analyze(question):
         intents = [item for item in intents if item != "adverse"]
     for key in tagging.keys("population"):
         population.append(key.split(":", 1)[-1])
+
+    # Iranian brand names (IranDrugBrand) -> English generic ingredient. The
+    # reference index only has generic monograph names, so a brand question
+    # must resolve before the query/profile is built. Words the lexicon already
+    # consumed (dose, condition, intent, ...) are never reconsidered as brands.
+    try:
+        from . import brands
+        consumed = set()
+        for span in (*tagging.spans, *tagging.embedded):
+            consumed.update(search_concepts.normalize(getattr(span, "text", "")).split())
+        resolved_brands = brands.resolve(question, ignore=consumed)
+    except Exception:
+        resolved_brands = []
+    if resolved_brands:
+        surfaces = {search_concepts.normalize(item["surface"]) for item in resolved_brands}
+        surface_tokens = {token for surface in surfaces for token in surface.split()}
+        subjects = [
+            row for row in subjects
+            if not (row.get("kind") in {"drug", "condition", "symptom"}
+                    and search_concepts.normalize(row.get("fa", "")) in surface_tokens)
+        ]
+        existing = {str(row.get("en", "")).casefold() for row in subjects}
+        for item in resolved_brands:
+            label = item["ingredient"]
+            if not label or label.casefold() in existing:
+                continue
+            subjects.append({"fa": item["surface"], "en": label, "kind": "drug",
+                             "score": 1.0, "confirm": False,
+                             "brand": item.get("brand", "")})
+            existing.add(label.casefold())
 
     subjects = list({(row["en"].lower(), row["kind"]): row for row in subjects}.values())[:6]
     contexts = list(dict.fromkeys(contexts))[:6]

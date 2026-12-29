@@ -104,6 +104,9 @@ def stream_chat(messages, *, tools=(), tool_choice="auto", max_tokens=2400,
         raise ProviderError("INVALID_REASONING_EFFORT")
     payload = {"model":model,"messages":messages,"stream":True,
                "stream_options":{"include_usage":True},"max_completion_tokens":max_tokens}
+    pinned = provider.temperature()
+    if pinned is not None:
+        payload["temperature"] = pinned
     if effort:
         payload["reasoning_effort"] = effort
     if tools:

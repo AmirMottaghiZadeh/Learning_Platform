@@ -24,7 +24,18 @@ def bare_name(question):
     name = unicodedata.normalize("NFKC", question).strip().rstrip("؟?").strip().lower()
     name = name.translate(str.maketrans("يك", "یک", "ـ\u200c"))
     name = "".join(char for char in name if not unicodedata.combining(char))
-    return _BARE_NAMES.get(name)
+    if name in _BARE_NAMES:
+        return _BARE_NAMES[name]
+    # A standalone Iranian brand name ("سل‌سپت", "Cellcept") resolves to its
+    # generic drug before the planner decides it is a general question.
+    try:
+        from . import brands
+        matches = brands.resolve(question)
+    except Exception:
+        matches = []
+    whole = [item for item in matches if item.get("whole") and item.get("ingredient")]
+    ingredients = list(dict.fromkeys(item["ingredient"] for item in whole))
+    return ingredients[0] if len(ingredients) == 1 else None
 
 
 def general_profile(name):

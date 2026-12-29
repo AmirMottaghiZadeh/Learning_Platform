@@ -305,15 +305,26 @@ def _run(job_id, user, payload, slot, *, durable=False):
                 if not record or record.get("status")!="running":
                     raise ProviderError("EXPERIMENT_EXPIRED")
                 drafts=record.setdefault("answer_drafts",{})
+                blocks=record.setdefault("answer_blocks_draft",{})
                 index=str(event["part_index"])
-                drafts[index]="" if event["type"]=="answer_reset" else drafts.get(index,"")+event["text"]
+                kind=event["type"]
+                if kind=="answer_reset":
+                    drafts[index]=""
+                    blocks[index]=[]
+                elif kind=="answer_block":
+                    blocks.setdefault(index,[]).append({
+                        "block": event["block"], "citations": event.get("citations", []),
+                    })
+                    drafts[index]=""
+                else:
+                    drafts[index]=drafts.get(index,"")+event.get("text","")
                 cache.set(key,record,TTL)
             journal(event)
     from .draft_buffer import DraftBuffer
     draft_buffer=DraftBuffer(write_draft,interval=settings.AI_LAB_STREAM_FLUSH_SECONDS)
     def stream_event(event):
         check_cancelled()
-        if durable and event["type"] in {"answer_delta","answer_reset"} and settings.AI_LAB_STREAM_ANSWER_DRAFTS:
+        if durable and event["type"] in {"answer_delta","answer_reset","answer_block"} and settings.AI_LAB_STREAM_ANSWER_DRAFTS:
             draft_buffer.add(event)
     try:
         require_search_plan(user)

@@ -113,7 +113,7 @@ def active(user_id):
 
 
 def public(record, after_revision=None):
-    keys = {"status", "stage", "result", "error", "revision", "findings", "findings_limited", "first_result_ms", "workflow", "stages_seen", "metrics", "feedback_available", "answer_drafts"}
+    keys = {"status", "stage", "result", "error", "revision", "findings", "findings_limited", "first_result_ms", "workflow", "stages_seen", "metrics", "feedback_available", "answer_drafts", "answer_blocks_draft"}
     if record.get("status") == "running" and after_revision is not None and str(record.get("revision")) == after_revision:
         keys -= {"findings", "findings_limited", "workflow", "stages_seen"}
     return {"cancellable": record.get("pipeline") == "hybrid-v1", **{k: v for k, v in record.items() if k in keys}}

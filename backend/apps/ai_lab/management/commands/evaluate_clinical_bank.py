@@ -23,7 +23,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db.models import F
 
 from apps.ai_lab import evaluation, hybrid_agent as agent, lexical, persian, question_profile as profiles, telemetry
-from apps.ai_retrieval import fast_retrieval, regimens
+from apps.ai_retrieval import regimens
 from apps.ai_retrieval.models import RetrievalGeneration, RetrievalHead, SearchChunk
 from apps.ai_retrieval.retrieval import HybridRetriever, title_condition_candidates
 
@@ -137,7 +137,8 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument("--csv", default="", help="UpToDate 500-row benchmark CSV.")
         parser.add_argument("--xlsx", default="", help="Persian clinical Q&A XLSX (first sheet).")
-        parser.add_argument("--mode", choices=["legacy", "fast", "both"], default="both")
+        parser.add_argument("--mode", choices=["legacy"], default="legacy",
+                            help="Kept for compatibility; smart search has one retrieval path.")
         parser.add_argument("--limit", type=int, default=0)
         parser.add_argument("--case", action="append", dest="case_ids")
         parser.add_argument("--generation", default="")
@@ -165,13 +166,12 @@ class Command(BaseCommand):
                 if not cases:
                     raise CommandError("NO_CASES")
                 report["datasets"][source] = {"path": str(path), "cases": len(cases)}
-                modes = ["legacy", "fast"] if options["mode"] == "both" else [options["mode"]]
+                modes = ["legacy"]
                 for mode in modes:
                     rows = [self._run_case(case, generation, mode) for case in cases]
                     summary = self._summary(rows, source, mode)
                     report["summaries"][f"{source}:{mode}"] = summary
-                    if mode == options["mode"] or options["mode"] == "both":
-                        report.setdefault("runs", {})[f"{source}:{mode}"] = rows
+                    report.setdefault("runs", {})[f"{source}:{mode}"] = rows
                     self._print(summary)
             if options["json"]:
                 evaluation.write_private_json(options["json"], report)
@@ -355,27 +355,11 @@ class Command(BaseCommand):
             search_question = persian.retrieval_question(question, analysis)
             with trace.activate():
                 with telemetry.operation("retrieval"):
-                    if mode == "fast":
-                        fast_queries = [query]
-                        if getattr(settings, "AI_LAB_DECOMPOSE_QUERIES", False):
-                            fast_queries = fast_retrieval.decompose_queries(
-                                query, question=question, question_profile=profile,
-                                intent=intent, audience=audience)
-                        passages, audit = fast_retrieval.search_fast(
-                            retriever, fast_queries, question=search_question, audience=audience,
-                            intent=intent, lookup_kind=lookup_kind, question_profile=profile)
-                        if not passages:
-                            passages, audit = retriever.search(
-                                query, question=search_question,
-                                semantic_query=semantic_queries[0] if semantic_queries else query,
-                                semantic_queries=semantic_queries, question_profile=profile,
-                                intent=intent, lookup_kind=lookup_kind, audience=audience, keywords=[])
-                    else:
-                        passages, audit = retriever.search(
-                            query, question=search_question,
-                            semantic_query=semantic_queries[0] if semantic_queries else query,
-                            semantic_queries=semantic_queries, question_profile=profile,
-                            intent=intent, lookup_kind=lookup_kind, audience=audience, keywords=[])
+                    passages, audit = retriever.search(
+                        query, question=search_question,
+                        semantic_query=semantic_queries[0] if semantic_queries else query,
+                        semantic_queries=semantic_queries, question_profile=profile,
+                        intent=intent, lookup_kind=lookup_kind, audience=audience, keywords=[])
                 vector_scores = audit.get("vector_scores") or {}
                 regimen_drugs = list(dict.fromkeys(
                     (audit.get("source_context") or {}).get("regimen_drugs", ())
@@ -404,8 +388,7 @@ class Command(BaseCommand):
             selected = list(admitted.values())
             row.update(status="complete", selected=len(selected),
                        evidence_articles=list(dict.fromkeys(p.article_id for p in selected)),
-                       audit={"engine": audit.get("engine"), "fast_path": bool(audit.get("fast_path")),
-                              "queries": (audit.get("fast") or {}).get("queries")})
+                       audit={"engine": audit.get("engine"), "routing": audit.get("routing")})
             self._score(row, case, selected)
         except Exception as exc:
             row.update(status="failed", error_code=getattr(exc, "code", "CLINICAL_BANK_CASE_FAILED"))

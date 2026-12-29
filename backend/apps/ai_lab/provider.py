@@ -289,6 +289,21 @@ def parse_json(text):
     return result
 
 
+def temperature():
+    """Pinned sampling temperature for reproducible planner/rerank/writer output.
+
+    An empty AI_LAB_TEMPERATURE omits the parameter for providers that reject it.
+    """
+    raw = str(getattr(settings, "AI_LAB_TEMPERATURE", "") or "").strip()
+    if not raw:
+        return None
+    try:
+        value = float(raw)
+    except ValueError:
+        return None
+    return value if 0.0 <= value <= 2.0 else None
+
+
 def _chat_once(alias, system, payload, max_tokens):
     effort = normalize_effort(runtime().get("reasoning_effort"))
     if effort not in {"", "none", "low", "medium", "high", "xhigh", "max"}:
@@ -301,6 +316,9 @@ def _chat_once(alias, system, payload, max_tokens):
     # that do not support reasoning_effort. "none" still sends the literal value.
     if effort:
         request["reasoning_effort"] = effort
+    pinned = temperature()
+    if pinned is not None:
+        request["temperature"] = pinned
     data, meta = call(alias, request)
     telemetry.provider_usage(meta)
     try:

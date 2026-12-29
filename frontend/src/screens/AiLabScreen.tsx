@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from "react-native";
 import { TextInput } from "@/components/primitives/TextInput";
 import Svg, { Path } from "react-native-svg";
-import { aiLabApi, LAB_MODEL, LabCitation, LabConversation, LabConversationTurn, LabJob, ResourceKind } from "@/api/aiLab";
+import { aiLabApi, LAB_MODEL, LabAnswerBlock, LabCitation, LabConversation, LabConversationTurn, LabJob, ResourceKind } from "@/api/aiLab";
 import { ApiError } from "@/api/client";
 import { searchWalletApi } from "@/api/searchWallet";
 import { ChromeButton, LangToggleButton } from "@/components/ScreenChrome";
@@ -224,10 +224,22 @@ export function AiLabScreen() {
               const findings = new Map((turn.findings ?? []).map((item) => [item.id, item]));
               for (const item of event.findings) findings.set(item.id, item);
               useAiLab.getState().patch(active.id, { findings: [...findings.values()] });
+            } else if (event.type === "answer_block") {
+              const key = String(event.part_index);
+              const blocks = turn.answer_blocks_draft?.[key] ?? [];
+              useAiLab.getState().patch(active.id, {
+                answer_drafts: { ...turn.answer_drafts, [key]: "" },
+                answer_blocks_draft: { ...turn.answer_blocks_draft,
+                  [key]: [...blocks, { block: event.block, citations: event.citations }] },
+              });
             } else if (event.type === "answer_delta" || event.type === "answer_reset") {
               const key = String(event.part_index);
-              useAiLab.getState().patch(active.id, { answer_drafts: { ...turn.answer_drafts,
-                [key]: event.type === "answer_reset" ? "" : (turn.answer_drafts?.[key] ?? "") + event.text } });
+              useAiLab.getState().patch(active.id, {
+                answer_drafts: { ...turn.answer_drafts,
+                  [key]: event.type === "answer_reset" ? "" : (turn.answer_drafts?.[key] ?? "") + event.text },
+                ...(event.type === "answer_reset"
+                  ? { answer_blocks_draft: { ...turn.answer_blocks_draft, [key]: [] } } : {}),
+              });
             }
           });
           if (!current()) return;
@@ -394,6 +406,37 @@ export function AiLabScreen() {
     );
   };
 
+  // One renderer for both streamed blocks and the final answer so the reader
+  // sees the same cited cards while the answer is still being written.
+  const answerBlockView = (block: LabAnswerBlock, linked: { citation: LabCitation; number: number }[], key: string | number) => {
+    const trimmed = block.text_fa.trim();
+    const isHeading = !block.source_ids.length && /^\*\*[^*\n]+\*\*:?\s*$/.test(trimmed);
+    if (isHeading) {
+      return <View key={key} style={{ marginTop: 8, paddingBottom: 2 }}>
+        <ReferenceAnswerText text={trimmed} />
+      </View>;
+    }
+    const links = linked.map(({ citation, number }) => sourceLink(citation, number));
+    const excerpts = block.quotes?.length
+      ? block.quotes
+      : linked.slice(0, 2).map(({ citation }) => citationExcerpt(citation, 180)).filter(Boolean);
+    return <View key={key} style={{ gap: 10, padding: spacing.md, borderRadius: 16,
+      backgroundColor: colors.softBg, borderWidth: 1, borderColor: colors.border }}>
+      <ReferenceAnswerText text={block.text_fa} />
+      {excerpts.length ? <View testID="reference-answer-quotes" style={{ gap: 6, paddingVertical: 9, paddingHorizontal: 11,
+        borderRadius: 10, backgroundColor: colors.leitnerActiveBg,
+        ...(isFa ? { borderRightWidth: 3, borderRightColor: colors.accent2 }
+          : { borderLeftWidth: 3, borderLeftColor: colors.accent2 }) }}>
+        {excerpts.map((quote, quoteIndex) => (
+          <AppText key={quoteIndex} size={11} muted selectable style={{ writingDirection: "ltr", textAlign: "left", lineHeight: 17 }}>“{quote}”</AppText>
+        ))}
+      </View> : null}
+      {links.length ? <View style={{ flexDirection: row, flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+        {links}
+      </View> : null}
+    </View>;
+  };
+
   return <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1, backgroundColor: colors.appBg, paddingBottom: clearance }}>
     <SmartSearchThreads userId={userId} visible={threadsOpen} currentId={conversationId}
       onClose={() => setThreadsOpen(false)} onOpen={(conversation) => void openThread(conversation)} onNew={startNewChat} />
@@ -463,6 +506,20 @@ export function AiLabScreen() {
       {status.data && !status.data.enabled ? <AppText size={14} muted>{failure("AI_LAB_DISABLED", undefined, isFa)}</AppText> : null}
       {turns.map((turn) => {
         const draft = Object.values(turn.answer_drafts ?? {}).join("\n\n");
+        const draftBlocks = Object.values(turn.answer_blocks_draft ?? {}).flat();
+        const draftCitations = new Map<string, LabCitation>();
+        for (const entry of draftBlocks) {
+          for (const citation of entry.citations) {
+            if (!draftCitations.has(citation.source_id)) draftCitations.set(citation.source_id, citation);
+          }
+        }
+        const draftNumbers = new Map<string, number>();
+        let draftNumber = 0;
+        for (const entry of draftBlocks) {
+          for (const sourceId of entry.block.source_ids) {
+            if (!draftNumbers.has(sourceId)) draftNumbers.set(sourceId, ++draftNumber);
+          }
+        }
         const citations = turn.result?.parts.flatMap((part) => [
           ...part.items,
           ...(part.related_items ?? []).filter((item) => item.media?.length),
@@ -504,10 +561,20 @@ export function AiLabScreen() {
         }}
           style={{ backgroundColor: colors.cardBg, boxShadow: colors.cardShadow, borderRadius: radii.card, padding: spacing.lg, gap: 14 }}>
           <AppText weight="700" size={15}>{resourcesOnly ? (isFa ? "منابع درخواستی" : "Requested resources") : (isFa ? "پاسخ فارسی" : "Answer in Persian")}</AppText>
-          {turn.status === "running" && !draft ? <ReferenceAnswerSkeleton /> : null}
-          {turn.status === "running" && draft ? <View style={{ gap: 6 }}>
-            <AppText size={12} muted>{isFa ? "پیش‌نویس در حال بررسی" : "Draft under review"}</AppText>
-            <ReferenceAnswerText text={draft} testID="reference-answer-draft" />
+          {turn.status === "running" && !draft && !draftBlocks.length ? <ReferenceAnswerSkeleton /> : null}
+          {turn.status === "running" && (draftBlocks.length > 0 || draft) ? <View style={{ gap: 10 }}>
+            {draftBlocks.length > 0 ? <AppText size={12} muted>{isFa ? "پاسخ در حال تکمیل" : "Answer in progress"}</AppText> : null}
+            {draftBlocks.map((entry, index) => answerBlockView(
+              entry.block,
+              [...new Set(entry.block.source_ids)].map((sourceId) => {
+                const citation = draftCitations.get(sourceId);
+                return citation ? { citation, number: draftNumbers.get(sourceId) ?? 0 } : null;
+              }).filter(Boolean) as { citation: LabCitation; number: number }[],
+              `draft-${index}`))}
+            {draft ? <View style={{ gap: 6 }}>
+              {!draftBlocks.length ? <AppText size={12} muted>{isFa ? "پیش‌نویس در حال بررسی" : "Draft under review"}</AppText> : null}
+              <ReferenceAnswerText text={draft} testID="reference-answer-draft" />
+            </View> : null}
           </View> : null}
           {turn.status === "failed" ? <AppText size={14} color={colors.denyLabel}>{failure(turn.error?.code, turn.error?.provider_status, isFa)}</AppText> : null}
           {turn.result?.parts.length === 0 ? <AppText size={14} muted>{isFa ? "در محدودهٔ منابع انتخاب‌شده پاسخی پیدا نشد." : "No answer was found in the selected references."}</AppText> : null}
@@ -536,38 +603,13 @@ export function AiLabScreen() {
               {turn.result!.parts.length > 1 ? <AppText weight="700" size={14}>{part.question_fa}</AppText> : null}
               {part.answer_blocks?.length ? <View testID="reference-answer-text" style={{ gap: 10 }}>
                 {part.answer_blocks.map((block, index) => {
-                  const trimmed = block.text_fa.trim();
-                  const isHeading = !block.source_ids.length && /^\*\*[^*\n]+\*\*:?\s*$/.test(trimmed);
-                  if (isHeading) {
-                    return <View key={index} style={{ marginTop: index ? 8 : 0, paddingBottom: 2 }}>
-                      <ReferenceAnswerText text={trimmed} />
-                    </View>;
-                  }
                   const linked = [...new Set(block.source_ids)]
                     .map((sourceId) => {
                       const position = part.items.findIndex(({ source_id }) => source_id === sourceId);
                       return position < 0 ? null : { citation: part.items[position], number: position + 1 };
                     })
                     .filter(Boolean) as { citation: LabCitation; number: number }[];
-                  const links = linked.map(({ citation, number }) => sourceLink(citation, number));
-                  const excerpts = block.quotes?.length
-                    ? block.quotes
-                    : linked.slice(0, 2).map(({ citation }) => citationExcerpt(citation, 180)).filter(Boolean);
-                  return <View key={index} style={{ gap: 10, padding: spacing.md, borderRadius: 16,
-                    backgroundColor: colors.softBg, borderWidth: 1, borderColor: colors.border }}>
-                    <ReferenceAnswerText text={block.text_fa} />
-                    {excerpts.length ? <View testID="reference-answer-quotes" style={{ gap: 6, paddingVertical: 9, paddingHorizontal: 11,
-                      borderRadius: 10, backgroundColor: colors.leitnerActiveBg,
-                      ...(isFa ? { borderRightWidth: 3, borderRightColor: colors.accent2 }
-                        : { borderLeftWidth: 3, borderLeftColor: colors.accent2 }) }}>
-                      {excerpts.map((quote, quoteIndex) => (
-                        <AppText key={quoteIndex} size={11} muted selectable style={{ writingDirection: "ltr", textAlign: "left", lineHeight: 17 }}>“{quote}”</AppText>
-                      ))}
-                    </View> : null}
-                    {links.length ? <View style={{ flexDirection: row, flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-                      {links}
-                    </View> : null}
-                  </View>;
+                  return answerBlockView(block, linked, index);
                 })}
               </View> : summary ? <View style={{ gap: 8 }}>
                 <ReferenceAnswerText testID="reference-answer-text" text={summary} />
