@@ -207,6 +207,7 @@
 | `DB_CONN_MAX_AGE` | `0` | `0` | عمر اتصال پایدار؛ با pool باید `0` بماند |
 | `DB_POOL_ENABLED` | `False` (وب ASGI خودش `1` می‌کند) | `True` | استخر اتصال مشترک فقط برای لایهٔ وب؛ `container_runtime.py` و `docker-start.sh` آن را برای همهٔ ورکرها و فرمان‌های غیروب روی `0` می‌گذارند |
 | `DB_POOL_MIN_SIZE` / `DB_POOL_MAX_SIZE` / `DB_POOL_TIMEOUT` | `1` / `10` / `10` | — | حداقل/حداکثر اتصال هر pool و مهلت گرفتن اتصال (ثانیه) |
+| `DB_STATEMENT_TIMEOUT_MS` / `DB_LOCK_TIMEOUT_MS` | `120000` / `15000` | — | سقف اجرای هر کوئری و انتظار قفل (میلی‌ثانیه) تا کوئری معطل اتصال استخر را نگه ندارد؛ `0` = غیرفعال |
 | `GUNICORN_THREADS` | `2` | — | فقط حالت Gunicorn؛ در `APP_SERVER=asgi` استفاده نمی‌شود |
 | `GUNICORN_TIMEOUT` / `GUNICORN_GRACEFUL_TIMEOUT` | `60` / `30` | — | ثانیه؛ فقط حالت Gunicorn |
 | `GUNICORN_KEEPALIVE` | `5` | — | |

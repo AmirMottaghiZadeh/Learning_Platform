@@ -60,13 +60,16 @@ def _subgroup(code, category, slugs, read_slugs):
     }
 
 
-def lesson_groups(user=None):
+def lesson_groups(user=None, *, slug_index=None, read_slugs=None):
     """The shared catalog, optionally including one learner's read progress.
 
     Management uses the same taxonomy without reading learning history.
+    Callers walking many topics pass one prebuilt `slug_index`/`read_slugs`
+    so the ingredient catalogue is not queried again for every topic.
     """
-    slug_index = _l2_slug_index()
-    read_slugs = read_slugs_for_user(user) if user is not None else set()
+    slug_index = slug_index if slug_index is not None else _l2_slug_index()
+    if read_slugs is None:
+        read_slugs = read_slugs_for_user(user) if user is not None else set()
     l2_categories = {c.code: c for c in AtcCategory.objects.filter(level=2)}
     l1_categories = {c.code: c for c in AtcCategory.objects.filter(level=1)}
 
@@ -121,13 +124,13 @@ def lesson_groups(user=None):
     return groups
 
 
-def slugs_for_topic(topic_key):
+def slugs_for_topic(topic_key, *, index=None):
     """Every ingredient slug reachable from any chapter under this study
     topic -- used by the study-plan generator and `progress.topic_mastery`."""
     topic = next((t for t in STUDY_TOPICS if t["key"] == topic_key), None)
     if not topic:
         return set()
-    index = _l2_slug_index()
+    index = index if index is not None else _l2_slug_index()
     slugs = set()
     for code in topic["l2"]:
         slugs.update(index.get(code, []))
@@ -154,21 +157,29 @@ def ordered_topic_slugs(topic_key, index=None):
     return list(dict.fromkeys(ordered))
 
 
-def topic_chapters(user, topic_key):
+def _progress_from_chapters(chapters):
+    total = sum(c["total"] for c in chapters)
+    done = sum(c["done"] for c in chapters)
+    return {"done": done, "total": total, "pct": round(100 * done / total) if total else 0}
+
+
+def topic_progress_from_group(group):
+    """Progress of one topic from a prebuilt `lesson_groups()` entry."""
+    return _progress_from_chapters(group["subgroups"] if group else [])
+
+
+def topic_chapters(user, topic_key, *, groups=None):
     """This topic's chapters (subgroups) with this learner's read progress,
     unread/partial ones first -- the order the study-plan generator works
     through a topic in."""
-    for group in lesson_groups(user):
+    for group in (groups if groups is not None else lesson_groups(user)):
         if group["code"] == topic_key:
             return sorted(group["subgroups"], key=lambda s: s["done"] >= s["total"])
     return []
 
 
-def topic_progress(user, topic_key):
-    chapters = topic_chapters(user, topic_key)
-    total = sum(c["total"] for c in chapters)
-    done = sum(c["done"] for c in chapters)
-    return {"done": done, "total": total, "pct": round(100 * done / total) if total else 0}
+def topic_progress(user, topic_key, *, groups=None):
+    return _progress_from_chapters(topic_chapters(user, topic_key, groups=groups))
 
 
 def _topic_lookup():

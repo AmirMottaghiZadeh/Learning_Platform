@@ -10,7 +10,7 @@ from apps.billing.enforcement import require_feature
 from apps.core.exceptions import PlatformAPIError
 from apps.drugs.data.atc_reference import ATC_L1
 from apps.lessons.data.study_topics import STUDY_TOPICS
-from apps.lessons.selectors import topic_progress
+from apps.lessons.selectors import lesson_groups, l2_slug_index, topic_progress_from_group
 
 from . import planning
 from .models import Mistake, StudyPlanItem
@@ -165,20 +165,32 @@ class PlanTodayView(APIView):
         require_feature(request, "stats")
         plan = get_plan(request.user)
         items = planning.today_items(request.user, plan)
-        # Every topic's progress and mastery is a few queries each, and an
-        # end-of-course plan covers all of them: only the planner screen asks.
+        # Build the lesson catalogue, the chapter slug index and the quiz
+        # answer map once for the whole response; asking per topic rebuilt
+        # them for every topic (and ran two quiz counts each).
         brief = request.query_params.get("brief") in {"1", "true"}
-        topics = [] if brief else [
-            {
-                "key": topic["key"],
-                "name_fa": topic["name_fa"],
-                "name_en": topic["name_en"],
-                "progress_pct": topic_progress(request.user, topic["key"])["pct"],
-                "mastery_pct": planning.topic_mastery(request.user, topic["key"]),
+        topics = []
+        if not brief:
+            slug_index = l2_slug_index()
+            groups = {
+                group["code"]: group
+                for group in lesson_groups(request.user, slug_index=slug_index)
             }
-            for topic in STUDY_TOPICS
-            if topic["key"] in plan.topic_keys
-        ]
+            quiz_rows = planning.quiz_accuracy_map(request.user)
+            for topic in STUDY_TOPICS:
+                if topic["key"] not in plan.topic_keys:
+                    continue
+                progress = topic_progress_from_group(groups.get(topic["key"]))
+                topics.append({
+                    "key": topic["key"],
+                    "name_fa": topic["name_fa"],
+                    "name_en": topic["name_en"],
+                    "progress_pct": progress["pct"],
+                    "mastery_pct": planning.topic_mastery(
+                        request.user, topic["key"], slug_index=slug_index,
+                        completion=progress["pct"], quiz_rows=quiz_rows,
+                    ),
+                })
         return Response(
             PlanTodaySerializer({
                 "mode": plan.mode,

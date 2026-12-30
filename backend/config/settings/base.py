@@ -135,6 +135,10 @@ DB_POOL_ENABLED = config("DB_POOL_ENABLED", default=False, cast=bool)
 DB_POOL_MIN_SIZE = config("DB_POOL_MIN_SIZE", default=1, cast=int)
 DB_POOL_MAX_SIZE = config("DB_POOL_MAX_SIZE", default=10, cast=int)
 DB_POOL_TIMEOUT = config("DB_POOL_TIMEOUT", default=10, cast=int)
+# Fail a stuck query (or a blocked lock) instead of holding a pooled
+# connection forever. Set either to 0 to disable that timeout.
+DB_STATEMENT_TIMEOUT_MS = config("DB_STATEMENT_TIMEOUT_MS", default=120000, cast=int)
+DB_LOCK_TIMEOUT_MS = config("DB_LOCK_TIMEOUT_MS", default=15000, cast=int)
 DATABASES = {
     "default": dj_database_url.config(
         default=DATABASE_URL, conn_max_age=0 if RUNNING_TESTS else DB_CONN_MAX_AGE
@@ -164,11 +168,27 @@ def _apply_pool(database):
     }
 
 
+def _apply_query_timeouts(database):
+    """Bound every query's runtime in production, local and tests alike.
+
+    Tests previously got these only under RUNNING_TESTS; production had no
+    statement timeout, so one stuck query could hold a pool connection until
+    the pool (max 10) stalled every request.
+    """
+    parts = []
+    options = (database.get("OPTIONS") or {}).get("options", "")
+    if options:
+        parts.append(options)
+    if DB_STATEMENT_TIMEOUT_MS > 0:
+        parts.append(f"-c statement_timeout={DB_STATEMENT_TIMEOUT_MS}")
+    if DB_LOCK_TIMEOUT_MS > 0:
+        parts.append(f"-c lock_timeout={DB_LOCK_TIMEOUT_MS}")
+    if parts:
+        database.setdefault("OPTIONS", {})["options"] = " ".join(parts)
+
+
 _apply_pool(DATABASES["default"])
-if RUNNING_TESTS:
-    # Fail a stuck query fast with a clear error instead of hanging the run.
-    DATABASES["default"].setdefault("OPTIONS", {})
-    DATABASES["default"]["OPTIONS"]["options"] = "-c lock_timeout=15000 -c statement_timeout=120000"
+_apply_query_timeouts(DATABASES["default"])
 REDIS_URL = config("REDIS_URL", default="")
 CACHE_URL = config("CACHE_URL", default=REDIS_URL)
 BROKER_URL = config("CELERY_BROKER_URL", default=REDIS_URL)

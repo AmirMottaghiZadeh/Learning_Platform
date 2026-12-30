@@ -15,7 +15,7 @@ from collections import defaultdict
 from datetime import timedelta
 
 from django.db import transaction
-from django.db.models import Count, Max
+from django.db.models import Count, Max, Q
 from django.utils import timezone
 
 from apps.drugs.data.atc_reference import ATC_L2
@@ -51,25 +51,48 @@ def _topic_by_key(topic_key):
     return next((t for t in STUDY_TOPICS if t["key"] == topic_key), None)
 
 
-def _quiz_accuracy_for_slugs(user, slugs):
+def quiz_accuracy_map(user):
+    """(total, correct) quiz answers per subject slug for one learner, in a
+    single query -- `topic_mastery` for every topic of the planner uses this
+    instead of running a count pair per topic."""
+    rows = (
+        QuizAnswer.objects.filter(question__session__user=user)
+        .values("question__subject_slug")
+        .annotate(total=Count("pk"), correct=Count("pk", filter=Q(is_correct=True)))
+    )
+    return {row["question__subject_slug"]: (row["total"], row["correct"]) for row in rows}
+
+
+def _quiz_accuracy_for_slugs(user, slugs, rows=None):
     if not slugs:
         return None
-    qs = QuizAnswer.objects.filter(
-        question__session__user=user, question__subject_slug__in=slugs
-    )
-    total = qs.count()
+    if rows is not None:
+        total = sum(rows.get(slug, (0, 0))[0] for slug in slugs)
+        correct = sum(rows.get(slug, (0, 0))[1] for slug in slugs)
+    else:
+        qs = QuizAnswer.objects.filter(
+            question__session__user=user, question__subject_slug__in=slugs
+        )
+        total = qs.count()
+        correct = qs.filter(is_correct=True).count()
     if not total:
         return None
-    correct = qs.filter(is_correct=True).count()
     return round(100 * correct / total)
 
 
-def topic_mastery(user, topic_key):
+def topic_mastery(user, topic_key, *, slug_index=None, completion=None, quiz_rows=None):
     """0-100: how well the learner actually knows this topic, as distinct
-    from how much of it they've merely read (see `topic_progress` for that)."""
-    slugs = slugs_for_topic(topic_key)
-    signals = {"completion": topic_progress(user, topic_key)["pct"]}
-    quiz_pct = _quiz_accuracy_for_slugs(user, slugs)
+    from how much of it they've merely read (see `topic_progress` for that).
+
+    The planner passes one prebuilt `slug_index`, the topic's already-known
+    completion and `quiz_accuracy_map(user)`, so walking every topic does not
+    rebuild the lesson catalogue or query quiz answers once per topic.
+    """
+    slugs = slugs_for_topic(topic_key, index=slug_index)
+    if completion is None:
+        completion = topic_progress(user, topic_key)["pct"]
+    signals = {"completion": completion}
+    quiz_pct = _quiz_accuracy_for_slugs(user, slugs, rows=quiz_rows)
     if quiz_pct is not None:
         signals["quiz"] = quiz_pct
     total_weight = sum(MASTERY_WEIGHTS[k] for k in signals)

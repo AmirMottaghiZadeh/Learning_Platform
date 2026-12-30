@@ -1,4 +1,5 @@
 from datetime import timedelta
+from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
@@ -7,6 +8,7 @@ from rest_framework.test import APIClient
 
 from apps.accounts.models import LearnerProfile
 from apps.drugs.models import AtcCode, Ingredient
+from apps.lessons import selectors as lesson_selectors
 from apps.lessons.data.study_topics import STUDY_TOPICS
 from apps.lessons.selectors import mark_drug_read
 from apps.quiz.models import BankQuestion, QuizSession
@@ -256,3 +258,25 @@ class PlanTodayApiTests(TestCase):
         self.assertEqual(body["summary"]["days_left"], 7)
         self.assertTrue(all(item["title_fa"] for item in body["items"]))
         self.assertEqual(len(client.get("/api/v1/me/plan/today/").json()["topics"]), 1)
+
+    def test_today_topics_do_not_rebuild_the_catalogue_per_topic(self):
+        user = get_user_model().objects.create_user(username="u2", email="u2@e.com", password="x")
+        client = APIClient()
+        client.force_authenticate(user)
+        _two_chapter_topic()
+        plan = get_plan(user)
+        plan.mode = StudyPlan.MODE_GOAL
+        plan.topic_keys = [topic["key"] for topic in STUDY_TOPICS[:6]]
+        plan.days = [True] * 7
+        plan.deadline, plan.started_on = timezone.localdate() + timedelta(days=7), timezone.localdate()
+        plan.save()
+        planning.regenerate_items(user, plan)
+
+        with mock.patch.object(
+            lesson_selectors, "_l2_slug_index", wraps=lesson_selectors._l2_slug_index
+        ) as slug_index:
+            response = client.get("/api/v1/me/plan/today/")
+        self.assertEqual(response.status_code, 200)
+        # One catalogue build for today's items and one for the topic list --
+        # not two more for every topic in the plan.
+        self.assertLessEqual(slug_index.call_count, 2)
