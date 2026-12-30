@@ -130,6 +130,31 @@ class EmailOtpTests(TestCase):
         self.api.credentials(HTTP_AUTHORIZATION="Bearer "+response.data["access_token"])
         self.assertEqual(self.api.get(reverse("auth-me")).status_code,200)
 
+    def test_new_email_account_gets_the_signup_gift(self):
+        from apps.billing import config
+        from apps.billing.models import BillingSettings, Plan
+        config.clear_cache(); self.addCleanup(config.clear_cache)
+        pro=Plan.objects.create(slug="pro",name_fa="پرو")
+        BillingSettings.objects.create(signup_gift_plan=pro,signup_gift_days=3)
+        _,code=self.send()
+        user,created=email_otp.verify_code("person@example.com",code)
+        self.assertTrue(created)
+        gift=user.entitlements.get()
+        self.assertEqual((gift.plan,gift.source),(pro,"trial"))
+        self.assertEqual((gift.ends_at-gift.starts_at).days,3)
+
+    def test_existing_email_account_does_not_get_the_signup_gift(self):
+        from apps.billing import config
+        from apps.billing.models import BillingSettings, Plan
+        config.clear_cache(); self.addCleanup(config.clear_cache)
+        pro=Plan.objects.create(slug="pro",name_fa="پرو")
+        BillingSettings.objects.create(signup_gift_plan=pro,signup_gift_days=3)
+        existing=get_user_model().objects.create_user("email-owner",email="person@example.com",password="test-password")
+        _,code=self.send()
+        user,created=email_otp.verify_code("person@example.com",code)
+        self.assertFalse(created)
+        self.assertFalse(existing.entitlements.exists())
+
 
 @override_settings(
     AUTH_EMAIL_OTP_ENABLED=True,

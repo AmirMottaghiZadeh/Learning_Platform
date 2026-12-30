@@ -135,5 +135,11 @@ def verify_code(email, code, *, request=None, allow_create=True):
         user=users[0] if users else get_user_model().objects.create_user(username="email_"+secrets.token_hex(16),email=email)
         LearnerProfile.objects.get_or_create(user=user)
         ensure_default_learner_role(user)
+        if created:
+            # A new account, and only a new one, gets the sign-up gift --
+            # the same as an SMS sign-up. Imported here: billing depends on
+            # accounts, not the other way.
+            from apps.billing.services import grant_signup_gift
+            grant_signup_gift(user)
         identity.verified_at=now;identity.save(update_fields=["verified_at"])
     return user,created

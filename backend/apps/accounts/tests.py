@@ -172,6 +172,32 @@ class AuthenticationSecurityTests(TestCase):
             get_user_model().objects.filter(email__iexact="secure-learner@example.com").exists()
         )
 
+    @override_settings(AUTH_EMAIL_REGISTRATION_ENABLED=True)
+    def test_registration_grants_the_signup_gift(self):
+        from apps.billing import config
+        from apps.billing.models import BillingSettings, Plan
+
+        config.clear_cache()
+        self.addCleanup(config.clear_cache)
+        pro = Plan.objects.create(slug="pro", name_fa="پرو")
+        BillingSettings.objects.create(signup_gift_plan=pro, signup_gift_days=3)
+        response = self.client.post(
+            reverse("auth-register"),
+            {
+                "name": "Gift Learner",
+                "email": "gift-learner@example.com",
+                "password": "Saffron-River-Atlas-2026!",
+                "password_confirm": "Saffron-River-Atlas-2026!",
+            },
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        user = get_user_model().objects.get(email__iexact="gift-learner@example.com")
+        gift = user.entitlements.get()
+        self.assertEqual((gift.plan, gift.source), (pro, "trial"))
+        self.assertEqual((gift.ends_at - gift.starts_at).days, 3)
+
     def test_login_accepts_email_as_username(self):
         # Registration derives `username` from the email's local part
         # (RegisterSerializer.validate) and the product only ever shows/asks

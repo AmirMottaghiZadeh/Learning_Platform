@@ -82,6 +82,10 @@ class RegisterSerializer(serializers.ModelSerializer):
             last_name=validated_data["last_name"].strip(),
         )
         ensure_default_learner_role(user)
+        # A new account, and only a new one, gets the sign-up gift -- the
+        # same as SMS and email-code sign-ups.
+        from apps.billing.services import grant_signup_gift
+        grant_signup_gift(user)
         return user
 
 
