@@ -42,6 +42,7 @@ export function SubscriptionCard() {
   const plan = data ? mainPlan(active) : null;
   const otherActive = active.filter((item) => item.id !== plan?.id);
   const scheduled = data?.scheduled ?? [];
+  const hasScheduledPlan = scheduled.some((item) => item.plan_kind === "plan");
 
   const range = (item: MyEntitlement) => {
     const from = dateLabel(item.starts_at, isFa, n);
@@ -55,7 +56,7 @@ export function SubscriptionCard() {
     : 1;
   const left = plan?.days_left ?? null;
   const share = left === null ? 1 : Math.min(1, Math.max(0, left / totalDays));
-  const endingSoon = left !== null && left <= ENDING_SOON_DAYS;
+  const endingSoon = !hasScheduledPlan && left !== null && left <= ENDING_SOON_DAYS;
 
   return (
     <Card raised style={{ gap: 12 }}>

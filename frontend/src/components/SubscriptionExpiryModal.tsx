@@ -78,6 +78,9 @@ export function SubscriptionExpiryModal() {
   if (!eligible || !data || dismissed || screen === "plans") return null;
   // A guided tour covers the screen; remind once it is over.
   if (tour && tour.active) return null;
+  // A renewal already in the queue will start when the current plan ends;
+  // warning the learner to buy again would be wrong.
+  if ((data.scheduled ?? []).some((item) => item.plan_kind === "plan")) return null;
 
   const current = mainPlan(data.entitlements);
   const ending = current && current.days_left !== null && current.days_left <= WARN_DAYS ? current : null;
