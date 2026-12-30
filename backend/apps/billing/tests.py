@@ -6,6 +6,7 @@ from unittest import mock
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from rest_framework.test import APIClient
 
 from . import services
@@ -103,6 +104,22 @@ class AccessTests(TestCase):
         first = services.grant(self.user, plan, days=30, source=Entitlement.SOURCE_ADMIN)
         second = services.grant(self.user, plan, days=30, source=Entitlement.SOURCE_ADMIN)
         self.assertEqual(second.starts_at, first.ends_at)
+        third = services.grant(self.user, plan, days=30, source=Entitlement.SOURCE_ADMIN)
+        self.assertEqual(third.starts_at, second.ends_at)
+
+    def test_my_access_lists_a_queued_renewal_with_its_dates(self):
+        plan = make_plan("clinical", [("lexicomp", None, "day")])
+        first = services.grant(self.user, plan, days=30, source=Entitlement.SOURCE_ADMIN)
+        second = services.grant(self.user, plan, days=30, source=Entitlement.SOURCE_ADMIN)
+        client = APIClient()
+        client.force_authenticate(self.user)
+        body = client.get("/api/v1/billing/me/").json()
+        self.assertEqual([item["id"] for item in body["entitlements"]], [first.id])
+        self.assertEqual([item["id"] for item in body["scheduled"]], [second.id])
+        queued = body["scheduled"][0]
+        self.assertEqual(queued["plan_name_fa"], "clinical")
+        self.assertEqual(parse_datetime(queued["starts_at"]), second.starts_at)
+        self.assertEqual(parse_datetime(queued["ends_at"]), second.ends_at)
 
     def test_revoked_and_expired_entitlements_give_nothing(self):
         narrow_free_plan()

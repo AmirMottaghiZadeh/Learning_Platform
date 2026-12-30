@@ -206,7 +206,7 @@ export interface LegalPage {
   updated_at: string;
 }
 
-/** One of the learner's active plans or products (GET /billing/me/). */
+/** One of the learner's active or upcoming plans or products (GET /billing/me/). */
 export interface MyEntitlement {
   id: number;
   plan_name_fa: string;
@@ -222,6 +222,8 @@ export interface MyEntitlement {
 export interface MyAccess {
   enforced: boolean;
   entitlements: MyEntitlement[];
+  /** Bought plans whose start is still in the future (a queued renewal). */
+  scheduled?: MyEntitlement[];
   /** The plan that ended most recently (null while a plan is still active). */
   expired?: MyEntitlement | null;
 }

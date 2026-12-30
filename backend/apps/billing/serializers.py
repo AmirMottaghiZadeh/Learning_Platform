@@ -101,6 +101,10 @@ class MyAccessSerializer(serializers.Serializer):
     enforced = serializers.BooleanField()
     features = MyFeatureSerializer(many=True)
     entitlements = MyEntitlementSerializer(many=True)
+    # Plans already bought/granted that only start later (queued renewals).
+    # `entitlements` stays "active right now" so feature access and the app's
+    # current-plan card keep their meaning.
+    scheduled = MyEntitlementSerializer(many=True, required=False, default=list)
     # The plan that ended most recently (null while a plan is still active),
     # so the app can show "your subscription has ended" and a renewal button.
     expired = MyEntitlementSerializer(allow_null=True, required=False, default=None)

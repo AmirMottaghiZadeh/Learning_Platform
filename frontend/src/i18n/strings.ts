@@ -350,6 +350,11 @@ export const strings = {
     subscriptionPermanent: "بدون تاریخ پایان",
     subscriptionTrial: "هدیهٔ ثبت‌نام",
     subscriptionEndingSoon: "به پایان نزدیک است؛ برای ادامه اشتراک بخرید.",
+    subscriptionOtherActive: "سایر پلن‌ها و بسته‌های فعال",
+    subscriptionScheduledTitle: "پلن‌های در صف فعال‌سازی",
+    subscriptionScheduledHint: "این پلن پس از پایان اشتراک فعلی به‌طور خودکار فعال می‌شود.",
+    subscriptionFromTo: "از {from} تا {to}",
+    subscriptionPack: "بسته",
     profileGuestSignIn: "ورود یا ثبت‌نام",
 
     statsTitle: "آمار و تحلیل",
@@ -857,6 +862,11 @@ export const strings = {
     subscriptionPermanent: "No end date",
     subscriptionTrial: "Sign-up gift",
     subscriptionEndingSoon: "Ending soon; buy a subscription to continue.",
+    subscriptionOtherActive: "Other active plans and packs",
+    subscriptionScheduledTitle: "Scheduled plans",
+    subscriptionScheduledHint: "This plan starts automatically when your current subscription ends.",
+    subscriptionFromTo: "from {from} to {to}",
+    subscriptionPack: "Pack",
     profileGuestSignIn: "Sign in or sign up",
 
     statsTitle: "Statistics",

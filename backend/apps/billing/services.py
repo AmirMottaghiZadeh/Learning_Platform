@@ -61,6 +61,19 @@ def active_entitlements(user, when=None):
     )
 
 
+def scheduled_entitlements(user, when=None):
+    """Plans bought or granted whose start is still in the future -- a
+    renewal queued behind the current plan. `GET /billing/me/` lists them so
+    the app can show when the next plan starts and ends."""
+    when = when or timezone.now()
+    return (
+        Entitlement.objects.filter(user=user, revoked_at__isnull=True, starts_at__gt=when)
+        .filter(Q(ends_at__isnull=True) | Q(ends_at__gt=when))
+        .select_related("plan")
+        .order_by("starts_at", "id")
+    )
+
+
 def latest_ended_entitlement(user, when=None):
     """The plan the learner held last, once it has run out: `GET /billing/me/`
     uses it to keep telling them their subscription ended and offer a
@@ -187,14 +200,17 @@ def plan_snapshot(plan):
 
 def grant(user, plan, *, days, source, order=None, actor=None, note=""):
     """Give `user` the plan for `days` (None = permanent). A renewal of a
-    plan they still hold starts when the current one ends, so no paid day
-    is lost."""
+    plan they still hold -- or of one already queued behind it -- starts
+    when the last outstanding term ends, so no paid day is lost or
+    overlapped."""
     now = timezone.now()
     starts = now
     if days is not None:
         latest = (
-            active_entitlements(user, now)
-            .filter(plan=plan, ends_at__isnull=False)
+            Entitlement.objects.filter(
+                user=user, plan=plan, revoked_at__isnull=True,
+                ends_at__isnull=False, ends_at__gt=now,
+            )
             .order_by("-ends_at")
             .first()
         )

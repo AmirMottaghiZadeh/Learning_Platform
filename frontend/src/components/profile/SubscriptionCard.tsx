@@ -24,21 +24,32 @@ function mainPlan(entitlements: MyEntitlement[]): MyEntitlement | null {
   })[0];
 }
 
+function dateLabel(value: string, isFa: boolean, n: (value: string | number) => string): string {
+  const g = msToGregorian(Date.parse(value));
+  if (!isFa) return `${GREGORIAN_MONTHS_EN[g.gm - 1]} ${g.gd}, ${g.gy}`;
+  const j = toJalali(g.gy, g.gm, g.gd);
+  return `${n(j.jd)} ${JALALI_MONTHS_FA[j.jm - 1]} ${n(j.jy)}`;
+}
+
 /** The learner's subscription: the plan, how many days are left (with a bar
- * over the whole term) and the end date; or "free" when there is none. */
+ * over the whole term) and the end date; plus every other active plan/pack
+ * and the plans bought for later (queued renewals) with their from/to dates. */
 export function SubscriptionCard() {
   const { colors } = useTheme();
   const { t, n, isFa, row } = useLang();
   const { data } = useQuery({ queryKey: ["billing-me"], queryFn: billingApi.me });
-  const plan = data ? mainPlan(data.entitlements) : null;
+  const active = data?.entitlements ?? [];
+  const plan = data ? mainPlan(active) : null;
+  const otherActive = active.filter((item) => item.id !== plan?.id);
+  const scheduled = data?.scheduled ?? [];
 
-  const endDate = (() => {
-    if (!plan?.ends_at) return null;
-    const g = msToGregorian(Date.parse(plan.ends_at));
-    if (!isFa) return `${GREGORIAN_MONTHS_EN[g.gm - 1]} ${g.gd}, ${g.gy}`;
-    const j = toJalali(g.gy, g.gm, g.gd);
-    return `${n(j.jd)} ${JALALI_MONTHS_FA[j.jm - 1]} ${n(j.jy)}`;
-  })();
+  const range = (item: MyEntitlement) => {
+    const from = dateLabel(item.starts_at, isFa, n);
+    const to = item.ends_at ? dateLabel(item.ends_at, isFa, n) : t("subscriptionPermanent");
+    return t("subscriptionFromTo").replace("{from}", from).replace("{to}", to);
+  };
+
+  const endDate = plan?.ends_at ? dateLabel(plan.ends_at, isFa, n) : null;
   const totalDays = plan?.ends_at
     ? Math.max(1, Math.round((Date.parse(plan.ends_at) - Date.parse(plan.starts_at)) / 86_400_000))
     : 1;
@@ -107,6 +118,63 @@ export function SubscriptionCard() {
           {t("subscriptionFreeHint")}
         </AppText>
       )}
+
+      {otherActive.length ? (
+        <View style={{ gap: 8 }}>
+          <AppText weight="800" size={12} muted>
+            {t("subscriptionOtherActive")}
+          </AppText>
+          {otherActive.map((item) => (
+            <View
+              key={item.id}
+              style={{ backgroundColor: colors.softBg, borderRadius: 12, padding: 10, gap: 3, borderWidth: 1, borderColor: colors.border }}
+            >
+              <View style={{ flexDirection: row, justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                <AppText weight="800" size={14}>
+                  {item.plan_name_fa}
+                </AppText>
+                <AppText weight="700" size={11} color={colors.accent}>
+                  {item.plan_kind === "product" ? t("subscriptionPack") : t("subscriptionActive")}
+                </AppText>
+              </View>
+              <AppText weight="600" size={12} muted style={{ lineHeight: 19 }}>
+                {range(item)}
+              </AppText>
+            </View>
+          ))}
+        </View>
+      ) : null}
+
+      {scheduled.length ? (
+        <View style={{ gap: 8 }}>
+          <AppText weight="800" size={12} muted>
+            {t("subscriptionScheduledTitle")}
+          </AppText>
+          {scheduled.map((item) => (
+            <View
+              key={item.id}
+              style={{ backgroundColor: `${colors.accent}12`, borderRadius: 12, padding: 10, gap: 3, borderWidth: 1, borderColor: `${colors.accent}33` }}
+            >
+              <View style={{ flexDirection: row, justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                <AppText weight="800" size={14}>
+                  {item.plan_name_fa}
+                </AppText>
+                {item.source === "trial" ? (
+                  <AppText weight="700" size={11} color={colors.accent}>
+                    {t("subscriptionTrial")}
+                  </AppText>
+                ) : null}
+              </View>
+              <AppText weight="700" size={12} color={colors.accent} style={{ lineHeight: 20 }}>
+                {range(item)}
+              </AppText>
+            </View>
+          ))}
+          <AppText weight="600" size={11.5} muted style={{ lineHeight: 19 }}>
+            {t("subscriptionScheduledHint")}
+          </AppText>
+        </View>
+      ) : null}
     </Card>
   );
 }
