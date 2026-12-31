@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 
 import { AppText } from "@/components/primitives/AppText";
+import { useAuthEditing } from "@/components/authEditing";
 import { TextInput } from "@/components/primitives/TextInput";
 import { useLang } from "@/i18n/LanguageProvider";
 import { useTheme } from "@/theme/ThemeProvider";
@@ -27,6 +28,7 @@ type Props = {
 export function OtpInput({ value, length, onChangeText, onSubmitEditing, hasError, sms = false }: Props) {
   const { colors } = useTheme();
   const { n, t } = useLang();
+  const authEditing = useAuthEditing();
   const [focused, setFocused] = useState(false);
   const activeCell = Math.min(value.length, length - 1);
   const label = t("otpPlaceholder");
@@ -54,8 +56,8 @@ export function OtpInput({ value, length, onChangeText, onSubmitEditing, hasErro
           value={value}
           onChangeText={(text) => onChangeText(otpDigits(text, length))}
           onSubmitEditing={onSubmitEditing}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
+          onFocus={() => { setFocused(true); authEditing?.setEditing(true); }}
+          onBlur={() => { setFocused(false); authEditing?.setEditing(false); }}
           style={[StyleSheet.absoluteFill, {
             width: "100%", color: "transparent", backgroundColor: "transparent",
             padding: 0, fontFamily: fontFamily("500"), fontSize: 16, writingDirection: "ltr", textAlign: "left",

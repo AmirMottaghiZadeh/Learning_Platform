@@ -51,8 +51,16 @@ export function EmailOtpForm({ onBack, onLogin, mode, initialEmail = "" }: {
       <Pressable accessibilityRole="button" style={{ minHeight:44, justifyContent:"center" }} onPress={() => {setSent("");setCode("");setError("");}}> <AppText color={colors.accent} size={13}>{isFa ? "ویرایش ایمیل" : "Edit email"}</AppText></Pressable>
       {wait>0 ? <AppText muted size={12}>{isFa ? `ارسال دوباره تا ${n(wait)} ثانیه` : `Resend in ${wait}s`}</AppText> : <Pressable accessibilityRole="button" style={{ minHeight:44, justifyContent:"center" }} disabled={busy} onPress={request}><AppText color={colors.accent} size={13}>{isFa ? "ارسال دوباره" : "Resend code"}</AppText></Pressable>}
     </View> : mode === "signup" ? <AppText muted size={11} style={{marginTop:16,lineHeight:22}}>{isFa ? "با ادامه، " : "By continuing, you accept the "}<AppText color={colors.accent} onPress={() => setLegal("terms")}>{t("termsLink")}</AppText>{isFa ? " و " : " and "}<AppText color={colors.accent} onPress={() => setLegal("privacy")}>{t("privacyLink")}</AppText>{isFa ? " فارمنتا را می‌پذیرید." : "."}</AppText> : null}
-    <Button full={false} variant="ghost" onPress={mode === "signup" ? onLogin : onBack}
-      label={mode === "signup" ? t("loginLink") : isFa ? "بازیابی با شمارهٔ موبایل" : "Recover by mobile number"} />
+    {mode === "signup" ? (
+      <Pressable onPress={() => onLogin?.()} hitSlop={8} style={{ marginTop: 22, alignSelf: "center", paddingVertical: 6 }}>
+        <AppText muted weight="700" size={16} center style={{ lineHeight: 28 }}>
+          {t("haveAccount")}{" "}
+          <AppText weight="900" size={19} color={colors.accent}>{t("loginLink")}</AppText>
+        </AppText>
+      </Pressable>
+    ) : (
+      <Button full={false} variant="ghost" onPress={onBack} label={isFa ? "بازیابی با شمارهٔ موبایل" : "Recover by mobile number"} />
+    )}
     <LegalSheet slug={legal} onClose={() => setLegal(null)} />
   </AuthLayout>;
 }
