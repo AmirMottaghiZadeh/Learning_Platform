@@ -5,7 +5,7 @@ from django.test import SimpleTestCase, TestCase
 
 from apps.ai_lab.models import ReferenceArticle, ReferenceGeneration, ReferenceSource
 from apps.ai_lab.provider import ProviderError
-from . import article_scope, source_links
+from . import article_scope, chunking, source_links
 from .retrieval import HybridRetriever
 from .scope import SourceScope
 
@@ -97,6 +97,32 @@ class ArticleScopeTests(TestCase):
         self.assertTrue(article_scope.media.excluded(COUNTRY_ABBREVIATIONS))
         self.assertTrue(article_scope.media.excluded(LEXIDRUG_ABBREVIATIONS))
         self.assertFalse(article_scope.media.excluded("Treatment of hypertension"))
+
+
+class TokenCountOfflineTests(SimpleTestCase):
+    def test_missing_tiktoken_file_uses_local_estimate_without_network(self):
+        chunking.tokenizer.cache_clear()
+        try:
+            with patch.object(chunking, "_tiktoken_cache_file", return_value=None), \
+                    patch("tiktoken.get_encoding", side_effect=AssertionError("must not download")):
+                self.assertEqual(chunking.token_count(""), 0)
+                self.assertGreater(chunking.token_count("دوز وانکومایسین ۱۵ میلی‌گرم"), 0)
+                self.assertGreater(chunking.token_count("Vancomycin dosing in adults"), 0)
+        finally:
+            chunking.tokenizer.cache_clear()
+
+    def test_cached_encoder_file_is_detected_from_the_same_cache_dirs_as_tiktoken(self):
+        import os
+        import tempfile
+        from hashlib import sha1
+        with tempfile.TemporaryDirectory() as directory:
+            name = sha1(chunking._CL100K_URL.encode()).hexdigest()
+            open(os.path.join(directory, name), "wb").write(b"tokenizer-file")
+            with patch.dict(os.environ, {"TIKTOKEN_CACHE_DIR": directory}, clear=False):
+                self.assertEqual(chunking._tiktoken_cache_file(), os.path.join(directory, name))
+            os.unlink(os.path.join(directory, name))
+            with patch.dict(os.environ, {"TIKTOKEN_CACHE_DIR": directory}, clear=False):
+                self.assertIsNone(chunking._tiktoken_cache_file())
 
 
 class AskScopeSerializerTests(SimpleTestCase):

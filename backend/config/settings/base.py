@@ -813,6 +813,14 @@ AI_LAB_EMBEDDING_REVISION = config("AI_LAB_EMBEDDING_REVISION", default="1")
 # embeds it again; each remote call costs seconds. Zero disables the cache.
 AI_LAB_EMBEDDING_CACHE_TTL_SECONDS = config("AI_LAB_EMBEDDING_CACHE_TTL_SECONDS", default=3600, cast=int)
 AI_LAB_EMBEDDING_TIMEOUT_SECONDS = config("AI_LAB_EMBEDDING_TIMEOUT_SECONDS", default=30, cast=int)
+# How long one retrieval round waits for its semantic (embedding) ranking.
+# Keyword evidence inside the bound scope is already available; a slow or
+# unavailable embedding degrades the round to lexical instead of stalling it.
+AI_LAB_EMBEDDING_WAIT_SECONDS = config("AI_LAB_EMBEDDING_WAIT_SECONDS", default=6, cast=float)
+# Article-scoped search has a fixed, small scope: wait even shorter.
+AI_LAB_SCOPED_EMBEDDING_WAIT_SECONDS = config("AI_LAB_SCOPED_EMBEDDING_WAIT_SECONDS", default=4, cast=float)
+# Bound the scoped pgvector similarity query so it cannot eat the deadline.
+AI_LAB_VECTOR_STATEMENT_TIMEOUT_MS = config("AI_LAB_VECTOR_STATEMENT_TIMEOUT_MS", default=8000, cast=int)
 AI_LAB_EMBEDDING_PRICE_PER_MILLION = config("AI_LAB_EMBEDDING_PRICE_PER_MILLION", default="")
 AI_LAB_HYBRID_TOP_K = config("AI_LAB_HYBRID_TOP_K", default=0, cast=int)
 AI_LAB_HYBRID_CANDIDATES = config("AI_LAB_HYBRID_CANDIDATES", default=0, cast=int)

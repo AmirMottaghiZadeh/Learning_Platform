@@ -1,5 +1,6 @@
 from io import StringIO
 from types import SimpleNamespace
+import time
 from unittest.mock import patch
 
 from django.core.management import call_command
@@ -47,6 +48,26 @@ class HybridRetrievalTests(TestCase):
             self.assertEqual(passage.target["params"]["searchAnchor"], row.source_anchor)
             self.assertEqual(passage.target["params"]["searchContentHash"], passage.content_hash)
             self.assertEqual(passage.ordinal,row.ordinal)
+
+    @override_settings(AI_LAB_EMBEDDING_WAIT_SECONDS=0.05, AI_LAB_SCOPED_EMBEDDING_WAIT_SECONDS=0.05,
+                       AI_LAB_TAG_SCOPED_SEARCH=True)
+    def test_slow_embedding_degrades_to_scoped_lexical_without_stalling_the_search(self):
+        retriever = self.retriever()
+        retriever.generation.embedding_ready = True
+        retriever.scope.bind(["3851"], pinned=True)
+
+        def slow_semantic(*args, **kwargs):
+            time.sleep(1.5)
+            return {}, {}
+
+        retriever.semantic_scores = slow_semantic
+        started = time.monotonic()
+        passages, audit = retriever.search("nocturnal enuresis", audience="pediatric", intent="dose")
+        elapsed = time.monotonic() - started
+        self.assertLess(elapsed, 1.0)
+        self.assertEqual(audit["degraded"], "EMBEDDING_TIMEOUT")
+        self.assertTrue(passages)
+        self.assertEqual({passage.article_id for passage in passages}, {"3851"})
 
     @override_settings(AI_LAB_HYBRID_TOP_K=1, AI_LAB_TAG_SCOPED_SEARCH=True)
     def test_first_line_question_reaches_initial_subheading_when_query_omits_line(self):

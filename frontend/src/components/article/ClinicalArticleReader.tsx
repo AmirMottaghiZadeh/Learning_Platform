@@ -40,6 +40,8 @@ import { exportReferencePdf } from "@/utils/exportReferencePdf";
 import { referenceMediaApi } from "@/api/referenceMedia";
 import { classifyReferenceContent } from "@/utils/referenceContent";
 import { ReferenceContentSheet } from "@/components/article/ReferenceContentSheet";
+import { ArticleSmartSearchSheet } from "@/components/article/ArticleSmartSearchSheet";
+import type { LabCitation } from "@/api/aiLab";
 import { SubscriptionRequired } from "@/components/SubscriptionRequired";
 import { isSubscriptionRequired } from "@/utils/subscription";
 
@@ -773,7 +775,6 @@ function ClinicalArticle({ source }: { source: "utd" | "medscape" }) {
   const [searchOpen, setSearchOpen] = useState(openSearch);
   const [query, setQuery] = useState("");
   const [smartOpen, setSmartOpen] = useState(false);
-  const [smartQuery, setSmartQuery] = useState("");
   const { width: windowWidth } = useWindowDimensions();
   // Six toolbar buttons must stay visible together on every phone width:
   // shrink them a little rather than ever allowing horizontal scrolling.
@@ -799,6 +800,7 @@ function ClinicalArticle({ source }: { source: "utd" | "medscape" }) {
   useBackInterceptor(graphicId !== null || tableView !== null, closeAuxiliary);
   useBackInterceptor(tocOpen, () => setTocOpen(false));
   useBackInterceptor(textOpen, () => setTextOpen(false));
+  useBackInterceptor(smartOpen, () => setSmartOpen(false));
   const debouncedQuery = useDebounced(query.trim(), 300);
   const webviewRef = useRef<WebView>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -918,19 +920,28 @@ function ClinicalArticle({ source }: { source: "utd" | "medscape" }) {
     }
   };
 
-  // Smart search opened from this article: the whole top bar (article + its
-  // links + related topics) becomes the server-side scope of the question.
-  const submitSmartSearch = () => {
-    const question = smartQuery.trim();
-    if (question.length < 3 || !id) return;
+  // A citation from the smart-search sheet opens its paragraph in the article.
+  // Same article: jump in place; another topic in the scope: open that article.
+  const openSmartCitation = (citation: LabCitation) => {
+    const params = citation.target.params as Record<string, unknown>;
+    const targetId = String(params.id ?? "");
     setSmartOpen(false);
-    setSmartQuery("");
-    navigate("aiLab", {
-      scopeArticleId: id,
-      scopeArticleTitle: stripHtml(data?.title || titleParam),
-      scopeQuestion: question,
-      scopeRequestKey: `scope-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-    });
+    if (targetId && targetId !== id) {
+      navigate("uptodateArticle", params);
+      return;
+    }
+    const anchor = typeof params.searchAnchor === "string" ? params.searchAnchor : "";
+    const targetSection = typeof params.sectionId === "string" ? params.sectionId : "";
+    if (Platform.OS === "web") {
+      let found = false;
+      if (anchor) found = !!callWeb((win) => (win.__utdGotoSearch as (s: string) => boolean)(anchor));
+      if (!found && targetSection) callWeb((win) => (win.__utdGoto as (s: string) => void)(targetSection));
+    } else {
+      const script = anchor
+        ? `if (!window.__utdGotoSearch(${JSON.stringify(anchor)})) {${targetSection ? `window.__utdGoto(${JSON.stringify(targetSection)});` : ""}} true;`
+        : targetSection ? `window.__utdGoto(${JSON.stringify(targetSection)}); true;` : "";
+      if (script) webviewRef.current?.injectJavaScript(script);
+    }
   };
 
   const step = (delta: number) => {
@@ -1118,7 +1129,7 @@ function ClinicalArticle({ source }: { source: "utd" | "medscape" }) {
               label={t("articleSmartSearchOpen")}
               onPress={() => {
                 setSearchOpen(false);
-                setSmartOpen((v) => !v);
+                setSmartOpen(true);
               }}
             />
           ) : null}
@@ -1224,95 +1235,6 @@ function ClinicalArticle({ source }: { source: "utd" | "medscape" }) {
               setSearchOpen(false);
             }}
           />
-        </View>
-      ) : null}
-
-      {smartOpen && source === "utd" ? (
-        <View
-          style={{
-            paddingHorizontal: 14,
-            paddingVertical: 8,
-            gap: 6,
-            borderBottomWidth: 1,
-            borderBottomColor: colors.sheetLine,
-            backgroundColor: colors.softBg,
-          }}
-        >
-          <View style={{ flexDirection: row, alignItems: "center", gap: 6 }}>
-            <Svg width={12} height={12} viewBox="0 0 24 24" fill="none" stroke={colors.accent}
-              strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-              <Path d="M12 3.2c.6 5 3.8 8.2 8.8 8.8-5 .6-8.2 3.8-8.8 8.8-.6-5-3.8-8.2-8.8-8.8 5-.6 8.2-3.8 8.8-8.8Z" />
-            </Svg>
-            <AppText size={11} weight="700" color={colors.accent} numberOfLines={1} style={{ flex: 1 }}>
-              {t("articleSmartSearchScope")}
-            </AppText>
-          </View>
-          <View style={{ flexDirection: row, alignItems: "center", gap: 8 }}>
-            <View
-              style={{
-                flex: 1,
-                minWidth: 0,
-                flexDirection: row,
-                alignItems: "center",
-                height: 44,
-                paddingHorizontal: 12,
-                borderRadius: 12,
-                backgroundColor: colors.inputBg,
-                borderWidth: 1,
-                borderColor: colors.border,
-              }}
-            >
-              <TextInput
-                value={smartQuery}
-                onChangeText={setSmartQuery}
-                placeholder={t("articleSmartSearchHint")}
-                placeholderTextColor={colors.muted}
-                autoFocus
-                returnKeyType="search"
-                onSubmitEditing={submitSmartSearch}
-                accessibilityLabel={t("articleSmartSearchOpen")}
-                style={{
-                  flex: 1,
-                  minWidth: 0,
-                  fontFamily: fontFamily("600"),
-                  fontSize: 14,
-                  color: colors.ink,
-                  textAlign: isFa ? "right" : "left",
-                  padding: 0,
-                  ...(Platform.OS === "web" ? ({ outlineStyle: "none" } as object) : null),
-                }}
-              />
-            </View>
-            <Pressable
-              onPress={submitSmartSearch}
-              disabled={smartQuery.trim().length < 3}
-              accessibilityRole="button"
-              accessibilityLabel={t("articleSmartSearch")}
-              style={({ pressed }) => ({
-                width: 44,
-                height: 44,
-                borderRadius: 12,
-                alignItems: "center",
-                justifyContent: "center",
-                backgroundColor: colors.accent,
-                opacity: smartQuery.trim().length < 3 ? 0.4 : pressed ? 0.8 : 1,
-              })}
-            >
-              <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke={colors.onAccent}
-                strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                <Path d={isFa ? "M20 12H5m6-6-6 6 6 6" : "M4 12h15m-6-6 6 6-6 6"} />
-              </Svg>
-            </Pressable>
-            <FindStepButton
-              glyph="✕"
-              label={t("dismiss")}
-              onPress={() => {
-                setSmartOpen(false);
-                setSmartQuery("");
-              }}
-            />
-          </View>
-          <AppText size={11} muted>{t("articleSmartSearchNote")}</AppText>
         </View>
       ) : null}
 
@@ -1539,6 +1461,15 @@ function ClinicalArticle({ source }: { source: "utd" | "medscape" }) {
           </View>
         </SafeAreaView>
       </Modal>
+      {source === "utd" ? (
+        <ArticleSmartSearchSheet
+          visible={smartOpen}
+          articleId={id}
+          articleTitle={stripHtml(data?.title || titleParam)}
+          onClose={() => setSmartOpen(false)}
+          onOpenCitation={openSmartCitation}
+        />
+      ) : null}
       <MediaViewer reference={source==="utd"} media={media} onClose={() => setMedia(null)} />
     </View>
   );

@@ -1,5 +1,5 @@
 """Direct evidence lookup: indexed source tagging, lexical rank and vector rank."""
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from contextlib import contextmanager
 from contextvars import copy_context
 from dataclasses import replace
@@ -27,7 +27,7 @@ from apps.billing.enforcement import require_feature
 from apps.core.exceptions import PlatformAPIError
 from apps.ai_lab import lexical, monographs, question_profile as profiles, reference_index, telemetry
 from apps.ai_lab.models import ReferenceArticle, ReferenceParagraph, ReferenceSection
-from apps.ai_lab.provider import ProviderError
+from apps.ai_lab.provider import ProviderError, check_deadline
 from apps.ai_lab.passages import Passage
 from apps.uptodate import services as uptodate
 from apps.uptodate.search_catalog import SearchCatalog, normalize
@@ -2369,7 +2369,8 @@ class HybridRetriever:
                 if settings.AI_LAB_TAG_SCOPED_SEARCH and self.scope.established and self.scope.ids
                 else None
             )
-            with ThreadPoolExecutor(max_workers=1, thread_name_prefix="reference-vector") as pool:
+            pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="reference-vector")
+            try:
                 if mocked_semantic_ids:
                     future = pool.submit(copy_context().run, self.semantic_ids,
                                          semantic_query or query, audience)
@@ -2379,13 +2380,32 @@ class HybridRetriever:
                 with telemetry.operation("lexical_retrieval"):
                     lexical_ids, curated = self.lexical_ids(query, audience, intent, lookup_kind, question_profile, question=question)
                 try:
+                    remaining = check_deadline()
+                    wait = settings.AI_LAB_EMBEDDING_WAIT_SECONDS
+                    if self.scope.pinned:
+                        wait = min(wait, settings.AI_LAB_SCOPED_EMBEDDING_WAIT_SECONDS)
+                    if remaining is not None:
+                        wait = min(wait, max(0.1, remaining - 0.5))
                     if mocked_semantic_ids:
-                        semantic, embedding_metadata = future.result()
+                        semantic, embedding_metadata = future.result(timeout=wait)
                     else:
-                        real_vector_scores, embedding_metadata = future.result()
+                        real_vector_scores, embedding_metadata = future.result(timeout=wait)
                         semantic = list(real_vector_scores.keys())
+                except FutureTimeoutError:
+                    degraded = "EMBEDDING_TIMEOUT"
                 except ProviderError as exc:
+                    if exc.code == "EXPERIMENT_TIMEOUT":
+                        raise
                     degraded = exc.code  # Keyword evidence still requires all source/quality checks.
+                except Exception:
+                    degraded = "EMBEDDING_UNAVAILABLE"
+                finally:
+                    if not future.done():
+                        future.cancel()
+            finally:
+                # A hung embedding call must never hold the search: keyword
+                # evidence inside the bound scope is already available.
+                pool.shutdown(wait=False, cancel_futures=True)
         else:
             with telemetry.operation("lexical_retrieval"):
                 lexical_ids, curated = self.lexical_ids(query, audience, intent, lookup_kind, question_profile, question=question)

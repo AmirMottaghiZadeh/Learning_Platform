@@ -1,11 +1,15 @@
 """Keep original blocks intact and retain their citation IDs when grouping context."""
 from functools import lru_cache
-from hashlib import sha256
+from hashlib import sha256, sha1
+import os
 import re
+import tempfile
 import uuid
 
 CHUNKER_VERSION = "clinical-blocks-v2"
 TARGET_TOKENS = 500
+_CL100K_URL = "https://openaipublic.blob.core.windows.net/encodings/cl100k_base.tiktoken"
+_TOKENISH = re.compile(r"\w+|[^\w\s]", re.UNICODE)
 
 # Brand-name tables are catalogue data, not clinical guidance.  They repeat in
 # nearly every drug monograph, carry no dosing or safety statement, and crowd
@@ -20,14 +24,59 @@ def brand_section(heading, path=()):
     return bool(BRAND_SECTION.search(heading or "") or any(BRAND_SECTION.search(value or "") for value in path))
 
 
+def _tiktoken_cache_file():
+    """The local cl100k_base file, or None. tiktoken's own cache lookup is
+    reproduced here so a missing file is detected before get_encoding(), which
+    would otherwise download it from the internet inside the request path."""
+    if "TIKTOKEN_CACHE_DIR" in os.environ:
+        cache_dir = os.environ["TIKTOKEN_CACHE_DIR"]
+    elif "DATA_GYM_CACHE_DIR" in os.environ:
+        cache_dir = os.environ["DATA_GYM_CACHE_DIR"]
+    else:
+        cache_dir = os.path.join(tempfile.gettempdir(), "data-gym-cache")
+    if not cache_dir:
+        return None
+    path = os.path.join(cache_dir, sha1(_CL100K_URL.encode()).hexdigest())
+    try:
+        return path if os.path.isfile(path) and os.path.getsize(path) > 0 else None
+    except OSError:
+        return None
+
+
 @lru_cache(maxsize=1)
 def tokenizer():
-    import tiktoken
-    return tiktoken.get_encoding("cl100k_base")
+    """cl100k_base only from a baked/cached file; never from the network.
+
+    The Docker image pre-downloads the encoder into TIKTOKEN_CACHE_DIR at
+    build time. Without that file, token_count falls back to a local estimate
+    instead of blocking a worker on an outbound download.
+    """
+    if _tiktoken_cache_file() is None:
+        return None
+    try:
+        import tiktoken
+        return tiktoken.get_encoding("cl100k_base")
+    except Exception:
+        return None
+
+
+def _estimate_token_count(text):
+    """Conservative offline count: ~4 ASCII chars per token, up to one token
+    per non-ASCII character (Persian/Arabic, CJK) and at least one per word or
+    punctuation mark. Over-estimating keeps prompt budgets on the safe side."""
+    if not text:
+        return 0
+    non_ascii = sum(1 for character in text if ord(character) > 127)
+    ascii_chars = len(text) - non_ascii
+    return max(1, (ascii_chars + 3) // 4 + non_ascii, len(_TOKENISH.findall(text)))
 
 
 def token_count(text):
-    return len(tokenizer().encode(text, disallowed_special=()))
+    text = text or ""
+    encoder = tokenizer()
+    if encoder is not None:
+        return len(encoder.encode(text, disallowed_special=()))
+    return _estimate_token_count(text)
 
 
 def _audience(value):

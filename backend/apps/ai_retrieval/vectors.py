@@ -2,6 +2,7 @@
 import json
 import re
 import uuid
+from django.conf import settings
 from django.db import connections, transaction
 from apps.ai_lab.provider import ProviderError
 from . import embeddings, indexing
@@ -164,6 +165,11 @@ def search_scored(generation, vector, limit=None, *, audience="general", source_
     min_sim = float(min_similarity or 0.0)
     with transaction.atomic(using=indexing.alias()):
         with connections[indexing.alias()].cursor() as cursor:
+            # A large article scope can make the similarity scan slow; bounded
+            # here so the surrounding search can degrade to lexical in time.
+            timeout_ms = int(getattr(settings, "AI_LAB_VECTOR_STATEMENT_TIMEOUT_MS", 0) or 0)
+            if timeout_ms > 0:
+                cursor.execute("SET LOCAL statement_timeout = %s", [timeout_ms])
             if source_ids is not None:
                 sql = (
                     f"WITH scoped AS MATERIALIZED ("

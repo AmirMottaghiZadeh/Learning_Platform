@@ -20,6 +20,13 @@ RUN pip install --no-cache-dir --upgrade pip \
     && pip check \
     && python check_queue_dependencies.py
 
+# Token counting must never download a vocabulary at request time: a worker
+# without egress blocked for minutes on this. Bake cl100k_base into the image.
+ENV TIKTOKEN_CACHE_DIR=/app/.cache/tiktoken
+RUN mkdir -p "$TIKTOKEN_CACHE_DIR" \
+    && python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')" \
+    && test -s "$TIKTOKEN_CACHE_DIR/9b5ad71b2ce5302211f9c61530b329a4922fc6a4"
+
 # Fail the build if the RDKit drawing runtime cannot load on the slim image.
 RUN python -c "from rdkit.Chem.Draw import rdMolDraw2D; rdMolDraw2D.MolDraw2DSVG(640, 360)"
 RUN python -c "from weasyprint import HTML; assert HTML(string='<p>PDF runtime check</p>').write_pdf().startswith(b'%PDF')"
