@@ -7,6 +7,7 @@ export function referenceFailure(code?: string, status?: number, isFa = true): s
     if (code === "QUOTA_EXCEEDED") return "Your usage allowance is exhausted. Try again next period.";
     if (code === "TOO_MANY_QUESTIONS") return "Ask one question per search.";
     if (code === "EXPERIMENT_TIMEOUT") return "The search timed out. You can try again.";
+    if (code === "ARTICLE_SCOPE_NOT_FOUND" || code === "ARTICLE_SCOPE_EMPTY") return "This article is not available for smart search right now. Reopen the article and try again.";
     return "The search could not be completed. Try again or contact support if the problem persists.";
   }
   if (code === "AI_CREDIT_INSUFFICIENT") return "اعتبار سرچ هوشمند کافی نیست؛ از بخش مدیریت اعتبار، حساب خود را شارژ کنید.";
@@ -28,5 +29,6 @@ export function referenceFailure(code?: string, status?: number, isFa = true): s
   if (code === "SEARCH_JOB_STATE_UNAVAILABLE") return "اطلاعات این جست‌وجو قابل بازیابی نیست. سؤال را دوباره ارسال کنید؛ اگر تکرار شد، به پشتیبانی اطلاع دهید.";
   if (status === 401 || code === "KEY_NOT_CONFIGURED") return "سرویس سرچ هوشمند فعلاً در دسترس نیست.";
   if (code === "EXPERIMENT_FAILED") return "جست‌وجو به‌دلیل خطای پردازش کامل نشد. دوباره تلاش کنید؛ اگر تکرار شد، به پشتیبانی اطلاع دهید.";
+  if (code === "ARTICLE_SCOPE_NOT_FOUND" || code === "ARTICLE_SCOPE_EMPTY") return "این مقاله الان برای جست‌وجوی هوشمند در دسترس نیست؛ مقاله را دوباره باز کنید و تلاش کنید.";
   return "جست‌وجو کامل نشد. دوباره تلاش کنید؛ اگر تکرار شد، به پشتیبانی اطلاع دهید.";
 }

@@ -380,6 +380,7 @@ class HybridRetriever:
     def __init__(self, request, *, generation=None, check_cancelled=lambda:None):
         self.request, self.consumed = request, set()
         self.scope = SourceScope()
+        self.scope_article = None
         self.search_count = 0
         self.spell_correction = ""
         self.lexical_timeout = False
@@ -430,6 +431,10 @@ class HybridRetriever:
             return self._note_denial(exc)
 
     def register_related(self, parent, target, *, kind="source_link"):
+        if self.scope.pinned:
+            # Article-scoped search already bound every linked topic; never
+            # widen it to other articles discovered during retrieval.
+            return str(target) in set(self.scope.ids)
         if not settings.AI_LAB_TAG_SCOPED_SEARCH or not self.scope.established:
             return True
         return self.scope.follow(parent, target, limit=max(1, settings.AI_LAB_SOURCE_CONTEXT_LINKED_ARTICLES), kind=kind)
@@ -897,6 +902,14 @@ class HybridRetriever:
             return []
         query = query.strip()
         limit = max(1, min(60, limit or settings.AI_LAB_PLAN_CANDIDATE_ARTICLES))
+        if self.scope.pinned and self.scope.roots:
+            # The planner only chooses among the articles the reader already
+            # pinned for this article, so no corpus-wide title discovery runs.
+            roots = list(self.scope.roots)[:200]
+            rows = {row.source_id: row for row in ReferenceArticle.objects.filter(
+                generation_id=self.generation.source_generation, source_id__in=roots, is_directory=False)}
+            return [{"id": identifier, "title": rows[identifier].title}
+                    for identifier in roots if identifier in rows][:limit]
         tag_queries = tuple(dict.fromkeys(
             normalize(item) for item in (tag_queries or ())
             if isinstance(item, str) and normalize(item)
@@ -2143,7 +2156,8 @@ class HybridRetriever:
         return gaps
 
     def _should_rebind(self, query, passages, *, question_profile=None, regimen_roles=None):
-        if not settings.AI_LAB_TAG_SCOPED_SEARCH or not self.scope.established or self.scope.rebound:
+        if (not settings.AI_LAB_TAG_SCOPED_SEARCH or not self.scope.established
+                or self.scope.rebound or self.scope.pinned):
             return ""
         # Only a fallback-chosen scope is suspect. An exact alias or title was
         # chosen deliberately, and a synonym need not appear in the text.
@@ -2161,7 +2175,7 @@ class HybridRetriever:
 
     def _rebind_scope(self, query, audience, intent, lookup_kind, question_profile, *, reason, semantic_query=None):
         """Reopen a wrong scope once, using the whole corpus instead of its roots."""
-        if self.scope.rebound:
+        if self.scope.rebound or self.scope.pinned:
             return False
         previous = self.scope.roots
         # Drop the old roots before retrieval so both channels are global.
@@ -2221,7 +2235,7 @@ class HybridRetriever:
     def _scope_fallback_trigger(self, passages, question_profile, regimen_roles=None):
         if not settings.AI_LAB_SCOPE_FALLBACK_ENABLED:
             return ""
-        if not settings.AI_LAB_TAG_SCOPED_SEARCH or not self.scope.established:
+        if not settings.AI_LAB_TAG_SCOPED_SEARCH or not self.scope.established or self.scope.pinned:
             return ""
         if not passages:
             return "no_passages"
@@ -2237,7 +2251,7 @@ class HybridRetriever:
         """Try the explicit two-tier fallback. Returns True when a retry is needed."""
         if not reason or not settings.AI_LAB_SCOPE_FALLBACK_ENABLED:
             return False
-        if not settings.AI_LAB_TAG_SCOPED_SEARCH or not self.scope.established:
+        if not settings.AI_LAB_TAG_SCOPED_SEARCH or not self.scope.established or self.scope.pinned:
             return False
         if self.scope.rebound or lookup_kind != "topic":
             return False
@@ -2413,11 +2427,17 @@ class HybridRetriever:
             candidates = list(SearchChunk.objects.filter(pk__in=list(scores), generation=self.generation))
         allowed_extra_articles = set()
         candidates_before_scope = len(candidates)
-        if (settings.AI_LAB_TAG_SCOPED_SEARCH and lookup_kind == "topic"
-                and self.scope.established and self.scope.ids):
-            allowed_extra_articles = set(self._named_monographs(query, question_profile, audience))
-            allowed_extra_articles.update(self._update_article_ids(query, audience))
-            allowed_sources = set(self.scope.ids) | allowed_extra_articles
+        if (settings.AI_LAB_TAG_SCOPED_SEARCH
+                and self.scope.established and self.scope.ids
+                and (lookup_kind == "topic" or self.scope.pinned)):
+            if self.scope.pinned:
+                # The reader chose this article boundary: nothing outside the
+                # article, its links and its related topics may enter.
+                allowed_sources = set(self.scope.ids)
+            else:
+                allowed_extra_articles = set(self._named_monographs(query, question_profile, audience))
+                allowed_extra_articles.update(self._update_article_ids(query, audience))
+                allowed_sources = set(self.scope.ids) | allowed_extra_articles
             candidates = [row for row in candidates if row.source_id in allowed_sources]
         scope_filtered_candidates = candidates_before_scope - len(candidates)
         if lookup_kind == "drug" and intent in {"dose", "renal_dose"}:
@@ -2894,6 +2914,10 @@ class HybridRetriever:
                 paragraph_scores=(hierarchy_audit.get("paragraph_scores") or None),
                 regimen_drug_order=drugs or None)
         named_monographs_after = self._named_monographs(query, question_profile, audience)
+        if self.scope.pinned and named_monographs_after:
+            pinned_ids = set(self.scope.ids)
+            named_monographs_after = [identifier for identifier in named_monographs_after
+                                      if identifier in pinned_ids]
         monograph_rows = self._monograph_chunks(
             named_monographs_after, query, question_profile, audience, intent,
             question=question or query, limit=max(2, min(8, settings.AI_LAB_SOURCE_CONTEXT_MAX_PASSAGES)))
@@ -2906,6 +2930,9 @@ class HybridRetriever:
                 for passage in extra_passages:
                     passage_vector_scores.setdefault(passage.id, 0.0)
         update_rows = self._update_chunks(query, question or query, audience, limit=4)
+        if self.scope.pinned and update_rows:
+            pinned_ids = set(self.scope.ids)
+            update_rows = [row for row in update_rows if row.source_id in pinned_ids]
         update_sections = []
         if update_rows:
             existing_ids = {passage.id for passage in passages}
@@ -2931,6 +2958,10 @@ class HybridRetriever:
                     passages, question=question or query, query=query, intent=intent,
                     question_profile=question_profile, audience=audience,
                     vector_scores=passage_vector_scores or None)
+                if self.scope.pinned:
+                    pinned_ids = set(self.scope.ids)
+                    passages = [passage for passage in passages
+                                if passage.media or passage.article_id in pinned_ids]
         else:
             section_audit = {"enabled": False, "supplement": True}
             selected_link_audit = {"enabled": False, "supplement": True}

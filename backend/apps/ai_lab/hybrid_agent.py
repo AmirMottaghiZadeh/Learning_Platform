@@ -1292,19 +1292,27 @@ def _admit_evidence(evidence, short_ids, passages, *, token_budget=None, priorit
 
 @pooled
 def answer_hybrid(question, history, request, *, progress=lambda _:None,publish=lambda _:None,
-                  observe=lambda _:None,on_event=lambda _:None,check_cancelled=lambda:None,retriever=None):
+                  observe=lambda _:None,on_event=lambda _:None,check_cancelled=lambda:None,retriever=None,
+                  scope_article_id=None):
     # Phase 3: structured_agent.py has been removed. All searches route directly
     # through the LLM-driven agent loop backed by Phase 1+2 hierarchical,
     # multi-query, cosine-scored retrieval.
     return _answer_agent_loop(question, history, request, progress=progress, publish=publish,
-        observe=observe, on_event=on_event, check_cancelled=check_cancelled, retriever=retriever)
+        observe=observe, on_event=on_event, check_cancelled=check_cancelled, retriever=retriever,
+        scope_article_id=scope_article_id)
 
 
 def _answer_agent_loop(question, history, request, *, progress=lambda _:None,publish=lambda _:None,
-                  observe=lambda _:None,on_event=lambda _:None,check_cancelled=lambda:None,retriever=None):
+                  observe=lambda _:None,on_event=lambda _:None,check_cancelled=lambda:None,retriever=None,
+                  scope_article_id=None):
     """Unified LLM-driven hybrid search loop backed by hierarchical cosine retrieval."""
     retriever = retriever or HybridRetriever(request, check_cancelled=check_cancelled)
     retriever.check_cancelled = check_cancelled
+    if scope_article_id:
+        # Smart search opened from an article is pinned to that article, every
+        # topic linked from it, and its related topics before planning starts.
+        from apps.ai_retrieval.article_scope import bind_article_scope
+        bind_article_scope(retriever, scope_article_id)
     stages, parts = [], []
     questions = question_profile.question_parts(question)
     for part_index, original in enumerate(questions):

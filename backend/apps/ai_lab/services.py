@@ -26,7 +26,7 @@ def search_deadline():
     return current if configured is None else min(current, configured)
 
 
-def answer(question, model, selected_sources, history, request, progress=lambda _: None, publish=lambda _: None, observe=lambda _: None, *, trace=None, on_event=lambda _:None, check_cancelled=lambda:None):
+def answer(question, model, selected_sources, history, request, progress=lambda _: None, publish=lambda _: None, observe=lambda _: None, *, trace=None, on_event=lambda _:None, check_cancelled=lambda:None, scope_article_id=None):
     if model not in MODEL_ALIASES:
         raise ProviderError("MODEL_NOT_SUPPORTED")
     if selected_sources != ["uptodate"]:
@@ -55,7 +55,9 @@ def answer(question, model, selected_sources, history, request, progress=lambda 
             resource_part = None
             resource_stages = []
             clinical_question = question
-            resource_candidate = resource_lookup.candidate(question)
+            # Article-scoped search answers only from the article's topic set:
+            # no global guideline/calculator discovery is started for it.
+            resource_candidate = None if scope_article_id else resource_lookup.candidate(question)
             if resource_candidate:
                 from apps.billing.enforcement import require_feature
                 require_feature(request, "uptodate")
@@ -81,7 +83,8 @@ def answer(question, model, selected_sources, history, request, progress=lambda 
                     lookup = result = None
                 else:
                     with telemetry.operation("cache_lookup"):
-                        lookup = response_cache.prepare(clinical_question, model, selected_sources, history, request)
+                        lookup = response_cache.prepare(clinical_question, model, selected_sources, history, request,
+                                                        scope_article_id=scope_article_id)
                         result = response_cache.load(lookup, request)
                 if result is not None:
                     response_cache.replay(result, progress, traced_publish, traced_observe)
@@ -91,9 +94,10 @@ def answer(question, model, selected_sources, history, request, progress=lambda 
                             raise ProviderError("INVALID_SEARCH_ENGINE")
                         from .hybrid_agent import answer_hybrid
                         result = answer_hybrid(clinical_question, history, request, progress=progress, publish=traced_publish,
-                            observe=traced_observe, on_event=on_event, check_cancelled=check_cancelled)
+                            observe=traced_observe, on_event=on_event, check_cancelled=check_cancelled,
+                            scope_article_id=scope_article_id)
                     check_deadline()
-                    if not any(part.get("items") for part in result.get("parts", [])):
+                    if not any(part.get("items") for part in result.get("parts", [])) and not scope_article_id:
                         from . import lexicomp_fallback
                         try:
                             fallback = lexicomp_fallback.answer(clinical_question)

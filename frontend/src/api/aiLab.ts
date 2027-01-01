@@ -119,10 +119,12 @@ export const aiLabApi = {
   deleteConversation: async (id: string): Promise<void> => { await apiClient.delete(`/ai-lab/conversations/${id}/`); },
   // A named thread decides the context: the server reads that thread's own
   // previous questions. Without one, this message starts a new thread.
-  ask: async (question: string, history: string[], requestId?: string, conversationId?: string | null):
+  ask: async (question: string, history: string[], requestId?: string, conversationId?: string | null,
+              scopeArticleId?: string | null):
     Promise<{ job_id: string; conversation_id?: string }> =>
     (await apiClient.post("/ai-lab/ask/", { question, model: LAB_MODEL, sources: ["uptodate"], history, request_id: requestId,
-      ...(conversationId ? { conversation_id: conversationId } : {}) })).data,
+      ...(conversationId ? { conversation_id: conversationId } : {}),
+      ...(scopeArticleId ? { scope_article_id: scopeArticleId } : {}) })).data,
   result: async (id: string, revision?: number): Promise<LabJob> =>
     (await apiClient.get(`/ai-lab/results/${id}/`, { params: revision === undefined ? undefined : { after_revision: revision } })).data,
 };

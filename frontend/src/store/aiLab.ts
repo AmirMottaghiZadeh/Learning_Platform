@@ -8,11 +8,18 @@ export type LabTurn = LabJob & { id: string; question: string; model: LabModel; 
 export const useAiLab = create<{
   owner: number | null; turns: LabTurn[]; draft: string;
   conversationId: string | null;
+  /** Set when this thread is a smart search opened from a clinical article:
+   *  every question in it is answered from that article's topic scope. */
+  scopeArticleId: string | null; scopeArticleTitle: string;
+  /** The article-reader request already submitted for this scoped thread. */
+  scopeRequestKey: string | null;
   reset: (owner: number | null) => void;
   patch: (id: string, values: Partial<LabTurn>) => void;
 }>((set) => ({
   owner: null, turns: [], draft: "", conversationId: null,
-  reset: (owner) => set({ owner, turns: [], draft: "", conversationId: null }),
+  scopeArticleId: null, scopeArticleTitle: "", scopeRequestKey: null,
+  reset: (owner) => set({ owner, turns: [], draft: "", conversationId: null,
+    scopeArticleId: null, scopeArticleTitle: "", scopeRequestKey: null }),
   patch: (id, values) => set((s) => ({ turns: s.turns.map((t) => t.id === id ? { ...t, ...values } : t) })),
 }));
 

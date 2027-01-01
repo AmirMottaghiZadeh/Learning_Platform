@@ -421,6 +421,10 @@ class SourceContext:
         if len(self.result) >= max(1, settings.AI_LAB_SOURCE_CONTEXT_MAX_PASSAGES) + self.reserve:
             self.stats["limited"] = True
             return
+        if (getattr(self.r.scope, "pinned", False)
+                and article.source_id not in set(self.r.scope.ids)):
+            # Article-scoped search is pinned to the reader's topic set.
+            return
         audience = self.audience
         if audience == "general":
             inherited, _ = source_metadata(parent.title, parent.heading_path or [parent.section])

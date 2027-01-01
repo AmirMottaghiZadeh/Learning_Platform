@@ -31,7 +31,7 @@ def code_signature():
              "reference_index.py", "document.py", "response_cache.py", "hybrid_agent.py", "persian.py", "monographs.py", "question_profile.py", "streaming.py", "transport_pool.py", "translation_terms.py", "brands.py", "answer_stream.py"]
     retrieval = directory.parent / "ai_retrieval"
     return sha256(b"".join((directory / name).read_bytes() for name in names) + b"".join(
-        (retrieval / name).read_bytes() for name in ["retrieval.py", "title_reranker.py", "hierarchy.py", "query_terms.py", "scope.py", "evidence.py", "media.py", "media_catalog.py", "embeddings.py", "local_embeddings.py", "chunking.py", "vectors.py", "source_links.py", "source_context.py", "regimens.py"])
+        (retrieval / name).read_bytes() for name in ["retrieval.py", "title_reranker.py", "hierarchy.py", "query_terms.py", "scope.py", "evidence.py", "media.py", "media_catalog.py", "embeddings.py", "local_embeddings.py", "chunking.py", "vectors.py", "source_links.py", "source_context.py", "regimens.py", "article_scope.py"])
         +(directory.parent/"uptodate"/"media.py").read_bytes()
         +(directory.parent/"uptodate"/"search_concepts.py").read_bytes()).hexdigest()
 
@@ -67,7 +67,7 @@ def rollout_inputs():
     }
 
 
-def prepare(question, alias, sources, history, request):
+def prepare(question, alias, sources, history, request, *, scope_article_id=None):
     if not settings.AI_LAB_RESPONSE_CACHE_ENABLED:
         state("disabled")
         return None
@@ -97,6 +97,11 @@ def prepare(question, alias, sources, history, request):
             "preprocessed": settings.AI_LAB_PREPROCESSED_MODE}
         inputs["rollout"] = rollout_inputs()
         inputs["engine"] = settings.AI_LAB_SEARCH_ENGINE
+        if scope_article_id:
+            # An article-scoped answer is a separate private cache entry from
+            # the corpus-wide answer to the same question.
+            from apps.ai_retrieval.article_scope import cache_key
+            inputs["article_scope"] = cache_key(scope_article_id, generation)
         if settings.AI_LAB_SEARCH_ENGINE == "hybrid":
             from apps.ai_retrieval.retrieval import HybridRetriever
             from apps.ai_retrieval.embeddings import profile

@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Modal, Platform, Pressable, ScrollView, View } from "react-native";
+import { Animated, Easing, Modal, Platform, Pressable, ScrollView, View, useWindowDimensions } from "react-native";
+import Svg, { Path } from "react-native-svg";
 import { TextInput } from "@/components/primitives/TextInput";
 import { WebView } from "react-native-webview";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -771,6 +772,12 @@ function ClinicalArticle({ source }: { source: "utd" | "medscape" }) {
 
   const [searchOpen, setSearchOpen] = useState(openSearch);
   const [query, setQuery] = useState("");
+  const [smartOpen, setSmartOpen] = useState(false);
+  const [smartQuery, setSmartQuery] = useState("");
+  const { width: windowWidth } = useWindowDimensions();
+  // Six toolbar buttons must stay visible together on every phone width:
+  // shrink them a little rather than ever allowing horizontal scrolling.
+  const toolbarSize = Math.max(34, Math.min(44, Math.floor((windowWidth - 32 - 5 * 8) / 6)));
   const [find, setFind] = useState<FindResult>({ count: 0, current: 0 });
   const [graphicId, setGraphicId] = useState<string | null>(null);
   const [media, setMedia] = useState<MediaContent | null>(null);
@@ -909,6 +916,21 @@ function ClinicalArticle({ source }: { source: "utd" | "medscape" }) {
     } else {
       webviewRef.current?.injectJavaScript(`window.__utdSearch(${JSON.stringify(term)}); true;`);
     }
+  };
+
+  // Smart search opened from this article: the whole top bar (article + its
+  // links + related topics) becomes the server-side scope of the question.
+  const submitSmartSearch = () => {
+    const question = smartQuery.trim();
+    if (question.length < 3 || !id) return;
+    setSmartOpen(false);
+    setSmartQuery("");
+    navigate("aiLab", {
+      scopeArticleId: id,
+      scopeArticleTitle: stripHtml(data?.title || titleParam),
+      scopeQuestion: question,
+      scopeRequestKey: `scope-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    });
   };
 
   const step = (delta: number) => {
@@ -1089,20 +1111,32 @@ function ClinicalArticle({ source }: { source: "utd" | "medscape" }) {
           </View>
         </View>
         <View style={{ flexDirection: row, alignItems: "center", gap: 8 }}>
-          <ChromeButton onPress={() => setSearchOpen((v) => !v)} accessibilityLabel={t("uptodateSearchInArticleHint")}>
+          {source === "utd" ? (
+            <SmartArticleButton
+              size={toolbarSize}
+              active={smartOpen}
+              label={t("articleSmartSearchOpen")}
+              onPress={() => {
+                setSearchOpen(false);
+                setSmartOpen((v) => !v);
+              }}
+            />
+          ) : null}
+          <ChromeButton size={toolbarSize} onPress={() => { setSmartOpen(false); setSearchOpen((v) => !v); }} accessibilityLabel={t("uptodateSearchInArticleHint")}>
             <AppText weight="800" size={15} color={searchOpen ? colors.accent : colors.ink}>
               ⌕
             </AppText>
           </ChromeButton>
-          <ChromeButton onPress={() => setTocOpen(true)} accessibilityLabel={t("articleContents")}>
+          <ChromeButton size={toolbarSize} onPress={() => setTocOpen(true)} accessibilityLabel={t("articleContents")}>
             <AppText weight="800" size={15} color={colors.ink}>
               ≡
             </AppText>
           </ChromeButton>
-          {source==="utd" ? <ChromeButton onPress={() => void exportPdf()} accessibilityLabel={isFa ? "خروجی PDF مقاله" : "Export article as PDF"}>
+          {source==="utd" ? <ChromeButton size={toolbarSize} onPress={() => void exportPdf()} accessibilityLabel={isFa ? "خروجی PDF مقاله" : "Export article as PDF"}>
             <AppText weight="800" size={10} color={exporting ? colors.muted : colors.accent}>{exporting ? "…" : "PDF"}</AppText>
           </ChromeButton> : null}
           <ChromeButton
+            size={toolbarSize}
             onPress={() =>
               toggleFavorite({ source, id, kind: data?.reference_kind, title: stripHtml(data?.title || titleParam), section: data?.section ?? "" })
             }
@@ -1112,7 +1146,7 @@ function ClinicalArticle({ source }: { source: "utd" | "medscape" }) {
               {favorite ? "★" : "☆"}
             </AppText>
           </ChromeButton>
-          <ChromeButton onPress={() => setTextOpen(true)} accessibilityLabel={t("readerTextSize")}>
+          <ChromeButton size={toolbarSize} onPress={() => setTextOpen(true)} accessibilityLabel={t("readerTextSize")}>
             <AppText weight="800" size={13} color={textOpen ? colors.accent : colors.ink}>
               Aa
             </AppText>
@@ -1190,6 +1224,95 @@ function ClinicalArticle({ source }: { source: "utd" | "medscape" }) {
               setSearchOpen(false);
             }}
           />
+        </View>
+      ) : null}
+
+      {smartOpen && source === "utd" ? (
+        <View
+          style={{
+            paddingHorizontal: 14,
+            paddingVertical: 8,
+            gap: 6,
+            borderBottomWidth: 1,
+            borderBottomColor: colors.sheetLine,
+            backgroundColor: colors.softBg,
+          }}
+        >
+          <View style={{ flexDirection: row, alignItems: "center", gap: 6 }}>
+            <Svg width={12} height={12} viewBox="0 0 24 24" fill="none" stroke={colors.accent}
+              strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <Path d="M10.2 3.4 12.1 8.4 17.1 10.3 12.1 12.2 10.2 17.2 8.3 12.2 3.3 10.3 8.3 8.4Z" />
+            </Svg>
+            <AppText size={11} weight="700" color={colors.accent} numberOfLines={1} style={{ flex: 1 }}>
+              {t("articleSmartSearchScope")}
+            </AppText>
+          </View>
+          <View style={{ flexDirection: row, alignItems: "center", gap: 8 }}>
+            <View
+              style={{
+                flex: 1,
+                minWidth: 0,
+                flexDirection: row,
+                alignItems: "center",
+                height: 44,
+                paddingHorizontal: 12,
+                borderRadius: 12,
+                backgroundColor: colors.inputBg,
+                borderWidth: 1,
+                borderColor: colors.border,
+              }}
+            >
+              <TextInput
+                value={smartQuery}
+                onChangeText={setSmartQuery}
+                placeholder={t("articleSmartSearchHint")}
+                placeholderTextColor={colors.muted}
+                autoFocus
+                returnKeyType="search"
+                onSubmitEditing={submitSmartSearch}
+                accessibilityLabel={t("articleSmartSearchOpen")}
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  fontFamily: fontFamily("600"),
+                  fontSize: 14,
+                  color: colors.ink,
+                  textAlign: isFa ? "right" : "left",
+                  padding: 0,
+                  ...(Platform.OS === "web" ? ({ outlineStyle: "none" } as object) : null),
+                }}
+              />
+            </View>
+            <Pressable
+              onPress={submitSmartSearch}
+              disabled={smartQuery.trim().length < 3}
+              accessibilityRole="button"
+              accessibilityLabel={t("articleSmartSearch")}
+              style={({ pressed }) => ({
+                width: 44,
+                height: 44,
+                borderRadius: 12,
+                alignItems: "center",
+                justifyContent: "center",
+                backgroundColor: colors.accent,
+                opacity: smartQuery.trim().length < 3 ? 0.4 : pressed ? 0.8 : 1,
+              })}
+            >
+              <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke={colors.onAccent}
+                strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <Path d={isFa ? "M20 12H5m6-6-6 6 6 6" : "M4 12h15m-6-6 6 6-6 6"} />
+              </Svg>
+            </Pressable>
+            <FindStepButton
+              glyph="✕"
+              label={t("dismiss")}
+              onPress={() => {
+                setSmartOpen(false);
+                setSmartQuery("");
+              }}
+            />
+          </View>
+          <AppText size={11} muted>{t("articleSmartSearchNote")}</AppText>
         </View>
       ) : null}
 
@@ -1426,6 +1549,67 @@ function relatedSummary(groups: RelatedGroup[]): string {
   return groups
     .map((g) => (g.heading ? `${g.heading} ${g.items.length}` : g.kind === "calculators" ? `Calculators ${g.items.length}` : `Topics ${g.items.length}`))
     .join(" · ");
+}
+
+/** The article's smart-search button: the same 44px ChromeButton footprint,
+ *  with an accent sparkle and a soft breathing glow so it reads as the AI
+ *  action without depending on colour alone or shifting the toolbar. */
+function SmartArticleButton({ size, active, label, onPress }: {
+  size: number; active: boolean; label: string; onPress: () => void;
+}) {
+  const { colors } = useTheme();
+  const pulse = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const loop = Animated.loop(Animated.sequence([
+      Animated.timing(pulse, { toValue: 1, duration: 1400, easing: Easing.inOut(Easing.quad), useNativeDriver: Platform.OS !== "web" }),
+      Animated.timing(pulse, { toValue: 0, duration: 1400, easing: Easing.inOut(Easing.quad), useNativeDriver: Platform.OS !== "web" }),
+    ]));
+    loop.start();
+    return () => { loop.stop(); pulse.stopAnimation(); };
+  }, [pulse]);
+  const glowOpacity = pulse.interpolate({ inputRange: [0, 1], outputRange: [0.10, 0.32] });
+  const glowScale = pulse.interpolate({ inputRange: [0, 1], outputRange: [0.80, 1.18] });
+  const iconOpacity = pulse.interpolate({ inputRange: [0, 1], outputRange: [0.82, 1] });
+  const iconSize = Math.max(16, Math.round(size * 0.5));
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ expanded: active }}
+      hitSlop={Math.max(0, (44 - size) / 2)}
+      style={({ pressed }) => ({
+        opacity: pressed ? 0.8 : 1,
+        width: size,
+        height: size,
+        borderRadius: 12,
+        backgroundColor: active ? colors.accent : colors.softBg,
+        alignItems: "center",
+        justifyContent: "center",
+      })}
+    >
+      <Animated.View
+        pointerEvents="none"
+        style={{
+          position: "absolute",
+          width: size * 0.74,
+          height: size * 0.74,
+          borderRadius: size,
+          backgroundColor: active ? colors.onAccent : colors.accent,
+          opacity: glowOpacity,
+          transform: [{ scale: glowScale }],
+        }}
+      />
+      <Animated.View style={{ opacity: iconOpacity }}>
+        <Svg width={iconSize} height={iconSize} viewBox="0 0 24 24" fill="none"
+          stroke={active ? colors.onAccent : colors.accent} strokeWidth={1.7}
+          strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+          <Path d="M10.2 3.4 12.1 8.4 17.1 10.3 12.1 12.2 10.2 17.2 8.3 12.2 3.3 10.3 8.3 8.4Z" />
+          <Path d="M18.2 2.8v3.4M16.5 4.5h3.4" />
+        </Svg>
+      </Animated.View>
+    </Pressable>
+  );
 }
 
 /** A step button of the in-article find bar: big enough for a thumb. */

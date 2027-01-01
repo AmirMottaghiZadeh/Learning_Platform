@@ -56,6 +56,11 @@ export function AiLabScreen() {
   const { colors } = useTheme();
   const { row, isFa, t } = useLang();
   const { navigate, goBack } = useNav();
+  const scopeArticleId = useNav((s) => s.params.scopeArticleId) as string | undefined;
+  const scopeArticleTitle = useNav((s) => s.params.scopeArticleTitle) as string | undefined;
+  const scopeQuestion = useNav((s) => s.params.scopeQuestion) as string | undefined;
+  const scopeRequestKey = useNav((s) => s.params.scopeRequestKey) as string | undefined;
+  const scoped = !!scopeArticleId;
   const userId = useAuth((s) => s.user?.id ?? null);
   const state = useAiLab();
   const clearance = useNavClearance();
@@ -172,6 +177,24 @@ export function AiLabScreen() {
     return () => { cancelAnimationFrame(first); if (second) cancelAnimationFrame(second); };
   }, [latest?.id, latest?.revision, latest?.status, latest?.result, latest?.findings, latest?.workflow]);
   const restore = useCallback(async () => {
+    if (scoped) {
+      // An article-scoped thread never restores the global AI lab job or a
+      // global conversation; its questions stay inside the article's scope.
+      const scopeState = useAiLab.getState();
+      if (scopeState.owner === userId && scopeState.scopeArticleId === scopeArticleId) {
+        if ((scopeArticleTitle ?? "") && scopeState.scopeArticleTitle !== (scopeArticleTitle ?? "")) {
+          useAiLab.setState({ scopeArticleTitle: scopeArticleTitle ?? "" });
+        }
+        return null;
+      }
+      useAiLab.setState({
+        owner: userId, turns: [], draft: "", conversationId: null,
+        scopeArticleId: scopeArticleId ?? null, scopeArticleTitle: scopeArticleTitle ?? "",
+        scopeRequestKey: null,
+      });
+      return null;
+    }
+    if (useAiLab.getState().scopeArticleId) useAiLab.getState().reset(userId);
     const attempt = viewRequest.current;
     const current = () => attempt === viewRequest.current && useAuth.getState().user?.id === userId
       && useAiLab.getState().owner === userId;
@@ -191,7 +214,7 @@ export function AiLabScreen() {
     else if (loaded[index].status === "running") loaded[index] = recovered;
     useAiLab.setState({ turns: loaded, conversationId: threadId, draft: "" });
     return job;
-  }, [userId]);
+  }, [userId, scoped, scopeArticleId, scopeArticleTitle]);
   useEffect(() => {
     let stopped = false;
     setRecovering(true);
@@ -283,7 +306,8 @@ export function AiLabScreen() {
     startReferenceTiming(id);
     useAiLab.setState((s) => ({ turns: [...s.turns, { id, question: q, model: LAB_MODEL, status: "running", stage: "starting" }], draft: "" }));
     try {
-      const job = await aiLabApi.ask(q, [], id, conversationId);
+      const scopeArticle = useAiLab.getState().owner === userId ? useAiLab.getState().scopeArticleId : null;
+      const job = await aiLabApi.ask(q, [], id, conversationId, scopeArticle);
       if (useAuth.getState().user?.id === userId && useAiLab.getState().owner === userId) {
         useAiLab.getState().patch(id, { jobId: job.job_id });
         // The first message of a new chat creates its thread; every later
@@ -313,6 +337,21 @@ export function AiLabScreen() {
       }
     } finally { sending.current = false; }
   };
+
+  // A question submitted from the article reader arrives as a parameter and
+  // is sent once into its article-scoped thread (retries use the turn itself).
+  useEffect(() => {
+    if (!scoped || !scopeQuestion || !scopeRequestKey) return;
+    if (state.scopeRequestKey === scopeRequestKey) return;
+    if (useAiLab.getState().scopeArticleId !== scopeArticleId) return;
+    if (recovering || openingThread || active || sending.current) return;
+    if (!status.data?.enabled) return;
+    if (scopeQuestion.trim().length < 3) return;
+    useAiLab.setState({ scopeRequestKey });
+    void send(scopeQuestion);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scoped, scopeQuestion, scopeRequestKey, scopeArticleId, state.scopeRequestKey,
+      state.scopeArticleId, recovering, openingThread, active, status.data?.enabled]);
 
   const stopSearch = async () => {
     if (!active?.jobId || cancellingJob) return;
@@ -446,16 +485,34 @@ export function AiLabScreen() {
         <AppText accessibilityRole="header" aria-level={1} weight="700" size={17} style={{ flex: 1 }}>{t("resourceLookupSmart")}</AppText>
         <ThemeToggleButton variant="soft" /><LangToggleButton />
       </View>
+      {scoped ? <View style={{ paddingHorizontal: spacing.lg, paddingBottom: spacing.sm }}>
+        <View style={{ flexDirection: row, alignItems: "center", gap: 8, borderRadius: 12,
+          backgroundColor: colors.softBg, borderWidth: 1, borderColor: colors.border,
+          paddingHorizontal: 10, paddingVertical: 7 }}>
+          <Svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke={colors.accent} strokeWidth={1.8}
+            strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <Path d="M10.2 3.4 12.1 8.4 17.1 10.3 12.1 12.2 10.2 17.2 8.3 12.2 3.3 10.3 8.3 8.4Z" />
+            <Path d="M18.2 2.8v3.4M16.5 4.5h3.4" />
+          </Svg>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <AppText size={10} color={colors.accent} weight="700" numberOfLines={1}>{t("articleSmartSearchScope")}</AppText>
+            <AppText size={12} color={colors.ink} weight="600" numberOfLines={1}
+              style={{ writingDirection: "ltr", textAlign: "left" }}>
+              {state.scopeArticleTitle || scopeArticleTitle || ""}
+            </AppText>
+          </View>
+        </View>
+      </View> : null}
       <View style={{ paddingHorizontal: spacing.lg }}>
         <SmartSearchWallet compact refreshKey={`${latest?.jobId ?? ""}:${latest?.status ?? ""}`} running={!!active} />
         <View style={{ flexDirection: row, flexWrap: "wrap", alignItems: "center", gap: spacing.md }}>
-          <Pressable testID="smart-search-threads-open" accessibilityRole="button" onPress={() => setThreadsOpen(true)}
+          {!scoped ? <Pressable testID="smart-search-threads-open" accessibilityRole="button" onPress={() => setThreadsOpen(true)}
             style={{ minHeight: 44, flexDirection: row, alignItems: "center", gap: spacing.sm }}>
             <Svg width={17} height={17} viewBox="0 0 24 24" fill="none" stroke={colors.accent} strokeWidth={1.7} aria-hidden>
               <Path d="M21 12a8 8 0 0 1-8 8H7l-4 3v-6.5A8 8 0 0 1 11 4h2a8 8 0 0 1 8 8Z" strokeLinecap="round" strokeLinejoin="round" />
             </Svg>
             <AppText size={13} color={colors.accent} weight="700">{isFa ? "گفت‌وگوها" : "Chats"}</AppText>
-          </Pressable>
+          </Pressable> : null}
           <Pressable testID="smart-search-new-chat" accessibilityRole="button" onPress={startNewChat}
             style={{ minHeight: 44, flexDirection: row, alignItems: "center", gap: spacing.sm }}>
             <Svg width={17} height={17} viewBox="0 0 24 24" fill="none" stroke={colors.accent} strokeWidth={1.7} aria-hidden>

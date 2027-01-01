@@ -83,10 +83,17 @@ class AskSerializer(serializers.Serializer):
                                     default=lambda: ["uptodate"])
     history = serializers.ListField(child=serializers.CharField(), max_length=4, default=list)
     conversation_id = serializers.UUIDField(required=False, allow_null=True)
+    # Smart search started inside a clinical article: the article id is the
+    # root of the pinned topic scope (article + its links + related topics).
+    scope_article_id = serializers.RegexField(r"^[0-9]{1,12}$", required=False, allow_blank=True,
+                                              allow_null=True, default=None)
 
     def validate_conversation_id(self, value):
         # The admission payload is JSON-encoded and hashed, so keep the thread
         # reference as its canonical string.
+        return str(value) if value else None
+
+    def validate_scope_article_id(self, value):
         return str(value) if value else None
     request_id = serializers.RegexField(r"^[A-Za-z0-9_.:-]{1,128}$",required=False)
 
@@ -332,8 +339,10 @@ def _run(job_id, user, payload, slot, *, durable=False):
         Thread(target=heartbeat, daemon=True, name="reference-lab-heartbeat").start()
         with trace.activate():
             kwargs={"on_event":stream_event,"check_cancelled":check_cancelled} if durable else {}
+            if payload.get("scope_article_id"):
+                kwargs["scope_article_id"] = payload["scope_article_id"]
             result = answer(payload["question"], payload["model"], payload["sources"], payload["history"],
-                            SimpleNamespace(user=user), progress, publish, observe,**kwargs)
+                            SimpleNamespace(user=user), progress, publish, observe, **kwargs)
             check_cancelled(force=True)
         finish({"status": "complete", "result": result})
     except ProviderError as exc:
