@@ -491,8 +491,7 @@ export function AiLabScreen() {
           paddingHorizontal: 10, paddingVertical: 7 }}>
           <Svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke={colors.accent} strokeWidth={1.8}
             strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-            <Path d="M10.2 3.4 12.1 8.4 17.1 10.3 12.1 12.2 10.2 17.2 8.3 12.2 3.3 10.3 8.3 8.4Z" />
-            <Path d="M18.2 2.8v3.4M16.5 4.5h3.4" />
+            <Path d="M12 3.2c.6 5 3.8 8.2 8.8 8.8-5 .6-8.2 3.8-8.8 8.8-.6-5-3.8-8.2-8.8-8.8 5-.6 8.2-3.8 8.8-8.8Z" />
           </Svg>
           <View style={{ flex: 1, minWidth: 0 }}>
             <AppText size={10} color={colors.accent} weight="700" numberOfLines={1}>{t("articleSmartSearchScope")}</AppText>

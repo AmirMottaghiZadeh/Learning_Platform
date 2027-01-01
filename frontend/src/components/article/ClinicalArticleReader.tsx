@@ -1241,7 +1241,7 @@ function ClinicalArticle({ source }: { source: "utd" | "medscape" }) {
           <View style={{ flexDirection: row, alignItems: "center", gap: 6 }}>
             <Svg width={12} height={12} viewBox="0 0 24 24" fill="none" stroke={colors.accent}
               strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-              <Path d="M10.2 3.4 12.1 8.4 17.1 10.3 12.1 12.2 10.2 17.2 8.3 12.2 3.3 10.3 8.3 8.4Z" />
+              <Path d="M12 3.2c.6 5 3.8 8.2 8.8 8.8-5 .6-8.2 3.8-8.8 8.8-.6-5-3.8-8.2-8.8-8.8 5-.6 8.2-3.8 8.8-8.8Z" />
             </Svg>
             <AppText size={11} weight="700" color={colors.accent} numberOfLines={1} style={{ flex: 1 }}>
               {t("articleSmartSearchScope")}
@@ -1567,48 +1567,72 @@ function SmartArticleButton({ size, active, label, onPress }: {
     loop.start();
     return () => { loop.stop(); pulse.stopAnimation(); };
   }, [pulse]);
-  const glowOpacity = pulse.interpolate({ inputRange: [0, 1], outputRange: [0.10, 0.32] });
-  const glowScale = pulse.interpolate({ inputRange: [0, 1], outputRange: [0.80, 1.18] });
-  const iconOpacity = pulse.interpolate({ inputRange: [0, 1], outputRange: [0.82, 1] });
+  const glowColor = active ? colors.onAccent : colors.accent;
+  // The glow belongs to the whole rounded-square button: a full-face wash
+  // clipped to the button shape plus a ring around its full outline, never a
+  // circle centred on the icon.
+  const faceOpacity = pulse.interpolate({ inputRange: [0, 1], outputRange: active ? [0.04, 0.14] : [0.05, 0.18] });
+  const ringOpacity = pulse.interpolate({ inputRange: [0, 1], outputRange: active ? [0.10, 0.45] : [0.16, 0.60] });
+  const ringScale = pulse.interpolate({ inputRange: [0, 1], outputRange: [0.98, 1.06] });
+  const iconOpacity = pulse.interpolate({ inputRange: [0, 1], outputRange: [0.84, 1] });
   const iconSize = Math.max(16, Math.round(size * 0.5));
   return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{ expanded: active }}
-      hitSlop={Math.max(0, (44 - size) / 2)}
-      style={({ pressed }) => ({
-        opacity: pressed ? 0.8 : 1,
-        width: size,
-        height: size,
-        borderRadius: 12,
-        backgroundColor: active ? colors.accent : colors.softBg,
-        alignItems: "center",
-        justifyContent: "center",
-      })}
-    >
+    <View style={{ width: size, height: size }}>
       <Animated.View
         pointerEvents="none"
         style={{
           position: "absolute",
-          width: size * 0.74,
-          height: size * 0.74,
-          borderRadius: size,
-          backgroundColor: active ? colors.onAccent : colors.accent,
-          opacity: glowOpacity,
-          transform: [{ scale: glowScale }],
+          top: -2,
+          left: -2,
+          right: -2,
+          bottom: -2,
+          borderRadius: 14,
+          borderWidth: 2,
+          borderColor: glowColor,
+          opacity: ringOpacity,
+          transform: [{ scale: ringScale }],
         }}
       />
-      <Animated.View style={{ opacity: iconOpacity }}>
-        <Svg width={iconSize} height={iconSize} viewBox="0 0 24 24" fill="none"
-          stroke={active ? colors.onAccent : colors.accent} strokeWidth={1.7}
-          strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-          <Path d="M10.2 3.4 12.1 8.4 17.1 10.3 12.1 12.2 10.2 17.2 8.3 12.2 3.3 10.3 8.3 8.4Z" />
-          <Path d="M18.2 2.8v3.4M16.5 4.5h3.4" />
-        </Svg>
-      </Animated.View>
-    </Pressable>
+      <Pressable
+        onPress={onPress}
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        accessibilityState={{ expanded: active }}
+        hitSlop={Math.max(0, (44 - size) / 2)}
+        style={({ pressed }) => ({
+          opacity: pressed ? 0.8 : 1,
+          width: size,
+          height: size,
+          borderRadius: 12,
+          overflow: "hidden",
+          borderWidth: 1,
+          borderColor: active ? colors.accent : `${colors.accent}55`,
+          backgroundColor: active ? colors.accent : colors.softBg,
+          alignItems: "center",
+          justifyContent: "center",
+        })}
+      >
+        <Animated.View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            backgroundColor: glowColor,
+            opacity: faceOpacity,
+          }}
+        />
+        <Animated.View style={{ opacity: iconOpacity, alignItems: "center", justifyContent: "center" }}>
+          <Svg width={iconSize} height={iconSize} viewBox="0 0 24 24" fill="none"
+            stroke={active ? colors.onAccent : colors.accent} strokeWidth={1.7}
+            strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <Path d="M12 3.2c.6 5 3.8 8.2 8.8 8.8-5 .6-8.2 3.8-8.8 8.8-.6-5-3.8-8.2-8.8-8.8 5-.6 8.2-3.8 8.8-8.8Z" />
+          </Svg>
+        </Animated.View>
+      </Pressable>
+    </View>
   );
 }
 
