@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Animated,
   Easing,
@@ -24,7 +24,6 @@ import { ReferenceAnswerSkeleton } from "@/components/ReferenceSearchLoading";
 import { SearchFeedback } from "@/components/SearchFeedback";
 import { SmartSearchWallet } from "@/components/SmartSearchWallet";
 import { SubscriptionRequired } from "@/components/SubscriptionRequired";
-import { pickClinicalSearchSuggestions } from "@/data/clinicalSearchSuggestions";
 import { useLang } from "@/i18n/LanguageProvider";
 import { useTheme } from "@/theme/ThemeProvider";
 import { fontFamily } from "@/theme/fonts";
@@ -121,7 +120,6 @@ export function ArticleSmartSearchSheet({
   const sending = useRef(false);
   const inputRef = useRef<TextInput>(null);
   const scroll = useRef<ScrollView>(null);
-  const suggestions = useMemo(() => pickClinicalSearchSuggestions(3), []);
   const active = turns.find((turn) => turn.status === "running");
 
   useEffect(() => {
@@ -403,28 +401,6 @@ export function ArticleSmartSearchSheet({
                         {articleTitle}
                       </AppText>
                     ) : null}
-                  </View>
-                  <View style={{ gap: 7, marginTop: 6 }}>
-                    {suggestions.map((item) => (
-                      <Pressable
-                        key={item.id}
-                        accessibilityRole="button"
-                        accessibilityHint={isFa ? "فقط متن سؤال را در کادر می‌نویسد." : "Fills the question field."}
-                        onPress={() => { setDraft(isFa ? item.fa : item.en); inputRef.current?.focus(); }}
-                        style={({ pressed }) => ({
-                          flexDirection: row, alignItems: "center", gap: 9, borderWidth: 1, borderColor: colors.border,
-                          backgroundColor: colors.cardBg, borderRadius: 14, paddingVertical: 10, paddingHorizontal: 11,
-                          opacity: pressed ? 0.75 : 1,
-                        })}
-                      >
-                        <SparkleIcon size={15} color={colors.accent} />
-                        <AppText size={12} weight="600" style={{ flex: 1 }}>{isFa ? item.fa : item.en}</AppText>
-                        <Svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke={colors.muted} strokeWidth={1.8}
-                          strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                          <Path d={isFa ? "M20 12H4m6-6-6 6 6 6" : "M4 12h16m-6-6 6 6-6 6"} />
-                        </Svg>
-                      </Pressable>
-                    ))}
                   </View>
                 </>
               ) : null}
