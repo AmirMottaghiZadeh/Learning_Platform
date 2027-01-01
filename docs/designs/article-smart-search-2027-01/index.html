@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>جست‌وجوی هوشمند در مقالهٔ بالینی — پیش‌نمایش طراحی</title>
+<style>
+@font-face{font-family:Vazirmatn;src:url("../manage-dashboard-tasky-2026-12/fonts/Vazirmatn_400Regular.ttf") format("truetype");font-weight:400}
+@font-face{font-family:Vazirmatn;src:url("../manage-dashboard-tasky-2026-12/fonts/Vazirmatn_700Bold.ttf") format("truetype");font-weight:700}
+@font-face{font-family:Vazirmatn;src:url("../manage-dashboard-tasky-2026-12/fonts/Vazirmatn_800ExtraBold.ttf") format("truetype");font-weight:800}
+*{box-sizing:border-box}
+body{margin:0;background:#E7E4DC;color:#14201D;font-family:Vazirmatn,system-ui,sans-serif}
+.wrap{max-width:1240px;margin:0 auto;padding:34px 24px 56px}
+.kicker{margin:0 0 6px;color:#0F5C52;font-size:12px;font-weight:800}
+h1{margin:0;font-size:27px;font-weight:800;line-height:1.5}
+.intro{margin:8px 0 0;color:#5F6B68;font-size:13px;line-height:1.95;max-width:86ch}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:18px;margin-top:26px}
+.card{border:1px solid rgba(20,32,29,.08);background:#FFFFFF;border-radius:18px;padding:14px 14px 16px;box-shadow:0 6px 18px rgba(20,32,29,.06)}
+.card h2{margin:0 0 2px;font-size:13.5px;font-weight:800}
+.card .sub{margin:0 0 10px;color:#5F6B68;font-size:11px;line-height:1.8}
+.phone{border-radius:22px;overflow:hidden;border:1px solid rgba(20,32,29,.10);box-shadow:0 10px 26px rgba(20,32,29,.10);background:#EFECE4}
+.phone.dark{background:#101814;border-color:#2C4035}
+.hdr{display:flex;align-items:center;gap:10px;padding:10px 14px 0}
+.back{width:36px;height:36px;border-radius:11px;background:var(--soft);display:flex;align-items:center;justify-content:center;color:var(--ink);flex:none}
+.back svg{width:16px;height:16px}
+.hdr .tt{flex:1;min-width:0;direction:ltr;text-align:left}
+.hdr .src{font-size:10px;color:var(--muted);letter-spacing:.02em}
+.hdr .title{font-size:12.5px;font-weight:700;line-height:1.35;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tools{display:flex;align-items:center;gap:6px;padding:9px 14px 6px}
+.tools.rtl{flex-direction:row-reverse}
+.btn{width:36px;height:36px;border-radius:11px;background:var(--soft);display:flex;align-items:center;justify-content:center;color:var(--ink);font-weight:800;font-size:12.5px;flex:none;position:relative}
+.btn.smart{color:var(--accent);animation:smartPulse 2.8s ease-in-out infinite}
+.btn.smart.active{animation:smartPulseActive 2.8s ease-in-out infinite}
+@keyframes smartPulse{0%,100%{box-shadow:0 0 0 1px color-mix(in srgb,currentColor 35%,transparent),inset 0 0 8px color-mix(in srgb,currentColor 10%,transparent)}50%{box-shadow:0 0 0 2px color-mix(in srgb,currentColor 55%,transparent),inset 0 0 12px color-mix(in srgb,currentColor 22%,transparent)}}
+@keyframes smartPulseActive{0%,100%{box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 15%,transparent)}50%{box-shadow:inset 0 0 14px 2px color-mix(in srgb,currentColor 30%,transparent)}}
+.btn.smart svg{width:19px;height:19px}
+.btn.active{background:var(--accent);color:var(--onAccent)}
+.btn.pdf{font-size:8.5px;font-weight:800;letter-spacing:.02em}
+.progress{margin:0 14px 8px;height:3px;border-radius:2px;background:var(--track);overflow:hidden}
+.progress i{display:block;width:34%;height:3px;background:var(--accent);border-radius:2px}
+.panel{margin:0 0 8px;border-block:1px solid var(--line);background:var(--soft);padding:8px 12px 9px}
+.panel .chip{display:inline-flex;align-items:center;gap:5px;direction:rtl;font-size:9.5px;font-weight:700;color:var(--accent);background:var(--chipbg);border:1px solid var(--chipbd);border-radius:999px;padding:2px 8px;margin-bottom:6px}
+.panel .chip svg{width:11px;height:11px}
+.panel .row{display:flex;align-items:center;gap:6px}
+.panel .input{flex:1;min-width:0;height:36px;border-radius:11px;background:var(--input);border:1px solid var(--line2);display:flex;align-items:center;padding:0 10px;font-size:11px;color:var(--muted);font-weight:600}
+.panel .send{width:36px;height:36px;border-radius:11px;background:var(--accent);color:var(--onAccent);display:flex;align-items:center;justify-content:center;flex:none}
+.panel .send svg{width:15px;height:15px}
+.panel .scope-note{font-size:9.5px;color:var(--muted);margin-top:5px;line-height:1.7}
+.article{padding:2px 14px 16px;background:var(--card);direction:ltr;text-align:left;color:var(--prose)}
+.article h3{font-size:13px;font-weight:800;color:var(--ink);margin:12px 0 5px}
+.article h4{font-size:11px;font-weight:700;color:var(--ink);margin:9px 0 4px}
+.article p{font-size:9.5px;line-height:1.65;margin:0 0 7px}
+.article a{color:#14746A;text-decoration:underline;text-decoration-style:dotted}
+.article .ref{font-size:8px;color:var(--muted);margin-top:9px;border-top:1px solid var(--line);padding-top:6px}
+.answer{margin:0 12px 12px;border:1px solid var(--line);border-radius:14px;background:var(--card);padding:10px 11px}
+.answer .ah{display:flex;align-items:center;gap:6px;font-size:10px;font-weight:800;color:var(--accent);margin-bottom:5px}
+.answer .ah svg{width:13px;height:13px}
+.answer .ab{font-size:9.5px;line-height:1.8;color:var(--prose)}
+.answer .cite{display:inline-block;font-size:8.5px;font-weight:700;color:var(--accent);background:var(--chipbg);border-radius:6px;padding:0 4px;margin-inline-start:2px}
+.answer .note{font-size:8.5px;color:var(--muted);margin-top:6px}
+.variants{margin-top:26px;border:1px solid rgba(20,32,29,.08);background:#FFFFFF;border-radius:18px;padding:18px 20px 20px;box-shadow:0 6px 18px rgba(20,32,29,.06)}
+.variants h2{margin:0 0 4px;font-size:16px;font-weight:800}
+.variants p{margin:0 0 14px;color:#5F6B68;font-size:12px;line-height:1.85}
+.vrow{display:flex;gap:18px;flex-wrap:wrap}
+.v{flex:1;min-width:210px;border:1px solid #E0DBD1;border-radius:14px;padding:13px 14px;background:#F7F5EF}
+.v.recc{border-color:#0F5C52;background:#F2F7F4}
+.v .demo{display:flex;align-items:center;gap:8px;margin-bottom:9px}
+.v .demo .btn{width:44px;height:44px;border-radius:12px}
+.v .demo .btn.smart svg{width:22px;height:22px}
+.v .demo .ghost{width:44px;height:44px;border-radius:12px;background:#F7F5EF;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:14px;color:#14201D}
+.v b{display:block;font-size:12.5px;margin-bottom:3px}
+.v span{font-size:11.5px;color:#5F6B68;line-height:1.8}
+.v .pill{font-size:9.5px;font-weight:800;color:#0F5C52;background:rgba(15,92,82,.10);border-radius:999px;padding:1px 8px;margin-inline-start:6px}
+.notes{margin-top:18px;color:#5F6B68;font-size:11.5px;line-height:1.95}
+.notes b{color:#14201D}
+@media (max-width:1080px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:620px){.grid{grid-template-columns:1fr}.wrap{padding:22px 13px 40px}h1{font-size:21px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <p class="kicker">پیش‌نمایش طراحی · هم‌خانوادهٔ دکمه‌های فعلی مقالهٔ بالینی</p>
+  <h1>دکمهٔ «جست‌وجوی هوشمند» در نوار بالای مقاله</h1>
+  <p class="intro">دکمه به شکل همان <b>ChromeButton</b>های موجود (۴۴×۴۴، گوشهٔ ۱۲، پس‌زمینهٔ soft) و با آیکون خطی درخشش (SVG) و رنگ accent اپ ساخته می‌شود؛ به‌عنوان اولین دکمهٔ نوار، کنار جست‌وجوی معمولی، فهرست، PDF، علاقه‌مندی و اندازهٔ فونت قرار می‌گیرد. با لمس آن، پنل جست‌وجوی هوشمند در همان صفحه و زیر نوار باز می‌شود؛ اسکوپ هم به‌صورت چیپ «همین مقاله + لینک‌ها و موضوعات مرتبط» نشان داده می‌شود و پاسخ با همان نمایش‌دهندهٔ سرچ هوشمند اپ می‌آید.</p>
+
+  <div class="grid">
+    <div class="card">
+      <h2>۱ · حالت بسته — روشن / فارسی</h2>
+      <p class="sub">دکمهٔ جدید سمت راست نوار (ابتدای ردیف منطقی)، با آیکون ✦ سبز accent. بقیهٔ دکمه‌ها بدون تغییر.</p>
+      <div class="phone" style="--soft:#F7F5EF;--ink:#14201D;--muted:#5F6B68;--accent:#0F5C52;--onAccent:#FFFFFF;--track:#E0DBD1;--line:#EFECE4;--line2:#E0DBD1;--input:#FFFFFF;--card:#FFFFFF;--prose:#2A3936;--chipbg:#EEF4F0;--chipbd:#CFE0D8">
+        <div class="hdr">
+          <div class="back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></div>
+          <div class="tt"><div class="src">UpToDate</div><div class="title">Treatment of community-acquired pneumonia in adults</div></div>
+        </div>
+        <div class="tools rtl">
+          <div class="btn smart" title="جست‌وجوی هوشمند در این مقاله">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2c.6 5 3.8 8.2 8.8 8.8-5 .6-8.2 3.8-8.8 8.8-.6-5-3.8-8.2-8.8-8.8 5-.6 8.2-3.8 8.8-8.8Z"/></svg>
+          </div>
+          <div class="btn">⌕</div>
+          <div class="btn">≡</div>
+          <div class="btn pdf">PDF</div>
+          <div class="btn">☆</div>
+          <div class="btn">Aa</div>
+        </div>
+        <div class="progress"><i></i></div>
+        <div class="article">
+          <h3>Initial treatment</h3>
+          <p>Empiric antibiotic therapy should be started promptly in patients with suspected CAP. Regimens depend on severity, comorbidities, and local resistance patterns <a href="#">[see Drug information]</a>.</p>
+          <h4>Outpatients with comorbidities</h4>
+          <p>Options include beta-lactam plus macrolide or doxycycline, or a respiratory fluoroquinolone. See <a href="#">Community-acquired pneumonia in adults: epidemiology</a>.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>۲ · حالت باز — روشن / فارسی</h2>
+      <p class="sub">پنل زیر نوار مثل جست‌وجوی متنی باز می‌شود، اما با چیپ اسکوپ و ارسال به سرچ هوشمند.</p>
+      <div class="phone" style="--soft:#F7F5EF;--ink:#14201D;--muted:#5F6B68;--accent:#0F5C52;--onAccent:#FFFFFF;--track:#E0DBD1;--line:#EFECE4;--line2:#E0DBD1;--input:#FFFFFF;--card:#FFFFFF;--prose:#2A3936;--chipbg:#EEF4F0;--chipbd:#CFE0D8">
+        <div class="hdr">
+          <div class="back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></div>
+          <div class="tt"><div class="src">UpToDate</div><div class="title">Treatment of community-acquired pneumonia in adults</div></div>
+        </div>
+        <div class="tools rtl">
+          <div class="btn smart active" title="جست‌وجوی هوشمند در این مقاله">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2c.6 5 3.8 8.2 8.8 8.8-5 .6-8.2 3.8-8.8 8.8-.6-5-3.8-8.2-8.8-8.8 5-.6 8.2-3.8 8.8-8.8Z"/></svg>
+          </div>
+          <div class="btn">⌕</div><div class="btn">≡</div><div class="btn pdf">PDF</div><div class="btn">☆</div><div class="btn">Aa</div>
+        </div>
+        <div class="progress"><i></i></div>
+        <div class="panel">
+          <div class="chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2c.6 5 3.8 8.2 8.8 8.8-5 .6-8.2 3.8-8.8 8.8-.6-5-3.8-8.2-8.8-8.8 5-.6 8.2-3.8 8.8-8.8Z"/></svg>این مقاله + لینک‌ها و موضوعات مرتبط</div>
+          <div class="row">
+            <div class="input">دربارهٔ این مقاله بپرسید…</div>
+            <div class="send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h13M13 6l6 6-6 6"/></svg></div>
+          </div>
+          <div class="scope-note">پاسخ فقط از همین مقاله، لینک‌های داخل آن و موضوعات مرتبط ساخته می‌شود.</div>
+        </div>
+        <div class="answer">
+          <div class="ah"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2c.6 5 3.8 8.2 8.8 8.8-5 .6-8.2 3.8-8.8 8.8-.6-5-3.8-8.2-8.8-8.8 5-.6 8.2-3.8 8.8-8.8Z"/></svg>پاسخ هوشمند</div>
+          <div class="ab">در بیماران سرپایی با بیماری‌های همراه، بتالاکتام + ماکرولید/داکسی‌سیکلین یا فلوروکینولون تنفسی توصیه می‌شود <span class="cite">منبع ۱</span>.</div>
+          <div class="note">لمس هر منبع، پاراگراف همان مقاله را باز می‌کند.</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>۳ · حالت باز — تیره / فارسی</h2>
+      <p class="sub">همان اجزا با توکن‌های تیره؛ دکمهٔ فعال با accent تیره و آیکون onAccent.</p>
+      <div class="phone dark" style="--soft:#24332C;--ink:#EDF6F0;--muted:#B3C8BB;--accent:#9DD4B8;--onAccent:#17251E;--track:#3C5246;--line:#2C4035;--line2:#3C5246;--input:#19251F;--card:#1D2A24;--prose:#D6E7DC;--chipbg:#22332B;--chipbd:#355247">
+        <div class="hdr">
+          <div class="back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></div>
+          <div class="tt"><div class="src">UpToDate</div><div class="title">Treatment of community-acquired pneumonia in adults</div></div>
+        </div>
+        <div class="tools rtl">
+          <div class="btn smart active" title="جست‌وجوی هوشمند در این مقاله">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2c.6 5 3.8 8.2 8.8 8.8-5 .6-8.2 3.8-8.8 8.8-.6-5-3.8-8.2-8.8-8.8 5-.6 8.2-3.8 8.8-8.8Z"/></svg>
+          </div>
+          <div class="btn">⌕</div><div class="btn">≡</div><div class="btn pdf">PDF</div><div class="btn">☆</div><div class="btn">Aa</div>
+        </div>
+        <div class="progress"><i></i></div>
+        <div class="panel">
+          <div class="chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2c.6 5 3.8 8.2 8.8 8.8-5 .6-8.2 3.8-8.8 8.8-.6-5-3.8-8.2-8.8-8.8 5-.6 8.2-3.8 8.8-8.8Z"/></svg>این مقاله + لینک‌ها و موضوعات مرتبط</div>
+          <div class="row">
+            <div class="input">دربارهٔ این مقاله بپرسید…</div>
+            <div class="send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h13M13 6l6 6-6 6"/></svg></div>
+          </div>
+          <div class="scope-note">پاسخ فقط از همین مقاله، لینک‌های داخل آن و موضوعات مرتبط ساخته می‌شود.</div>
+        </div>
+        <div class="answer">
+          <div class="ah"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2c.6 5 3.8 8.2 8.8 8.8-5 .6-8.2 3.8-8.8 8.8-.6-5-3.8-8.2-8.8-8.8 5-.6 8.2-3.8 8.8-8.8Z"/></svg>پاسخ هوشمند</div>
+          <div class="ab">در بیماران سرپایی با بیماری‌های همراه، بتالاکتام + ماکرولید/داکسی‌سیکلین یا فلوروکینولون تنفسی توصیه می‌شود <span class="cite">منبع ۱</span>.</div>
+          <div class="note">لمس هر منبع، پاراگراف همان مقاله را باز می‌کند.</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>۴ · حالت بسته — روشن / انگلیسی</h2>
+      <p class="sub">در چیدمان LTR دکمه ابتدای نوار (سمت چپ) می‌نشیند؛ همان جایگاه منطقی در هر دو زبان.</p>
+      <div class="phone" style="--soft:#F7F5EF;--ink:#14201D;--muted:#5F6B68;--accent:#0F5C52;--onAccent:#FFFFFF;--track:#E0DBD1;--line:#EFECE4;--line2:#E0DBD1;--input:#FFFFFF;--card:#FFFFFF;--prose:#2A3936;--chipbg:#EEF4F0;--chipbd:#CFE0D8">
+        <div class="hdr" dir="ltr">
+          <div class="back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></div>
+          <div class="tt"><div class="src">UpToDate</div><div class="title">Treatment of community-acquired pneumonia in adults</div></div>
+        </div>
+        <div class="tools" dir="ltr">
+          <div class="btn smart" title="Smart search in this article">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2c.6 5 3.8 8.2 8.8 8.8-5 .6-8.2 3.8-8.8 8.8-.6-5-3.8-8.2-8.8-8.8 5-.6 8.2-3.8 8.8-8.8Z"/></svg>
+          </div>
+          <div class="btn">⌕</div><div class="btn">≡</div><div class="btn pdf">PDF</div><div class="btn">☆</div><div class="btn">Aa</div>
+        </div>
+        <div class="progress"><i></i></div>
+        <div class="article">
+          <h3>Initial treatment</h3>
+          <p>Empiric antibiotic therapy should be started promptly in patients with suspected CAP. Regimens depend on severity, comorbidities, and local resistance patterns <a href="#">[see Drug information]</a>.</p>
+          <h4>Outpatients with comorbidities</h4>
+          <p>Options include beta-lactam plus macrolide or doxycycline, or a respiratory fluoroquinolone. See <a href="#">Community-acquired pneumonia in adults: epidemiology</a>.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="variants">
+    <h2>سه حالت برای خود دکمه (یکی را تأیید کنید)</h2>
+    <p>هر سه ۴۴×۴۴ با گوشهٔ ۱۲ و hitSlop هستند؛ تفاوت فقط در تأکید بصری است. گزینهٔ ۱ پیشنهاد من است چون هم‌خانوادهٔ بقیهٔ دکمه‌هاست و فقط با رنگ accent و آیکون درخشش «هوشمند» بودن را نشان می‌دهد.</p>
+    <div class="vrow">
+      <div class="v recc">
+        <div class="demo">
+          <div class="btn smart" style="width:44px;height:44px;border-radius:12px;background:#F7F5EF;color:#0F5C52;display:flex;align-items:center;justify-content:center">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2c.6 5 3.8 8.2 8.8 8.8-5 .6-8.2 3.8-8.8 8.8-.6-5-3.8-8.2-8.8-8.8 5-.6 8.2-3.8 8.8-8.8Z"/></svg>
+          </div>
+          <div class="ghost">⌕</div><div class="ghost">≡</div>
+        </div>
+        <b>۱ · درخشش accent روی soft <span class="pill">پیشنهاد</span></b>
+        <span>در حالت باز/فعال، دکمه پر با accent و آیکون onAccent می‌شود. کم‌ترین فاصله از زبان بصری فعلی نوار.</span>
+      </div>
+      <div class="v">
+        <div class="demo">
+          <div class="btn smart" style="width:44px;height:44px;border-radius:12px;background:#FAF5E9;color:#685327;display:flex;align-items:center;justify-content:center;border:1px solid #E4D8BC">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2c.6 5 3.8 8.2 8.8 8.8-5 .6-8.2 3.8-8.8 8.8-.6-5-3.8-8.2-8.8-8.8 5-.6 8.2-3.8 8.8-8.8Z"/></svg>
+          </div>
+          <div class="ghost">⌕</div><div class="ghost">≡</div>
+        </div>
+        <b>۲ · برنجی / کرم (پالت کارت سرچ هوشمند)</b>
+        <span>هم‌رنگ کارت «جست‌وجوی هوشمند» در داشبورد؛ پیوند مستقیم با هویت سرچ هوشمند، اما از سبز نوار مقاله جداست.</span>
+      </div>
+      <div class="v">
+        <div class="demo">
+          <div class="btn smart" style="width:44px;height:44px;border-radius:12px;background:#0F5C52;color:#FFFFFF;display:flex;align-items:center;justify-content:center">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2c.6 5 3.8 8.2 8.8 8.8-5 .6-8.2 3.8-8.8 8.8-.6-5-3.8-8.2-8.8-8.8 5-.6 8.2-3.8 8.8-8.8Z"/></svg>
+          </div>
+          <div class="ghost">⌕</div><div class="ghost">≡</div>
+        </div>
+        <b>۳ · پر با accent از ابتدا</b>
+        <span>بیشترین تأکید؛ دکمه همیشه برجسته است و بین بقیهٔ دکمه‌های خنثی بیرون می‌زند.</span>
+      </div>
+    </div>
+  </div>
+
+  <p class="notes"><b>نکات پیاده‌سازی:</b> ۴۴×۴۴ با hitSlop (هدف لمسی استاندارد) · aria-label «جست‌وجوی هوشمند در این مقاله» / accessibilityLabel · آیکون SVG خطی (بدون ایموجی) · باز شدن پنل بدون جابه‌جایی نوار (مثل جست‌وجوی متنی، حالت باز دکمه accent/پر می‌شود) · بستن با ✕ یا خالی شدن ورودی همان رفتار جست‌وجوی متنی · در نوار ۴۴px با ۶ دکمه در موبایل ۳۷۵px جا می‌شود (۶×۴۴ + ۵×۸ = ۳۰۴px در ۳۴۳px فضای مفید).</p>
+</div>
+</body>
+</html>

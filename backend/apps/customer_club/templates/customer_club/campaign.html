@@ -1,0 +1,91 @@
+{% extends "manage/base.html" %}
+{% load billing_extras %}
+{% block title %}کمپین پیامکی{% endblock %}
+{% block module_css %}
+<style>
+.cl-detail{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start}
+.cl-card{background:var(--mg-card);border:1px solid var(--mg-line);border-radius:20px;padding:18px;min-width:0;flex:1 1 320px}
+.cl-card h2{margin:0 0 12px;font-size:16px;font-weight:900}
+.cl-kv{display:grid;grid-template-columns:130px minmax(0,1fr);gap:8px 12px;font-size:13px}
+.cl-kv dt{color:var(--mg-mut);font-weight:700}
+.cl-kv dd{margin:0;font-weight:600;overflow-wrap:anywhere}
+.cl-msg{white-space:pre-wrap;line-height:1.9;background:var(--mg-soft);border-radius:14px;padding:12px 14px;font-size:13.5px}
+.cl-chip{display:inline-flex;align-items:center;border-radius:999px;padding:2px 9px;font-size:12px;font-weight:800}
+.cl-chip.ok{color:var(--mg-ok);background:var(--mg-okbg)}
+.cl-chip.warn{color:var(--mg-hi);background:var(--mg-hibg)}
+.cl-chip.bad{color:var(--mg-bad);background:var(--mg-badbg)}
+.cl-chip.mut{color:var(--mg-mut);background:var(--mg-soft)}
+.cl-phone{direction:ltr;unicode-bidi:embed;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
+.cl-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
+</style>
+{% endblock %}
+{% block module %}
+<div class="mg-head">
+  <div>
+    <p>اپ / باشگاه مشتریان / کمپین</p>
+    <h1>{% if campaign.title %}{{ campaign.title }}{% else %}کمپین #{{ campaign.pk }}{% endif %}</h1>
+    <p class="lead">{{ campaign.message_text }}</p>
+  </div>
+  <a class="mg-b ghost" href="{% url 'customer_club_admin:dashboard' %}">بازگشت به باشگاه مشتریان</a>
+</div>
+
+<div class="cl-detail">
+  <section class="cl-card">
+    <h2>مشخصات کمپین</h2>
+    <dl class="cl-kv">
+      <dt>وضعیت</dt><dd><span class="cl-chip {% if campaign.status == 'sent' or campaign.status == 'scheduled' %}ok{% elif campaign.status == 'failed' %}bad{% else %}warn{% endif %}">{{ campaign.get_status_display }}</span></dd>
+      <dt>گیرندگان</dt><dd>{{ campaign.total_count|num }} نفر</dd>
+      <dt>ارسال‌شده</dt><dd>{{ campaign.sent_count|num }} نفر</dd>
+      <dt>ناموفق</dt><dd>{{ campaign.failed_count|num }} نفر</dd>
+      <dt>هزینه</dt><dd>{{ campaign.cost|num }}</dd>
+      <dt>خط ارسال</dt><dd dir="ltr">{{ campaign.line_number }}</dd>
+      <dt>زمان ایجاد</dt><dd>{{ campaign.created_at|jdate:"time" }}</dd>
+      {% if campaign.scheduled_at %}<dt>زمان ارسال</dt><dd>{{ campaign.scheduled_at|jdate:"time" }}</dd>{% endif %}
+      {% if campaign.finished_at %}<dt>پایان</dt><dd>{{ campaign.finished_at|jdate:"time" }}</dd>{% endif %}
+      {% if campaign.created_by %}<dt>ایجادکننده</dt><dd>{{ campaign.created_by.get_full_name|default:campaign.created_by.get_username }}</dd>{% endif %}
+    </dl>
+    {% if campaign.error %}<div class="mg-flash error" style="margin-top:12px">{{ campaign.error }}</div>{% endif %}
+  </section>
+  <section class="cl-card">
+    <h2>متن پیامک</h2>
+    <div class="cl-msg">{{ campaign.message_text }}</div>
+    <div class="cl-actions" style="margin-top:14px">
+      {% for value, label in statuses %}
+      <a class="mg-b ghost" href="?status={{ value }}">{{ label }} · {{ counts|get_item:value|default:0|num }}</a>
+      {% endfor %}
+      <a class="mg-b ghost" href="?">همه</a>
+    </div>
+  </section>
+</div>
+
+<section class="cl-card" style="margin-top:16px">
+  <h2>گیرندگان</h2>
+  <div class="mg-table-wrap">
+    <table class="mg-table">
+      <thead><tr><th>نام</th><th>نام خانوادگی</th><th>شمارهٔ موبایل</th><th>وضعیت</th><th>شناسهٔ پیام SMS.ir</th><th>هزینه</th><th>خطا</th></tr></thead>
+      <tbody>
+        {% for d in deliveries %}
+        <tr>
+          <td>{{ d.first_name|default:"—" }}</td>
+          <td>{{ d.last_name|default:"—" }}</td>
+          <td><span class="cl-phone">{{ d.phone }}</span></td>
+          <td><span class="cl-chip {% if d.status == 'sent' or d.status == 'scheduled' %}ok{% elif d.status == 'failed' or d.status == 'invalid' or d.status == 'blacklisted' %}bad{% else %}warn{% endif %}">{{ d.get_status_display }}</span></td>
+          <td dir="ltr">{{ d.provider_message_id|default:"—" }}</td>
+          <td>{{ d.cost|default_if_none:"—"|num }}</td>
+          <td>{{ d.error|default:"—" }}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="7"><div class="mg-empty">گیرنده‌ای با این وضعیت نیست.</div></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if deliveries.has_other_pages %}
+  <div class="cl-actions" style="margin-top:12px;justify-content:center">
+    {% if deliveries.has_previous %}<a class="mg-b ghost" href="?page={{ deliveries.previous_page_number }}{% if status %}&status={{ status }}{% endif %}">قبلی</a>{% endif %}
+    <span>صفحهٔ {{ deliveries.number|fa }} از {{ deliveries.paginator.num_pages|fa }}</span>
+    {% if deliveries.has_next %}<a class="mg-b ghost" href="?page={{ deliveries.next_page_number }}{% if status %}&status={{ status }}{% endif %}">بعدی</a>{% endif %}
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

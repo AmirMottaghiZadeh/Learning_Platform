@@ -1,0 +1,383 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ساب‌ویندوی جست‌وجوی هوشمند مقاله — سه مدل</title>
+<style>
+@font-face{font-family:Vazirmatn;src:url("../manage-dashboard-tasky-2026-12/fonts/Vazirmatn_400Regular.ttf") format("truetype");font-weight:400}
+@font-face{font-family:Vazirmatn;src:url("../manage-dashboard-tasky-2026-12/fonts/Vazirmatn_700Bold.ttf") format("truetype");font-weight:700}
+@font-face{font-family:Vazirmatn;src:url("../manage-dashboard-tasky-2026-12/fonts/Vazirmatn_800ExtraBold.ttf") format("truetype");font-weight:800}
+*{box-sizing:border-box}
+body{margin:0;background:#E7E4DC;color:#14201D;font-family:Vazirmatn,system-ui,sans-serif}
+.wrap{max-width:1400px;margin:0 auto;padding:32px 24px 56px}
+.kicker{margin:0 0 6px;color:#0F5C52;font-size:12px;font-weight:800}
+h1{margin:0;font-size:27px;font-weight:800;line-height:1.5}
+.intro{margin:8px 0 0;color:#5F6B68;font-size:13px;line-height:1.95;max-width:92ch}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px;margin-top:26px}
+.model{border:1px solid rgba(20,32,29,.08);background:#fff;border-radius:20px;padding:16px 16px 18px;box-shadow:0 6px 20px rgba(20,32,29,.06);display:flex;flex-direction:column;gap:12px}
+.mhead{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.mhead h2{margin:0;font-size:16px;font-weight:800}
+.mhead .sub{margin:3px 0 0;font-size:11.5px;color:#5F6B68;line-height:1.8}
+.themebtn{border:1px solid #D9E3DE;background:#F7F5EF;color:#0F5C52;font-family:inherit;font-weight:700;font-size:11px;border-radius:999px;padding:6px 12px;cursor:pointer;white-space:nowrap}
+.themebtn:hover{background:#EEF4F0}
+.bullets{margin:0;padding:0 16px 0 0;font-size:11.5px;color:#5F6B68;line-height:1.9}
+.bullets li::marker{color:#0F5C52}
+
+/* phone mock */
+.phone{position:relative;width:100%;max-width:400px;margin:0 auto;height:760px;border-radius:30px;overflow:hidden;border:1px solid rgba(20,32,29,.12);background:var(--bg);box-shadow:0 16px 40px rgba(20,32,29,.16);color:var(--ink);--bg:#EFECE4;--card:#FFFFFF;--ink:#14201D;--muted:#5F6B68;--soft:#F7F5EF;--line:#EFECE4;--line2:rgba(20,32,29,.10);--accent:#0F5C52;--accent2:#14746A;--onAccent:#FFFFFF;--input:#FFFFFF;--chip:#EEF4F0;--chipbd:#CFE0D8;--brass:#685327;--brassbg:#FAF5E9;--brassline:#E4D8BC;--brassicon:#EAE0C9;--scrim:rgba(4,10,9,.55);--page:#EFECE4}
+.phone[data-theme="dark"]{--bg:#101814;--card:#1D2A24;--ink:#EDF6F0;--muted:#B3C8BB;--soft:#24332C;--line:#2C4035;--line2:#3C5246;--accent:#9DD4B8;--accent2:#7EC7A8;--onAccent:#17251E;--input:#19251F;--chip:#22332B;--chipbd:#355247;--brass:#F2D29A;--brassbg:#332C23;--brassline:#4C4030;--brassicon:#4C4030;--scrim:rgba(0,0,0,.62);--page:#101814}
+
+/* article behind */
+.behind{position:absolute;inset:0;background:var(--bg);padding:10px 14px}
+.behind .row{display:flex;align-items:center;gap:10px}
+.behind .back{width:36px;height:36px;border-radius:11px;background:var(--soft);display:flex;align-items:center;justify-content:center;flex:none;color:var(--ink)}
+.behind .tt{flex:1;min-width:0;direction:ltr;text-align:left}
+.behind .src{font-size:10px;color:var(--muted)}
+.behind .title{font-size:12.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.behind .tools{display:flex;flex-direction:row-reverse;gap:6px;padding-top:9px}
+.behind .tb{width:36px;height:36px;border-radius:11px;background:var(--soft);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:12px;color:var(--ink)}
+.behind .tb.smart{background:var(--accent);color:var(--onAccent)}
+.behind h3{font-size:13px;margin:14px 0 5px;direction:ltr;text-align:left}
+.behind p{font-size:9.5px;line-height:1.7;color:var(--muted);direction:ltr;text-align:left;margin:0 0 8px}
+.scrim{position:absolute;inset:0;background:var(--scrim)}
+
+/* shared sheet pieces */
+.sheet{position:absolute;top:0;left:0;right:0;bottom:42px;display:flex;flex-direction:column;overflow:hidden;animation:slideDown .55s cubic-bezier(.2,.8,.2,1) both}
+@keyframes slideDown{from{transform:translateY(-102%)}to{transform:translateY(0)}}
+.sbar{display:flex;align-items:center;justify-content:space-between;padding:10px 18px 2px;font-size:10px;font-weight:700;color:var(--muted)}
+.sbar .sig{display:flex;gap:3px;align-items:flex-end}
+.sbar .sig i{display:block;width:3px;border-radius:1px;background:currentColor}
+.handle{width:38px;height:4px;border-radius:2px;background:var(--line2);margin:4px auto 2px;flex:none}
+.xbtn{width:38px;height:38px;border-radius:12px;background:var(--soft);border:0;color:var(--ink);font-size:16px;font-weight:800;display:flex;align-items:center;justify-content:center;flex:none;font-family:inherit;cursor:pointer}
+.orb{width:40px;height:40px;border-radius:13px;display:flex;align-items:center;justify-content:center;flex:none;position:relative}
+.orb svg{width:22px;height:22px;position:relative;z-index:1}
+.spark{stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+@keyframes glow{0%,100%{box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 35%,transparent),inset 0 0 8px color-mix(in srgb,var(--accent) 10%,transparent)}50%{box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 60%,transparent),inset 0 0 14px color-mix(in srgb,var(--accent) 24%,transparent)}}
+@keyframes twinkle{0%,100%{opacity:.85;transform:scale(.96)}50%{opacity:1;transform:scale(1.06)}}
+.scope{display:inline-flex;align-items:center;gap:6px;font-size:10.5px;font-weight:700;border-radius:999px;padding:4px 10px;max-width:100%}
+.scope svg{width:12px;height:12px;flex:none}
+.scope span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.scope + .atitle{font-size:10px;color:var(--muted);direction:ltr;text-align:left;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.label{font-size:11.5px;font-weight:800;margin-bottom:6px}
+.ta{position:relative;border-radius:14px;background:var(--input);border:1.5px solid var(--line2);padding:11px 12px 8px;display:flex;flex-direction:column}
+.ta.focus{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent)}
+.ta .q{font-size:13.5px;line-height:1.85;color:var(--ink);min-height:80px}
+.ta .ph{font-size:13px;line-height:1.85;color:var(--muted)}
+.caret{display:inline-block;width:1.5px;height:15px;background:var(--accent);vertical-align:-2px;margin-inline-start:2px;animation:blink 1.1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.ta .meta{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:10px;color:var(--muted);margin-top:6px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{font-size:10.5px;font-weight:600;border:1px solid var(--line2);background:var(--soft);color:var(--ink);border-radius:999px;padding:6px 10px;white-space:nowrap}
+.chip.q{background:transparent}
+.send{display:flex;align-items:center;justify-content:center;gap:8px;height:46px;border-radius:13px;background:var(--accent);color:var(--onAccent);font-family:inherit;font-weight:800;font-size:13px;border:0;width:100%;cursor:pointer}
+.send svg{width:16px;height:16px}
+.pill-ai{font-size:9.5px;font-weight:800;letter-spacing:.04em;border-radius:999px;padding:2px 8px;background:var(--accent);color:var(--onAccent)}
+.answer{border:1px solid var(--line2);border-radius:16px;background:var(--card);padding:11px 12px}
+.answer .ah{display:flex;align-items:center;gap:6px;font-size:11px;font-weight:800;color:var(--accent);margin-bottom:5px}
+.answer .ah svg{width:13px;height:13px}
+.answer .ab{font-size:12px;line-height:1.9;color:var(--ink)}
+.cite{display:inline-flex;align-items:center;gap:4px;font-size:9.5px;font-weight:700;color:var(--accent);background:var(--chip);border:1px solid var(--chipbd);border-radius:999px;padding:2px 7px;margin:2px 2px 0 0}
+.cite b{display:inline-flex;width:15px;height:15px;border-radius:50%;background:var(--accent);color:var(--onAccent);align-items:center;justify-content:center;font-size:8.5px}
+.note{font-size:10px;color:var(--muted);line-height:1.7}
+
+/* MODEL 1 — Mint full-height, question-first */
+.m1{background:var(--card);border-radius:0 0 26px 26px;box-shadow:0 18px 40px rgba(0,0,0,.3)}
+.m1 .head{display:flex;align-items:center;gap:10px;padding:6px 16px 8px}
+.m1 .orb{background:var(--chip);color:var(--accent);animation:glow 2.8s ease-in-out infinite}
+.m1 .orb svg{animation:twinkle 2.8s ease-in-out infinite}
+.m1 .ht{flex:1;min-width:0}
+.m1 .ht .t{font-size:15px;font-weight:800;line-height:1.4}
+.m1 .ht .s{font-size:10.5px;color:var(--muted);margin-top:1px}
+.m1 .body{padding:2px 16px 14px;display:flex;flex-direction:column;gap:10px;overflow:auto}
+.m1 .scope{background:var(--chip);border:1px solid var(--chipbd);color:var(--accent);align-self:flex-start}
+.m1 .composer{display:flex;flex-direction:column;gap:8px}
+.m1 .m1-answer-wrap{margin-top:2px}
+.m1 .answer{background:var(--soft)}
+.m1 .foot{margin-top:auto;padding:0 16px 12px}
+
+/* MODEL 2 — Brass / cream AI identity */
+.m2{background:var(--brassbg);border-radius:0 0 26px 26px;box-shadow:0 18px 40px rgba(0,0,0,.3)}
+.m2 .head{display:flex;align-items:center;gap:10px;padding:6px 16px 6px}
+.m2 .orb{background:var(--brassicon);color:var(--brass);box-shadow:0 0 0 1px var(--brassline);animation:glowBrass 2.8s ease-in-out infinite}
+@keyframes glowBrass{0%,100%{box-shadow:0 0 0 1px var(--brassline),inset 0 0 8px color-mix(in srgb,var(--brass) 10%,transparent)}50%{box-shadow:0 0 0 2px color-mix(in srgb,var(--brass) 45%,transparent),inset 0 0 14px color-mix(in srgb,var(--brass) 20%,transparent)}}
+.m2 .orb svg{animation:twinkle 2.8s ease-in-out infinite}
+.m2 .ht{flex:1;min-width:0}
+.m2 .ht .t{font-size:15px;font-weight:800;display:flex;align-items:center;gap:6px}
+.m2 .ht .t .pill-ai{background:var(--brass);color:var(--brassbg)}
+.m2 .ht .s{font-size:10.5px;color:var(--muted);margin-top:2px;line-height:1.7}
+.m2 .body{padding:4px 16px 14px;display:flex;flex-direction:column;gap:10px;overflow:auto}
+.m2 .scope{background:var(--brassicon);border:1px solid var(--brassline);color:var(--brass);align-self:flex-start}
+.m2 .ta{background:var(--card);border-radius:18px}
+.m2 .ta.focus{border-color:var(--brass);box-shadow:0 0 0 3px color-mix(in srgb,var(--brass) 16%,transparent)}
+.m2 .ta .q{min-height:96px}
+.m2 .ta .sendrow{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px}
+.m2 .mini{font-size:10px;color:var(--muted)}
+.m2 .send.small{width:auto;height:40px;padding:0 16px;border-radius:12px;background:var(--brass);color:var(--brassbg);font-size:12px}
+.m2 .sugg{display:flex;flex-direction:column;gap:6px}
+.m2 .srow{display:flex;align-items:center;gap:8px;border:1px solid var(--brassline);background:var(--card);border-radius:13px;padding:9px 11px;font-size:11.5px;font-weight:600;color:var(--ink)}
+.m2 .srow svg{width:14px;height:14px;color:var(--brass);flex:none}
+.m2 .answer{background:var(--card);border-color:var(--brassline)}
+.m2 .answer .ah{color:var(--brass)}
+.m2 .cite{background:var(--brassicon);border-color:var(--brassline);color:var(--brass)}
+.m2 .cite b{background:var(--brass);color:var(--brassbg)}
+.m2 .foot{margin-top:auto;padding:0 16px 12px}
+
+/* MODEL 3 — Conversation dock, composer at bottom */
+.m3{background:var(--page);border-radius:0 0 26px 26px;box-shadow:0 18px 40px rgba(0,0,0,.3)}
+.m3 .topband{background:linear-gradient(150deg,var(--accent),var(--accent2));color:var(--onAccent);padding:0 0 12px;flex:none}
+.m3 .sbar{color:color-mix(in srgb,var(--onAccent) 78%,transparent)}
+.m3 .handle{background:color-mix(in srgb,var(--onAccent) 45%,transparent)}
+.m3 .head{display:flex;align-items:center;gap:10px;padding:0 16px 8px}
+.m3 .orb{background:color-mix(in srgb,var(--onAccent) 18%,transparent);color:var(--onAccent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--onAccent) 35%,transparent)}
+.m3 .orb::after{content:"";position:absolute;inset:-5px;border-radius:16px;border:1.5px solid var(--onAccent);opacity:.35;animation:pulseRing 2.8s ease-in-out infinite}
+@keyframes pulseRing{0%,100%{opacity:.15;transform:scale(.96)}50%{opacity:.6;transform:scale(1.05)}}
+.m3 .orb svg{animation:twinkle 2.8s ease-in-out infinite}
+.m3 .ht{flex:1;min-width:0}
+.m3 .ht .t{font-size:15px;font-weight:800;display:flex;align-items:center;gap:6px}
+.m3 .ht .t .pill-ai{background:color-mix(in srgb,var(--onAccent) 22%,transparent);color:var(--onAccent);border:1px solid color-mix(in srgb,var(--onAccent) 40%,transparent)}
+.m3 .ht .s{font-size:10.5px;opacity:.85;margin-top:1px}
+.m3 .xbtn{background:color-mix(in srgb,var(--onAccent) 16%,transparent);color:var(--onAccent)}
+.m3 .scope3{margin:0 16px;background:color-mix(in srgb,var(--onAccent) 15%,transparent);border:1px solid color-mix(in srgb,var(--onAccent) 32%,transparent);color:var(--onAccent)}
+.m3 .chat{flex:1;overflow:auto;padding:14px 16px 8px;display:flex;flex-direction:column;gap:10px;background:var(--page)}
+.m3 .hero{text-align:center;padding:14px 6px 4px;display:flex;flex-direction:column;align-items:center;gap:6px}
+.m3 .hero .big{width:54px;height:54px;border-radius:17px;background:var(--chip);border:1px solid var(--chipbd);color:var(--accent);display:flex;align-items:center;justify-content:center;animation:glow 2.8s ease-in-out infinite}
+.m3 .hero .big svg{width:28px;height:28px;animation:twinkle 2.8s ease-in-out infinite}
+.m3 .hero .t{font-size:14.5px;font-weight:800}
+.m3 .hero .s{font-size:11px;color:var(--muted);line-height:1.85;max-width:30ch}
+.m3 .sugg3{display:flex;flex-direction:column;gap:7px;margin-top:4px}
+.m3 .s3{display:flex;align-items:center;gap:9px;border:1px solid var(--line2);background:var(--card);border-radius:14px;padding:10px 11px;font-size:11.5px;font-weight:600;color:var(--ink)}
+.m3 .s3 svg{width:15px;height:15px;color:var(--accent);flex:none}
+.m3 .s3 .go{margin-inline-start:auto;color:var(--muted);font-size:12px}
+.m3 .dock{flex:none;background:var(--card);border-top:1px solid var(--line2);padding:8px 12px 10px;display:flex;flex-direction:column;gap:6px}
+.m3 .dock .ta{border-radius:16px;min-height:78px}
+.m3 .dock .q{min-height:52px}
+.m3 .dock .row{display:flex;align-items:center;gap:8px;margin-top:6px}
+.m3 .dock .hint{font-size:10px;color:var(--muted);flex:1}
+.m3 .dock .send{width:44px;height:44px;border-radius:13px;padding:0;flex:none}
+.m3 .dock .send span{display:none}
+
+.footnotes{margin-top:24px;border:1px solid rgba(20,32,29,.08);background:#fff;border-radius:18px;padding:16px 20px;box-shadow:0 6px 18px rgba(20,32,29,.05)}
+.footnotes h2{margin:0 0 8px;font-size:15px;font-weight:800}
+.footnotes ul{margin:0;padding:0 18px 0 0;font-size:12px;color:#5F6B68;line-height:1.95}
+.footnotes b{color:#14201D}
+@media (max-width:1180px){.grid{grid-template-columns:1fr;max-width:440px;margin-inline:auto}}
+@media (max-width:560px){.wrap{padding:22px 12px 40px}h1{font-size:21px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <p class="kicker">پیش‌نمایش طراحی · سه مدل ساب‌ویندوی بازشونده از بالا</p>
+  <h1>جست‌وجوی هوشمند با AI در مقالهٔ بالینی</h1>
+  <p class="intro">با لمس دکمهٔ ✦، به‌جای نوار کوچک زیر نوار ابزار، یک ساب‌ویندوی تمام‌قد از بالا به پایین روی مقاله باز می‌شود؛ فضای نوشتن سؤال بزرگ و چندخطی است و در هر سه مدل نشانه‌های واضح «هوش مصنوعی» و محدودهٔ پاسخ (همین مقاله + لینک‌ها و موضوعات مرتبط) دیده می‌شود. هر مدل دکمهٔ روشن/تیره دارد تا هر دو تم را ببینید.</p>
+
+  <div class="grid">
+
+    <!-- MODEL 1 -->
+    <article class="model">
+      <div class="mhead">
+        <div>
+          <h2>۱ · شیت تمام‌قد، سؤال‌محور</h2>
+          <p class="sub">شیت سبزآرام از لبهٔ بالا تا پایین صفحه؛ سؤال بزرگ در بالای شیت، پاسخ‌ها زیر آن. نزدیک‌ترین به زبان فعلی اپ و صفحهٔ سرچ هوشمند.</p>
+        </div>
+        <button class="themebtn" data-toggle="p1">تم: تیره</button>
+      </div>
+      <ul class="bullets">
+        <li>هدیهٔ AI: آیکون درخشش با هالهٔ نبض‌دار + زیرنویس «با هوش مصنوعی · پاسخ مستند از UpToDate»</li>
+        <li>سؤال‌نامهٔ چندخطی ۱۲۰px با لیبل، شمارنده و دکمهٔ تمام‌عرض «بپرس با هوش مصنوعی»</li>
+        <li>پیشنهاد سؤال‌ها زیر کادر؛ پاسخ و منابع در ادامهٔ همان شیت</li>
+      </ul>
+      <div class="phone" id="p1" data-theme="light">
+        <div class="behind" aria-hidden="true">
+          <div class="row"><div class="back">‹</div><div class="tt"><div class="src">UpToDate</div><div class="title">Treatment of community-acquired pneumonia in adults</div></div></div>
+          <div class="tools"><div class="tb smart"><svg width="17" height="17" viewBox="0 0 24 24" class="spark"><path d="M12 3.2c.6 5 3.8 8.2 8.8 8.8-5 .6-8.2 3.8-8.8 8.8-.6-5-3.8-8.2-8.8-8.8 5-.6 8.2-3.8 8.8-8.8Z"/></svg></div><div class="tb">⌕</div><div class="tb">≡</div><div class="tb" style="font-size:8px">PDF</div><div class="tb">☆</div><div class="tb">Aa</div></div>
+          <h3>Initial treatment</h3>
+          <p>Empiric antibiotic therapy should be started promptly in patients with suspected CAP...</p>
+        </div>
+        <div class="scrim"></div>
+        <div class="sheet m1">
+          <div class="sbar"><span>۹:۴۱</span><span class="sig"><i style="height:5px"></i><i style="height:7px"></i><i style="height:9px"></i></span></div>
+          <div class="handle"></div>
+          <div class="head">
+            <div class="orb"><svg viewBox="0 0 24 24" class="spark"><path d="M12 3.2c.6 5 3.8 8.2 8.8 8.8-5 .6-8.2 3.8-8.8 8.8-.6-5-3.8-8.2-8.8-8.8 5-.6 8.2-3.8 8.8-8.8Z"/></svg></div>
+            <div class="ht">
+              <div class="t">جست‌وجوی هوشمند با هوش مصنوعی</div>
+              <div class="s">پاسخ مستند از UpToDate · فقط در محدودهٔ این مقاله</div>
+            </div>
+            <button class="xbtn" aria-label="بستن">✕</button>
+          </div>
+          <div class="body">
+            <div>
+              <div class="scope"><svg viewBox="0 0 24 24" class="spark"><path d="M12 3.2c.6 5 3.8 8.2 8.8 8.8-5 .6-8.2 3.8-8.8 8.8-.6-5-3.8-8.2-8.8-8.8 5-.6 8.2-3.8 8.8-8.8Z"/></svg><span>این مقاله + لینک‌ها و موضوعات مرتبط</span></div>
+              <div class="atitle">Treatment of community-acquired pneumonia in adults</div>
+            </div>
+            <div class="composer">
+              <div class="label">سؤالت را دربارهٔ این مقاله بنویس</div>
+              <div class="ta focus">
+                <div class="q">دوز و مدت درمان سرپایی در بیماران با بیماری‌های همراه چیست؟<span class="caret"></span></div>
+                <div class="meta"><span>پاسخ فقط از همین مقاله و منابع مرتبط ساخته می‌شود</span><span>۳۴ / ۵۰۰</span></div>
+              </div>
+              <button class="send"><svg viewBox="0 0 24 24" class="spark"><path d="M20 12H5m6-6-6 6 6 6"/></svg>بپرس با هوش مصنوعی</button>
+              <div class="chips">
+                <span class="chip q">مقایسهٔ رژیم‌های سرپایی</span>
+                <span class="chip q">عوارض ماکرولیدها</span>
+                <span class="chip q">مدت درمان</span>
+              </div>
+            </div>
+            <div class="m1-answer-wrap">
+              <div class="answer">
+                <div class="ah"><svg viewBox="0 0 24 24" class="spark"><path d="M12 3.2c.6 5 3.8 8.2 8.8 8.8-5 .6-8.2 3.8-8.8 8.8-.6-5-3.8-8.2-8.8-8.8 5-.6 8.2-3.8 8.8-8.8Z"/></svg>پاسخ هوشمند · در حال نوشتن…</div>
+                <div class="ab">در بیماران سرپایی با بیماری‌های همراه، رژیم‌های بتالاکتام + ماکرولید یا داکسی‌سیکلین یا فلوروکینولون تنفسی توصیه می‌شود…</div>
+                <div class="cite"><b>۱</b>Treatment: Initial treatment</div>
+              </div>
+            </div>
+          </div>
+          <div class="foot"><div class="note">تولیدشده با هوش مصنوعی؛ پیش از تصمیم بالینی، متن منبع را بررسی کنید.</div></div>
+        </div>
+      </div>
+    </article>
+
+    <!-- MODEL 2 -->
+    <article class="model">
+      <div class="mhead">
+        <div>
+          <h2>۲ · کارت کشویی برنجی، هویت AI متمایز</h2>
+          <p class="sub">پس‌زمینهٔ کرم/برنجی هم‌خانوادهٔ کارت «جست‌وجوی هوشمند» داشبورد؛ سؤال‌نامهٔ بزرگ‌تر با دکمهٔ بپرس داخل آن و کارت‌های پیشنهاد تمام‌عرض.</p>
+        </div>
+        <button class="themebtn" data-toggle="p2">تم: تیره</button>
+      </div>
+      <ul class="bullets">
+        <li>بج «AI» کنار عنوان و آیکون برنجی نبض‌دار؛ کاملاً از دکمه‌های عادی مقاله متمایز است</li>
+        <li>کادر سؤال ۱۴۰px با فوکوس‌رینگ برنجی و دکمهٔ «بپرس» داخل همان کادر</li>
+        <li>پیشنهادها به‌صورت ردیف‌های قابل‌لمس، پاسخ با ویرگول و ارجاع‌های هم‌رنگ</li>
+      </ul>
+      <div class="phone" id="p2" data-theme="light">
+        <div class="behind" aria-hidden="true">
+          <div class="row"><div class="back">‹</div><div class="tt"><div class="src">UpToDate</div><div class="title">Treatment of community-acquired pneumonia in adults</div></div></div>
+          <div class="tools"><div class="tb smart"><svg width="17" height="17" viewBox="0 0 24 24" class="spark"><path d="M12 3.2c.6 5 3.8 8.2 8.8 8.8-5 .6-8.2 3.8-8.8 8.8-.6-5-3.8-8.2-8.8-8.8 5-.6 8.2-3.8 8.8-8.8Z"/></svg></div><div class="tb">⌕</div><div class="tb">≡</div><div class="tb" style="font-size:8px">PDF</div><div class="tb">☆</div><div class="tb">Aa</div></div>
+          <h3>Initial treatment</h3>
+          <p>Empiric antibiotic therapy should be started promptly in patients with suspected CAP...</p>
+        </div>
+        <div class="scrim"></div>
+        <div class="sheet m2" style="bottom:64px">
+          <div class="sbar"><span>۹:۴۱</span><span class="sig"><i style="height:5px"></i><i style="height:7px"></i><i style="height:9px"></i></span></div>
+          <div class="handle"></div>
+          <div class="head">
+            <div class="orb"><svg viewBox="0 0 24 24" class="spark"><path d="M12 3.2c.6 5 3.8 8.2 8.8 8.8-5 .6-8.2 3.8-8.8 8.8-.6-5-3.8-8.2-8.8-8.8 5-.6 8.2-3.8 8.8-8.8Z"/></svg></div>
+            <div class="ht">
+              <div class="t">پرسش هوشمند از این مقاله <span class="pill-ai">AI</span></div>
+              <div class="s">از هوش مصنوعی دربارهٔ همین مقاله بپرس؛ پاسخ مستند با ارجاع می‌گیری.</div>
+            </div>
+            <button class="xbtn" aria-label="بستن">✕</button>
+          </div>
+          <div class="body">
+            <div>
+              <div class="scope"><svg viewBox="0 0 24 24" class="spark"><path d="M12 3.2c.6 5 3.8 8.2 8.8 8.8-5 .6-8.2 3.8-8.8 8.8-.6-5-3.8-8.2-8.8-8.8 5-.6 8.2-3.8 8.8-8.8Z"/></svg><span>این مقاله + لینک‌ها و موضوعات مرتبط</span></div>
+              <div class="atitle">Treatment of community-acquired pneumonia in adults</div>
+            </div>
+            <div>
+              <div class="label">پرسشت را دقیق بنویس</div>
+              <div class="ta focus">
+                <div class="ph">مثلاً: برای بیمار سرپایی با دیابت و COPD کدام رژیم و چند روز؟</div>
+                <div class="sendrow">
+                  <span class="mini">AI · پاسخ فقط از این اسکوپ</span>
+                  <button class="send small">بپرس ✦</button>
+                </div>
+              </div>
+            </div>
+            <div class="sugg">
+              <div class="srow"><svg viewBox="0 0 24 24" class="spark"><path d="M12 3.2c.6 5 3.8 8.2 8.8 8.8-5 .6-8.2 3.8-8.8 8.8-.6-5-3.8-8.2-8.8-8.8 5-.6 8.2-3.8 8.8-8.8Z"/></svg>درمان سرپایی بیماران با بیماری‌های همراه<span style="margin-inline-start:auto;color:var(--muted)">›</span></div>
+              <div class="srow"><svg viewBox="0 0 24 24" class="spark"><path d="M12 3.2c.6 5 3.8 8.2 8.8 8.8-5 .6-8.2 3.8-8.8 8.8-.6-5-3.8-8.2-8.8-8.8 5-.6 8.2-3.8 8.8-8.8Z"/></svg>مدت درمان و ارزیابی پاسخ به درمان<span style="margin-inline-start:auto;color:var(--muted)">›</span></div>
+            </div>
+            <div class="answer">
+              <div class="ah"><svg viewBox="0 0 24 24" class="spark"><path d="M12 3.2c.6 5 3.8 8.2 8.8 8.8-5 .6-8.2 3.8-8.8 8.8-.6-5-3.8-8.2-8.8-8.8 5-.6 8.2-3.8 8.8-8.8Z"/></svg>پاسخ هوشمند</div>
+              <div class="ab">برای بیماران سرپایی با بیماری‌های همراه، بتالاکتام + ماکرولید/داکسی‌سیکلین یا فلوروکینولون تنفسی پیشنهاد می‌شود.</div>
+              <div style="margin-top:4px"><span class="cite"><b>۱</b>Initial treatment</span><span class="cite"><b>۲</b>Outpatients with comorbidities</span></div>
+            </div>
+          </div>
+          <div class="foot"><div class="note">پاسخ با هوش مصنوعی ساخته شده؛ برای تصمیم بالینی به متن اصلی ارجاع‌ها مراجعه کنید.</div></div>
+        </div>
+      </div>
+    </article>
+
+    <!-- MODEL 3 -->
+    <article class="model">
+      <div class="mhead">
+        <div>
+          <h2>۳ · پنل گفت‌وگویی، کادر سؤال پایین</h2>
+          <p class="sub">شیت از بالا باز می‌شود اما مثل یک گفت‌وگو: هدر رنگی با نشان AI، فضای خالی/پاسخ در بالا و کادر بزرگ سؤال چسبیده به پایین.</p>
+        </div>
+        <button class="themebtn" data-toggle="p3">تم: تیره</button>
+      </div>
+      <ul class="bullets">
+        <li>نوار بالایی رنگی با نشانگر نبض‌دار و بج «AI»؛ حس ابزار هوشمند مستقل</li>
+        <li>کادر سؤال پایین شیت (چندخطی، ۴۴px دکمهٔ ارسال)؛ بالای آن پیشنهادها یا گفت‌وگو</li>
+        <li>مناسب سؤال‌های پشت‌سرهم و دیدن راحت‌تر پاسخ هنگام تایپ</li>
+      </ul>
+      <div class="phone" id="p3" data-theme="light">
+        <div class="behind" aria-hidden="true">
+          <div class="row"><div class="back">‹</div><div class="tt"><div class="src">UpToDate</div><div class="title">Treatment of community-acquired pneumonia in adults</div></div></div>
+          <div class="tools"><div class="tb smart"><svg width="17" height="17" viewBox="0 0 24 24" class="spark"><path d="M12 3.2c.6 5 3.8 8.2 8.8 8.8-5 .6-8.2 3.8-8.8 8.8-.6-5-3.8-8.2-8.8-8.8 5-.6 8.2-3.8 8.8-8.8Z"/></svg></div><div class="tb">⌕</div><div class="tb">≡</div><div class="tb" style="font-size:8px">PDF</div><div class="tb">☆</div><div class="tb">Aa</div></div>
+          <h3>Initial treatment</h3>
+          <p>Empiric antibiotic therapy should be started promptly in patients with suspected CAP...</p>
+        </div>
+        <div class="scrim"></div>
+        <div class="sheet m3">
+          <div class="topband">
+            <div class="sbar"><span>۹:۴۱</span><span class="sig"><i style="height:5px"></i><i style="height:7px"></i><i style="height:9px"></i></span></div>
+            <div class="handle"></div>
+            <div class="head">
+              <div class="orb"><svg viewBox="0 0 24 24" class="spark"><path d="M12 3.2c.6 5 3.8 8.2 8.8 8.8-5 .6-8.2 3.8-8.8 8.8-.6-5-3.8-8.2-8.8-8.8 5-.6 8.2-3.8 8.8-8.8Z"/></svg></div>
+              <div class="ht">
+                <div class="t">جست‌وجوی هوشمند <span class="pill-ai">AI</span></div>
+                <div class="s">پاسخ مستند از UpToDate</div>
+              </div>
+              <button class="xbtn" aria-label="بستن">✕</button>
+            </div>
+            <div class="scope scope3"><svg viewBox="0 0 24 24" class="spark"><path d="M12 3.2c.6 5 3.8 8.2 8.8 8.8-5 .6-8.2 3.8-8.8 8.8-.6-5-3.8-8.2-8.8-8.8 5-.6 8.2-3.8 8.8-8.8Z"/></svg><span>این مقاله + لینک‌ها و موضوعات مرتبط</span></div>
+          </div>
+          <div class="chat">
+            <div class="hero">
+              <div class="big"><svg viewBox="0 0 24 24" class="spark"><path d="M12 3.2c.6 5 3.8 8.2 8.8 8.8-5 .6-8.2 3.8-8.8 8.8-.6-5-3.8-8.2-8.8-8.8 5-.6 8.2-3.8 8.8-8.8Z"/></svg></div>
+              <div class="t">از هوش مصنوعی دربارهٔ این مقاله بپرس</div>
+              <div class="s">فقط از همین مقاله، لینک‌های داخل آن و موضوعات مرتبط پاسخ می‌دهم.</div>
+            </div>
+            <div class="sugg3">
+              <div class="s3"><svg viewBox="0 0 24 24" class="spark"><path d="M12 3.2c.6 5 3.8 8.2 8.8 8.8-5 .6-8.2 3.8-8.8 8.8-.6-5-3.8-8.2-8.8-8.8 5-.6 8.2-3.8 8.8-8.8Z"/></svg>درمان سرپایی بیماران با بیماری‌های همراه<span class="go">←</span></div>
+              <div class="s3"><svg viewBox="0 0 24 24" class="spark"><path d="M12 3.2c.6 5 3.8 8.2 8.8 8.8-5 .6-8.2 3.8-8.8 8.8-.6-5-3.8-8.2-8.8-8.8 5-.6 8.2-3.8 8.8-8.8Z"/></svg>عوارض و تداخلات ماکرولیدها<span class="go">←</span></div>
+              <div class="s3"><svg viewBox="0 0 24 24" class="spark"><path d="M12 3.2c.6 5 3.8 8.2 8.8 8.8-5 .6-8.2 3.8-8.8 8.8-.6-5-3.8-8.2-8.8-8.8 5-.6 8.2-3.8 8.8-8.8Z"/></svg>مدت درمان و پیگیری<span class="go">←</span></div>
+            </div>
+          </div>
+          <div class="dock">
+            <div class="ta focus">
+              <div class="q"><span class="ph">سؤالت را اینجا بنویس…</span></div>
+              <div class="row"><span class="hint">AI · پاسخ فقط از اسکوپ این مقاله</span><button class="send"><svg viewBox="0 0 24 24" class="spark"><path d="M20 12H5m6-6-6 6 6 6"/></svg><span>بپرس</span></button></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </article>
+  </div>
+
+  <div class="footnotes">
+    <h2>نکات مشترک هر سه مدل (برای تأیید)</h2>
+    <ul>
+      <li><b>باز شدن:</b> کلیک روی دکمهٔ ✦، پنل را از بالای صفحه به پایین با انیمیشن باز می‌کند؛ پس‌زمینه تیره و مقاله زیر آن باقی می‌ماند و با ✕، دکمهٔ بازگشت یا Escape بسته می‌شود.</li>
+      <li><b>هویت AI:</b> آیکون درخشش نبض‌دار، بج/متن «هوش مصنوعی»، و یادآوری «تولیدشده با هوش مصنوعی» زیر کادر؛ رنگ‌ها در لایت/دارک از توکن‌های اپ.</li>
+      <li><b>کادر سؤال:</b> چندخطی و بزرگ (حداقل ۴ خط)، لیبل واقعی، شمارنده، فوکوس‌رینگ واضح، ارسال با Enter+Ctrl و دکمهٔ ۴۴px؛ RTL کامل با متن‌های انگلیسی LTR.</li>
+      <li><b>اسکوپ:</b> چیپ «این مقاله + لینک‌ها و موضوعات مرتبط» با عنوان مقاله؛ پاسخ و ارجاع‌ها در همان پنل می‌مانند و لمس ارجاع، پاراگراف مقاله را باز می‌کند.</li>
+    </ul>
+  </div>
+</div>
+<script>
+document.querySelectorAll("[data-toggle]").forEach((button) => {
+  const phone = document.getElementById(button.dataset.toggle);
+  button.addEventListener("click", () => {
+    const dark = phone.getAttribute("data-theme") === "dark";
+    phone.setAttribute("data-theme", dark ? "light" : "dark");
+    button.textContent = dark ? "تم: تیره" : "تم: روشن";
+  });
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,269 @@
+{% extends "manage/base.html" %}
+{% load billing_extras %}
+{% block title %}باشگاه مشتریان{% endblock %}
+{% block module_css %}
+<style>
+.cl-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px}
+.cl-stat{background:var(--mg-card);border:1px solid var(--mg-line);border-radius:18px;padding:14px 16px;display:flex;flex-direction:column;gap:4px}
+.cl-stat b{font-size:26px;font-weight:900;line-height:1.3;color:var(--mg-acc-text)}
+.cl-stat span{font-size:12.5px;color:var(--mg-mut);font-weight:600}
+.cl-wrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:16px;align-items:start}
+.cl-card{background:var(--mg-card);border:1px solid var(--mg-line);border-radius:20px;padding:18px;min-width:0}
+.cl-card + .cl-card{margin-top:16px}
+.cl-card h2{margin:0 0 12px;font-size:16px;font-weight:900}
+.cl-form{display:flex;flex-direction:column;gap:12px}
+.cl-field{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:700;min-width:0}
+.cl-field input[type=text],.cl-field input[type=password],.cl-field input:not([type]),.cl-field textarea,.cl-field select{font:inherit;font-size:14px;font-weight:500;color:var(--mg-ink);background:var(--mg-soft);border:1px solid var(--mg-line);border-radius:12px;padding:9px 12px;min-height:42px;width:100%}
+.cl-field textarea{resize:vertical;line-height:1.8}
+.cl-field .hint{font-size:12px;font-weight:600;color:var(--mg-mut);line-height:1.8}
+.cl-field .err{color:var(--mg-bad);font-size:12.5px;font-weight:700}
+.cl-check-line{display:flex;align-items:flex-start;gap:10px;font-size:13px;font-weight:700}
+.cl-check-line input{width:18px;height:18px;margin-top:3px;accent-color:var(--mg-acc);flex:none}
+.cl-radio{display:flex;flex-wrap:wrap;gap:8px}
+.cl-radio label{position:relative;cursor:pointer}
+.cl-radio input{position:absolute;opacity:0;width:1px;height:1px}
+.cl-radio span{display:inline-flex;align-items:center;min-height:36px;padding:0 13px;border-radius:999px;border:1px solid var(--mg-line);background:var(--mg-card);font-size:12.5px;font-weight:700}
+.cl-radio input:checked + span{background:var(--mg-ink);color:var(--mg-bg);border-color:var(--mg-ink);font-weight:800}
+.cl-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.cl-note{font-size:12.5px;color:var(--mg-mut);line-height:1.9;margin:10px 0 0}
+.cl-chip{display:inline-flex;align-items:center;border-radius:999px;padding:2px 9px;font-size:12px;font-weight:800}
+.cl-chip.ok{color:var(--mg-ok);background:var(--mg-okbg)}
+.cl-chip.warn{color:var(--mg-hi);background:var(--mg-hibg)}
+.cl-chip.bad{color:var(--mg-bad);background:var(--mg-badbg)}
+.cl-chip.mut{color:var(--mg-mut);background:var(--mg-soft)}
+.cl-search{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin-bottom:12px}
+.cl-search .cl-field{flex:1 1 220px}
+.cl-phone{direction:ltr;unicode-bidi:embed;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
+.cl-actions-cell{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.cl-member-check{width:17px;height:17px;accent-color:var(--mg-acc)}
+.cl-msg{white-space:pre-wrap;max-width:360px;font-weight:500;line-height:1.8}
+.cl-msg-cell{max-width:320px}
+@media(max-width:1050px){.cl-wrap{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:760px){.cl-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+{% endblock %}
+{% block module %}
+<div class="mg-head">
+  <div>
+    <p>اپ / باشگاه مشتریان</p>
+    <h1>باشگاه مشتریان</h1>
+    <p class="lead">کاربرانی که با شمارهٔ تلفن در اپ ثبت‌نام کرده‌اند، همراه با نام و نام خانوادگی‌شان. از همین‌جا پیامک تبلیغاتی را با API پنل SMS.ir بفرستید.</p>
+  </div>
+  <div>
+    {% if configured_problem %}<span class="cl-chip warn">نیازمند تنظیم / غیرفعال</span>
+    {% else %}<span class="cl-chip ok">فعال</span>{% endif %}
+  </div>
+</div>
+
+<div class="cl-stats">
+  <div class="cl-stat"><span>کل اعضای باشگاه</span><b>{{ total_members|num }}</b></div>
+  <div class="cl-stat"><span>اعضای فعال (قابل ارسال)</span><b>{{ active_members|num }}</b></div>
+  <div class="cl-stat"><span>دارای نام و نام خانوادگی</span><b>{{ named_members|num }}</b></div>
+  <div class="cl-stat"><span>خط ارسال مؤثر</span><b style="font-size:18px" dir="ltr">{{ effective_line|default:"—" }}</b></div>
+</div>
+
+{% if configured_problem %}
+<div class="mg-flash warning">{{ configured_problem }} برای فعال‌سازی، کلید API و شماره خط ارسال را در فرم «اتصال به پنل پیامکی» وارد و ذخیره کنید.</div>
+{% endif %}
+
+<div class="cl-wrap">
+  <section class="cl-card" aria-labelledby="cl-settings-h">
+    <h2 id="cl-settings-h">اتصال به پنل پیامکی</h2>
+    <form method="post" class="cl-form" novalidate>
+      {% csrf_token %}
+      <input type="hidden" name="form_kind" value="settings">
+      {% for e in settings_form.non_field_errors %}<div class="mg-flash error">{{ e }}</div>{% endfor %}
+      <label class="cl-check-line">
+        {{ settings_form.enabled }}
+        <span>{{ settings_form.enabled.label }}<span class="hint" style="display:block;font-weight:600;color:var(--mg-mut)">{{ settings_form.enabled.help_text }}</span></span>
+      </label>
+      {% for e in settings_form.enabled.errors %}<span class="err" style="color:var(--mg-bad);font-size:12.5px">{{ e }}</span>{% endfor %}
+      <label class="cl-field">{{ settings_form.api_key.label }}
+        {{ settings_form.api_key }}
+        <span class="hint">{{ settings_form.api_key.help_text }}</span>
+        {% for e in settings_form.api_key.errors %}<span class="err">{{ e }}</span>{% endfor %}
+      </label>
+      <label class="cl-field">{{ settings_form.line_number.label }}
+        {{ settings_form.line_number }}
+        <span class="hint">{{ settings_form.line_number.help_text }}</span>
+        {% for e in settings_form.line_number.errors %}<span class="err">{{ e }}</span>{% endfor %}
+      </label>
+      <div class="cl-actions">
+        <button class="mg-b big" type="submit">ذخیرهٔ تنظیمات</button>
+      </div>
+    </form>
+    {% if has_api_key %}
+    <form method="post" action="{% url 'customer_club_admin:check_credit' %}" class="cl-actions" style="margin-top:10px">
+      {% csrf_token %}
+      <button class="mg-b ghost" type="submit">بررسی اعتبار پنل SMS.ir</button>
+    </form>
+    {% endif %}
+    <p class="cl-note">API مورد استفاده: ارسال گروهی <code dir="ltr">/v1/send/bulk</code> از SMS.ir. هر درخواست حداکثر ۱۰۰ گیرنده دارد و ارسال‌های بیشتر در چند بسته انجام می‌شود. اعتبار هر ارسال در صفحهٔ کمپین ثبت می‌شود.</p>
+  </section>
+
+  <section class="cl-card" aria-labelledby="cl-campaign-h">
+    <h2 id="cl-campaign-h">ارسال پیامک تبلیغاتی</h2>
+    <form id="campaign-form" method="post" class="cl-form" novalidate>
+      {% csrf_token %}
+      <input type="hidden" name="form_kind" value="campaign">
+      {% for e in campaign_form.non_field_errors %}<div class="mg-flash error">{{ e }}</div>{% endfor %}
+      <label class="cl-field">{{ campaign_form.title.label }}
+        {{ campaign_form.title }}
+        {% for e in campaign_form.title.errors %}<span class="err">{{ e }}</span>{% endfor %}
+      </label>
+      <label class="cl-field">{{ campaign_form.message_text.label }}
+        {{ campaign_form.message_text }}
+        <span class="hint"><span id="cl-msg-count">۰</span> از ۱۰۰۰ نویسه</span>
+        {% for e in campaign_form.message_text.errors %}<span class="err">{{ e }}</span>{% endfor %}
+      </label>
+      <div class="cl-field">{{ campaign_form.audience.label }}
+        <div class="cl-radio" role="radiogroup" aria-label="گیرندگان">
+          {% for value, label in campaign_form.fields.audience.choices %}
+          <label><input type="radio" name="audience" value="{{ value }}"{% if campaign_form.audience.value == value or not campaign_form.audience.value and value == "all" %} checked{% endif %}><span>{{ label }}</span></label>
+          {% endfor %}
+        </div>
+        {% for e in campaign_form.audience.errors %}<span class="err">{{ e }}</span>{% endfor %}
+        <span class="hint">برای «فقط اعضای انتخاب‌شده»، از جدول اعضای پایین صفحه تیک بزنید. <b id="cl-selected-count">۰</b> نفر انتخاب شده‌اند.</span>
+      </div>
+      <label class="cl-field">{{ campaign_form.scheduled_at.label }}
+        {{ campaign_form.scheduled_at }}
+        <span class="hint">{{ campaign_form.scheduled_at.help_text }}</span>
+        {% for e in campaign_form.scheduled_at.errors %}<span class="err">{{ e }}</span>{% endfor %}
+      </label>
+      <div class="cl-actions">
+        <button class="mg-b big" type="submit"{% if configured_problem %} disabled title="{{ configured_problem }}"{% endif %}>ارسال پیامک</button>
+        <span class="cl-note" style="margin:0">متن یکسان برای همهٔ گیرندگان ارسال می‌شود.</span>
+      </div>
+    </form>
+  </section>
+</div>
+
+<section class="cl-card" aria-labelledby="cl-members-h">
+  <h2 id="cl-members-h">اعضای باشگاه</h2>
+  <form method="get" class="cl-search">
+    <label class="cl-field" style="flex:1 1 240px">جست‌وجوی نام، نام خانوادگی یا شماره
+      <input type="search" name="q" value="{{ q }}" placeholder="مثلاً سارا یا ۰۹۱۲…">
+    </label>
+    {% if state != "all" %}<input type="hidden" name="state" value="{{ state }}">{% endif %}
+    <button class="mg-b ghost" type="submit">جست‌وجو</button>
+    <a class="mg-b ghost" href="{% url 'customer_club_admin:dashboard' %}">پاک‌کردن</a>
+  </form>
+  <div class="mg-seg" role="group" aria-label="وضعیت عضویت" style="margin-bottom:12px">
+    <a href="?state=all{% if q %}&q={{ q|urlencode }}{% endif %}"{% if state == "all" %} aria-current="true"{% endif %}>همه</a>
+    <a href="?state=active{% if q %}&q={{ q|urlencode }}{% endif %}"{% if state == "active" %} aria-current="true"{% endif %}>فعال</a>
+    <a href="?state=inactive{% if q %}&q={{ q|urlencode }}{% endif %}"{% if state == "inactive" %} aria-current="true"{% endif %}>غیرفعال</a>
+  </div>
+  <div class="mg-table-wrap">
+    <table class="mg-table">
+      <thead>
+        <tr>
+          <th style="width:36px"><input type="checkbox" id="cl-select-all" class="cl-member-check" aria-label="انتخاب همهٔ اعضای این صفحه"></th>
+          <th>نام</th>
+          <th>نام خانوادگی</th>
+          <th>شمارهٔ موبایل</th>
+          <th>تاریخ عضویت</th>
+          <th>وضعیت</th>
+          <th>آخرین پیامک</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for m in members %}
+        <tr>
+          <td><input type="checkbox" name="member" value="{{ m.pk }}" form="campaign-form" class="cl-member-check"{% if m.pk in selected_ids %} checked{% endif %} aria-label="انتخاب {{ m.full_name|default:m.phone }}"></td>
+          <td>{% if m.first_name %}{{ m.first_name }}{% else %}<span style="color:var(--mg-mut)">—</span>{% endif %}</td>
+          <td>{% if m.last_name %}{{ m.last_name }}{% else %}<span style="color:var(--mg-mut)">—</span>{% endif %}</td>
+          <td><span class="cl-phone">{{ m.phone }}</span></td>
+          <td>{{ m.joined_at|jdate:"time" }}</td>
+          <td>
+            {% if m.is_active and m.profile.user.is_active %}<span class="cl-chip ok">فعال</span>
+            {% else %}<span class="cl-chip mut">غیرفعال</span>{% endif %}
+          </td>
+          <td>{% if m.last_sms_at %}{{ m.last_sms_at|jdate:"time" }}{% else %}<span style="color:var(--mg-mut)">—</span>{% endif %}</td>
+          <td>
+            <form method="post" action="{% url 'customer_club_admin:member_toggle' m.pk %}">
+              {% csrf_token %}
+              <button class="mg-b ghost" type="submit">{% if m.is_active %}غیرفعال‌کردن{% else %}فعال‌کردن{% endif %}</button>
+            </form>
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="8"><div class="mg-empty">عضو باشگاهی پیدا نشد. کاربرانی که با تأیید شمارهٔ موبایل ثبت‌نام کنند به‌صورت خودکار اینجا قرار می‌گیرند.</div></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if members.has_other_pages %}
+  <nav class="cl-actions" style="margin-top:12px;justify-content:center">
+    {% if members.has_previous %}<a class="mg-b ghost" href="?page={{ members.previous_page_number }}{% if q %}&q={{ q|urlencode }}{% endif %}&state={{ state }}">قبلی</a>{% endif %}
+    <span class="cl-note" style="margin:0">صفحهٔ {{ members.number|fa }} از {{ members.paginator.num_pages|fa }}</span>
+    {% if members.has_next %}<a class="mg-b ghost" href="?page={{ members.next_page_number }}{% if q %}&q={{ q|urlencode }}{% endif %}&state={{ state }}">بعدی</a>{% endif %}
+  </nav>
+  {% endif %}
+</section>
+
+<section class="cl-card" aria-labelledby="cl-campaigns-h">
+  <h2 id="cl-campaigns-h">کمپین‌های پیامکی</h2>
+  <div class="mg-table-wrap">
+    <table class="mg-table">
+      <thead>
+        <tr><th>عنوان / متن</th><th>وضعیت</th><th>گیرندگان</th><th>ارسال‌شده</th><th>ناموفق</th><th>هزینه</th><th>زمان</th><th></th></tr>
+      </thead>
+      <tbody>
+        {% for c in campaigns %}
+        <tr>
+          <td class="cl-msg-cell"><b>{% if c.title %}{{ c.title }}{% else %}کمپین #{{ c.pk }}{% endif %}</b><div class="cl-msg">{{ c.message_text|truncatechars:140 }}</div></td>
+          <td><span class="cl-chip {% if c.status == 'sent' or c.status == 'scheduled' %}ok{% elif c.status == 'failed' %}bad{% else %}warn{% endif %}">{{ c.get_status_display }}</span></td>
+          <td>{{ c.total_count|num }}</td>
+          <td>{{ c.sent_count|num }}</td>
+          <td>{{ c.failed_count|num }}</td>
+          <td>{{ c.cost|num }}</td>
+          <td>{{ c.created_at|jdate:"time" }}{% if c.scheduled_at %}<div class="cl-note" style="margin:0">ارسال: {{ c.scheduled_at|jdate:"time" }}</div>{% endif %}</td>
+          <td><a class="mg-b ghost" href="{% url 'customer_club_admin:campaign' c.pk %}">جزئیات</a></td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="8"><div class="mg-empty">هنوز کمپینی ارسال نشده است. فرم بالا را پر کنید.</div></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}
+{% block module_scripts %}
+<script>
+(function () {
+  var selectAll = document.getElementById("cl-select-all");
+  var boxes = Array.prototype.slice.call(document.querySelectorAll('input[name="member"][form="campaign-form"]'));
+  var selected = document.getElementById("cl-selected-count");
+  function refresh() {
+    var count = boxes.filter(function (b) { return b.checked; }).length;
+    if (selected) selected.textContent = String(count).replace(/\d/g, function (d) { return "۰۱۲۳۴۵۶۷۸۹"[d]; });
+  }
+  if (selectAll) {
+    selectAll.addEventListener("change", function () {
+      boxes.forEach(function (b) { b.checked = selectAll.checked; });
+      refresh();
+    });
+  }
+  boxes.forEach(function (b) { b.addEventListener("change", refresh); });
+  var form = document.getElementById("campaign-form");
+  if (form) {
+    var message = form.querySelector('textarea[name="message_text"]');
+    var counter = document.getElementById("cl-msg-count");
+    function count() {
+      if (message && counter) counter.textContent = String((message.value || "").length).replace(/\d/g, function (d) { return "۰۱۲۳۴۵۶۷۸۹"[d]; });
+    }
+    if (message) { message.addEventListener("input", count); count(); }
+    form.addEventListener("submit", function (event) {
+      var mode = form.querySelector('input[name="audience"]:checked');
+      var team = boxes.filter(function (b) { return b.checked; }).length;
+      if (mode && mode.value === "selected" && !team) {
+        event.preventDefault();
+        alert("برای ارسال به اعضای انتخاب‌شده، دست‌کم یک عضو را از جدول تیک بزنید.");
+      }
+    });
+  }
+  refresh();
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,231 @@
+<!doctype html>
+<html dir="rtl" lang="fa">
+<head>
+<meta charset="utf-8">
+<title>۴ — لابراتوار</title>
+<link rel="stylesheet" href="base.css">
+<style>
+  :root {
+    --bg0: #08130F; --bg1: #0E2A22; --glass: rgba(255,255,255,.065); --edge: rgba(255,255,255,.14);
+    --ink: #EAF6EF; --soft: #A9C6B8; --mint: #7EE0B8; --mint2: #4FC79B; --amber: #F2C772;
+  }
+  .p {
+    background:
+      radial-gradient(90% 60% at 85% -10%, rgba(79,199,155,.30), transparent 60%),
+      radial-gradient(70% 50% at 0% 100%, rgba(126,224,184,.16), transparent 60%),
+      linear-gradient(180deg, var(--bg1) 0%, var(--bg0) 70%);
+    color: var(--ink);
+  }
+  .p .statusbar { color: var(--ink); }
+  .p::before {
+    content: ""; position: absolute; inset: 0; pointer-events: none; opacity: .5;
+    background-image: radial-gradient(rgba(255,255,255,.05) 1px, transparent 1px);
+    background-size: 18px 18px;
+  }
+  .top { padding: 4px 18px 0; position: relative; z-index: 2; }
+  .gbtn {
+    height: 34px; min-width: 34px; padding: 0 11px; border-radius: 12px; display: grid; place-items: center;
+    background: var(--glass); border: 1px solid var(--edge); font-size: 12px; font-weight: 700; color: var(--ink);
+    backdrop-filter: blur(12px);
+  }
+  .kicker { font-size: 10px; letter-spacing: 2px; font-weight: 800; color: var(--mint); }
+  .h1 { font-size: 32px; font-weight: 900; letter-spacing: -.8px; margin-top: 6px; }
+  .h1 span { color: var(--mint); }
+  .sub { font-size: 12px; color: var(--soft); margin-top: 5px; font-weight: 500; line-height: 1.85; }
+  .glowsearch {
+    margin: 14px 18px 0; height: 48px; border-radius: 16px; display: flex; align-items: center; gap: 10px;
+    padding: 0 14px; background: var(--glass); border: 1px solid var(--edge);
+    box-shadow: 0 0 0 1px rgba(126,224,184,.10), 0 12px 30px rgba(0,0,0,.35);
+    font-size: 13px; color: var(--soft); position: relative; z-index: 2;
+  }
+  .glowsearch b { color: var(--mint); font-size: 15px; }
+  .ring { position: relative; width: 46px; height: 46px; flex-shrink: 0; }
+  .ring svg { transform: rotate(-90deg); }
+  .ring span { position: absolute; inset: 0; display: grid; place-items: center; font-size: 10.5px; font-weight: 800; color: var(--mint); }
+  .cards { padding: 14px 18px 0; display: flex; flex-direction: column; gap: 9px; position: relative; z-index: 2; }
+  .g {
+    background: var(--glass); border: 1px solid var(--edge); border-radius: 18px;
+    backdrop-filter: blur(14px); box-shadow: 0 10px 30px rgba(0,0,0,.25);
+    display: flex; align-items: center; gap: 12px; padding: 12px 14px;
+  }
+  .g .orb {
+    width: 40px; height: 40px; border-radius: 13px; display: grid; place-items: center; flex-shrink: 0;
+    background: radial-gradient(circle at 30% 25%, rgba(126,224,184,.55), rgba(79,199,155,.16));
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.18), 0 0 18px rgba(79,199,155,.25);
+  }
+  .g .nm { font-size: 14px; font-weight: 800; letter-spacing: -.2px; }
+  .g .mt { font-size: 10.5px; color: var(--soft); font-weight: 600; margin-top: 1px; }
+  .g .num { font-size: 19px; font-weight: 900; color: var(--mint); letter-spacing: -.5px; }
+  .g .num small { display: block; font-size: 9px; color: var(--soft); font-weight: 700; text-align: center; letter-spacing: .5px; }
+  .g.hero {
+    background: linear-gradient(135deg, rgba(126,224,184,.20), rgba(79,199,155,.06) 60%, rgba(255,255,255,.04));
+    border-color: rgba(126,224,184,.35); box-shadow: 0 0 30px rgba(79,199,155,.15), 0 14px 34px rgba(0,0,0,.3);
+  }
+  .spark { display: flex; align-items: flex-end; gap: 2px; height: 24px; }
+  .spark i { width: 4px; border-radius: 2px; background: var(--mint); opacity: .35; }
+  .spark i.on { opacity: .95; }
+
+  /* monograph */
+  .mhead { padding: 4px 18px 0; position: relative; z-index: 2; }
+  .mh { display: flex; align-items: flex-start; gap: 14px; margin-top: 14px; }
+  .badge {
+    width: 64px; height: 64px; border-radius: 20px; flex-shrink: 0; display: grid; place-items: center;
+    background: radial-gradient(circle at 30% 25%, rgba(126,224,184,.6), rgba(79,199,155,.10));
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.2), 0 0 26px rgba(79,199,155,.3);
+  }
+  .mh h1 { font-size: 30px; font-weight: 900; letter-spacing: -.6px; line-height: 1.1; }
+  .mh .en { font-size: 11.5px; color: var(--soft); font-weight: 600; letter-spacing: .8px; margin-top: 2px; }
+  .chips { display: flex; gap: 6px; margin-top: 12px; flex-wrap: wrap; }
+  .chip2 {
+    padding: 5px 10px; border-radius: 9px; font-size: 10.5px; font-weight: 700;
+    background: rgba(126,224,184,.12); color: var(--mint); border: 1px solid rgba(126,224,184,.25);
+  }
+  .chip2.dim { background: var(--glass); color: var(--soft); border-color: var(--edge); }
+  .tabs { display: flex; gap: 6px; padding: 14px 18px 0; overflow: hidden; position: relative; z-index: 2; }
+  .tabs span { flex-shrink: 0; height: 30px; padding: 0 11px; border-radius: 10px; font-size: 11px; font-weight: 700; display: grid; place-items: center; background: var(--glass); border: 1px solid var(--edge); color: var(--soft); }
+  .tabs span.on { background: rgba(126,224,184,.16); border-color: rgba(126,224,184,.4); color: var(--mint); }
+  .mcards { padding: 10px 18px 0; display: flex; flex-direction: column; gap: 9px; position: relative; z-index: 2; }
+  .mcards .g { display: block; padding: 14px; }
+  .mcards h3 { font-size: 11px; letter-spacing: 1.4px; font-weight: 800; color: var(--mint); }
+  .mcards p { font-size: 13px; line-height: 2.05; margin-top: 8px; color: #D6E9DE; }
+  .mcards .g.warn { background: rgba(242,199,114,.10); border-color: rgba(242,199,114,.35); }
+  .mcards .g.warn h3 { color: var(--amber); }
+  .mcards .g.warn p { color: #F3E3C4; }
+  .statrow { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+  .statrow .g { display: block; padding: 12px; }
+  .statrow b { display: block; font-size: 22px; font-weight: 900; color: var(--mint); letter-spacing: -.6px; }
+  .statrow span { font-size: 10px; color: var(--soft); font-weight: 700; }
+  .prow { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-top: 1px solid rgba(255,255,255,.09); }
+  .prow:first-of-type { border-top: 0; margin-top: 6px; }
+  .prow .d { width: 7px; height: 7px; border-radius: 50%; background: var(--mint); box-shadow: 0 0 10px var(--mint); flex-shrink: 0; }
+  .prow .nm { font-size: 12px; font-weight: 700; }
+  .prow .en { font-size: 9.5px; color: var(--soft); direction: ltr; text-align: left; }
+  .prow .co { font-size: 9.5px; color: var(--soft); flex-shrink: 0; }
+  .homebar { background: rgba(234,246,239,.5); }
+</style>
+</head>
+<body>
+<div class="stage">
+
+  <!-- STORE -->
+  <div>
+  <div class="phone p">
+    <div class="notch"></div>
+    <div class="screen">
+      <div class="statusbar"><span>۹:۴۱</span><span>▮▮▮ ⌁</span></div>
+      <div class="top between">
+        <div class="gbtn">‹</div>
+        <div class="row gap8"><div class="gbtn">EN</div><div class="gbtn">☀</div></div>
+      </div>
+
+      <div style="padding:16px 18px 0;position:relative;z-index:2">
+        <span class="kicker">SUPPLEMENT STORE</span>
+        <div class="h1">مکمل<span>‌نامه</span></div>
+        <div class="sub">۱۶۳ مونوگراف · ۲۳٬۴۰۸ محصول ایرانی · ۷ قفسه</div>
+      </div>
+
+      <div class="glowsearch"><b>⌕</b><span>جست‌وجوی مکمل به فارسی یا انگلیسی…</span></div>
+
+      <div class="cards">
+        <div class="g hero">
+          <div class="ring">
+            <svg width="46" height="46"><circle cx="23" cy="23" r="19" fill="none" stroke="rgba(255,255,255,.12)" stroke-width="4"/><circle cx="23" cy="23" r="19" fill="none" stroke="#7EE0B8" stroke-width="4" stroke-linecap="round" stroke-dasharray="119" stroke-dashoffset="96"/></svg>
+            <span>۱۹</span>
+          </div>
+          <div style="flex:1"><div class="nm">ویتامین‌ها</div><div class="mt">۱۹ مونوگراف · پرجست‌وجوترین قفسه</div></div>
+          <div class="spark"><i style="height:7px"></i><i style="height:12px"></i><i class="on" style="height:20px"></i><i style="height:10px"></i><i class="on" style="height:16px"></i></div>
+        </div>
+
+        <div class="g">
+          <div class="orb"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#EAF6EF" stroke-width="1.6"><path d="M12 3l7 4v6c0 4-3 7-7 8-4-1-7-4-7-8V7l7-4Z"/></svg></div>
+          <div style="flex:1"><div class="nm">مواد معدنی</div><div class="mt">روی، آهن، منیزیم…</div></div>
+          <div class="num">۱۹<small>مونوگراف</small></div>
+        </div>
+
+        <div class="g">
+          <div class="orb"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#EAF6EF" stroke-width="1.6"><path d="M4 14c3-6 5-8 8-8s5 2 8 8M6 18c2-3 4-4 6-4s4 1 6 4"/></svg></div>
+          <div style="flex:1"><div class="nm">آمینواسیدها</div><div class="mt">بیشترین تعداد مونوگراف</div></div>
+          <div class="num">۳۰<small>مونوگراف</small></div>
+        </div>
+
+        <div class="g">
+          <div class="orb"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#EAF6EF" stroke-width="1.6"><path d="M7 20c0-6 3-11 10-14 0 8-4 13-10 14Z"/><path d="M7 20c2-4 4-6 7-8"/></svg></div>
+          <div style="flex:1"><div class="nm">اسیدهای چرب</div><div class="mt">امگا ۳، CLA، GLA…</div></div>
+          <div class="num">۱۹<small>مونوگراف</small></div>
+        </div>
+
+        <div class="g">
+          <div class="orb"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#EAF6EF" stroke-width="1.6"><path d="M6 4v6a6 6 0 0 0 12 0V4"/><path d="M12 16v4"/></svg></div>
+          <div style="flex:1"><div class="nm">آنزیم‌ها</div><div class="mt">۶ مونوگراف</div></div>
+          <div class="num">۶<small>مونوگراف</small></div>
+        </div>
+      </div>
+    </div>
+    <div class="homebar"></div>
+  </div>
+  <div class="caption">۴ · لابراتوار — صفحهٔ فروشگاه</div>
+  </div>
+
+  <!-- MONOGRAPH -->
+  <div>
+  <div class="phone p">
+    <div class="notch"></div>
+    <div class="screen">
+      <div class="statusbar"><span>۹:۴۱</span><span>▮▮▮ ⌁</span></div>
+      <div class="mhead between">
+        <div class="gbtn">‹</div>
+        <div class="row gap8"><div class="gbtn">⌕</div><div class="gbtn">EN</div></div>
+      </div>
+
+      <div class="mhead">
+        <div class="mh">
+          <div class="badge"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#EAF6EF" stroke-width="1.4"><rect x="3.5" y="8" width="17" height="8" rx="4"/><path d="M12 8v8"/></svg></div>
+          <div>
+            <h1>ویتامین A</h1>
+            <div class="en">VITAMIN A</div>
+            <div class="chips">
+              <div class="chip2">ویتامین‌ها</div>
+              <div class="chip2 dim">۲۴۱ محصول</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="tabs"><span class="on">خلاصه</span><span>شناسنامه</span><span>دوز</span><span>هشدارها</span><span>محصولات</span></div>
+
+      <div class="mcards">
+        <div class="g">
+          <h3>خلاصه</h3>
+          <p>ویتامین A گروهی از رتینوئیدهای محلول در چربی است که در ایمنی، رشد و بینایی نقش دارد. کمبود آن همچنان یکی از علل اصلی نابینایی قابل‌پیشگیری در کودکان است.</p>
+        </div>
+
+        <div class="statrow">
+          <div class="g"><b>۹۰۰</b><span>میکروگرم RAE در روز</span></div>
+          <div class="g"><b>۳٬۰۰۰</b><span>حد بالای تحمل‌پذیر</span></div>
+        </div>
+
+        <div class="g">
+          <h3>شناسنامه</h3>
+          <p>عمدتاً رتینول و رتینیل استرها؛ جذب رتینول ۷۵ تا ۱۰۰٪ و جذب بتاکاروتن از غذا ۱۰ تا ۳۰٪ است.</p>
+        </div>
+
+        <div class="g warn">
+          <h3>هشدار</h3>
+          <p>مکمل بتاکاروتن با دوز بالا در سیگاری‌ها خطر سرطان ریه را افزایش داده است.</p>
+        </div>
+
+        <div class="g">
+          <h3>محصولات بازار</h3>
+          <div class="prow"><span class="d"></span><div style="flex:1"><div class="nm">درای ویتامین آ استات</div><div class="en">DRY VITAMIN A ACETATE</div></div><span class="co">BASF</span></div>
+          <div class="prow"><span class="d"></span><div style="flex:1"><div class="nm">پرمیکس ویتامین و مینرال</div><div class="en">PREMIX VITAMIN &amp; MINERAL</div></div><span class="co">Nantong</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="homebar"></div>
+  </div>
+  <div class="caption">۴ · لابراتوار — مونوگراف</div>
+  </div>
+
+</div>
+</body>
+</html>

@@ -1,0 +1,173 @@
+<!doctype html>
+<html dir="rtl" lang="fa">
+<head>
+<meta charset="utf-8">
+<title>۳ — دفتر</title>
+<link rel="stylesheet" href="base.css">
+<style>
+  :root {
+    --paper: #FBFAF5; --ink: #14181A; --grey: #6E736F; --hair: #DCD8CC; --accent: #1F4A3D;
+  }
+  .p { background: var(--paper); color: var(--ink); }
+  .p .statusbar { color: var(--ink); }
+  .top { padding: 4px 24px 0; }
+  .iconbtn { width: 32px; height: 32px; display: grid; place-items: center; font-size: 13px; color: var(--ink); }
+  .label { font-size: 9.5px; letter-spacing: 2.2px; font-weight: 800; color: var(--grey); }
+  .head { padding: 16px 24px 0; }
+  .head h1 { font-size: 40px; font-weight: 900; line-height: 1.05; letter-spacing: -1.2px; }
+  .head .sub { font-size: 12.5px; color: var(--grey); margin-top: 8px; line-height: 1.9; font-weight: 500; max-width: 88%; }
+  .searchline {
+    margin: 18px 24px 0; border-bottom: 1.5px solid var(--ink); padding-bottom: 9px;
+    display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--grey);
+  }
+  .searchline b { color: var(--ink); font-size: 15px; }
+  .index { padding: 18px 24px 0; }
+  .index .label { display: block; margin-bottom: 4px; }
+  .item { display: flex; align-items: baseline; gap: 8px; padding: 11px 0; border-bottom: 1px solid var(--hair); }
+  .item .num { font-size: 10.5px; font-weight: 800; color: var(--grey); width: 22px; flex-shrink: 0; }
+  .item .nm { font-size: 15px; font-weight: 800; letter-spacing: -.2px; }
+  .item .leader { flex: 1; border-bottom: 1px dotted #C9C4B6; transform: translateY(-4px); }
+  .item .ct { font-size: 11.5px; color: var(--grey); font-weight: 600; }
+  .item.sel .nm { color: var(--accent); }
+  .note { margin: 16px 24px 0; font-size: 11px; color: var(--grey); line-height: 1.9; }
+
+  /* monograph */
+  .mhead { padding: 8px 24px 0; }
+  .mhead h1 { font-size: 44px; font-weight: 900; letter-spacing: -1.6px; line-height: 1; margin-top: 10px; }
+  .mhead .en { font-size: 12px; color: var(--grey); letter-spacing: 1.2px; font-weight: 600; margin-top: 6px; direction: ltr; text-align: right; }
+  .meta { display: flex; gap: 0; margin: 16px 24px 0; border-top: 2px solid var(--ink); border-bottom: 1px solid var(--hair); }
+  .meta div { flex: 1; padding: 9px 0; border-inline-end: 1px solid var(--hair); }
+  .meta div:last-child { border-inline-end: 0; }
+  .meta span { display: block; font-size: 9px; letter-spacing: 1.6px; color: var(--grey); font-weight: 800; }
+  .meta b { font-size: 13px; font-weight: 800; margin-top: 3px; display: block; }
+  .toc { margin: 16px 24px 0; padding: 12px 14px; border: 1px solid var(--hair); background: #F5F3EA; }
+  .toc .label { display: block; margin-bottom: 7px; }
+  .toc ol { list-style: none; display: grid; grid-template-columns: 1fr 1fr; gap: 5px 14px; }
+  .toc li { font-size: 11.5px; color: #3A403D; font-weight: 600; display: flex; gap: 6px; }
+  .toc li b { color: var(--grey); font-weight: 800; font-size: 10px; }
+  .read { padding: 0 24px; }
+  .sec { margin-top: 24px; }
+  .sec .h { display: flex; align-items: baseline; gap: 10px; border-bottom: 1px solid var(--ink); padding-bottom: 6px; }
+  .sec .h b { font-size: 10px; font-weight: 900; color: var(--grey); }
+  .sec .h h3 { font-size: 18px; font-weight: 900; letter-spacing: -.4px; }
+  .sec p { font-size: 13.5px; line-height: 2.2; margin-top: 10px; color: #232927; }
+  .drop::first-letter { font-size: 40px; font-weight: 900; float: right; line-height: .9; margin: 4px 0 0 6px; color: var(--accent); }
+  .quote { margin-top: 20px; padding: 14px 0; border-top: 1px solid var(--ink); border-bottom: 1px solid var(--ink); }
+  .quote .label { color: #8A6316; }
+  .quote p { font-size: 15px; font-weight: 800; line-height: 1.9; margin-top: 6px; color: #3A2C0E; }
+  .plist { margin-top: 10px; }
+  .prow { display: flex; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--hair); }
+  .prow .nm { font-size: 12.5px; font-weight: 700; }
+  .prow .en { font-size: 9.5px; color: var(--grey); direction: ltr; text-align: left; letter-spacing: .3px; }
+  .prow .co { font-size: 9.5px; color: var(--grey); flex-shrink: 0; }
+  .src { margin: 18px 24px 0; font-size: 9.5px; color: var(--grey); line-height: 1.8; border-top: 1px solid var(--hair); padding-top: 8px; }
+  .homebar { background: var(--ink); }
+</style>
+</head>
+<body>
+<div class="stage">
+
+  <!-- STORE -->
+  <div>
+  <div class="phone p">
+    <div class="notch"></div>
+    <div class="screen">
+      <div class="statusbar"><span>۹:۴۱</span><span>▮▮▮ ⌁</span></div>
+      <div class="top between">
+        <div class="iconbtn">‹</div>
+        <div class="row gap8" style="color:var(--grey);font-size:11px;font-weight:800;letter-spacing:1px">EN · ☾</div>
+      </div>
+
+      <div class="head">
+        <span class="label">فهرست مونوگراف‌ها</span>
+        <h1>مکمل‌نامه</h1>
+        <div class="sub">مونوگراف مکمل‌های غذایی، دسته‌بندی‌شده و همراه با محصولات ثبت‌شدهٔ بازار ایران.</div>
+      </div>
+
+      <div class="searchline"><b>⌕</b><span>جست‌وجو در ۱۶۳ مونوگراف…</span></div>
+
+      <div class="index">
+        <span class="label">قفسه‌ها — ۷ دسته</span>
+        <div class="item sel"><span class="num">۰۱</span><span class="nm">ویتامین‌ها</span><span class="leader"></span><span class="ct">۱۹</span></div>
+        <div class="item"><span class="num">۰۲</span><span class="nm">مواد معدنی</span><span class="leader"></span><span class="ct">۱۹</span></div>
+        <div class="item"><span class="num">۰۳</span><span class="nm">آمینواسیدها</span><span class="leader"></span><span class="ct">۳۰</span></div>
+        <div class="item"><span class="num">۰۴</span><span class="nm">اسیدهای چرب</span><span class="leader"></span><span class="ct">۱۹</span></div>
+        <div class="item"><span class="num">۰۵</span><span class="nm">آنزیم‌ها</span><span class="leader"></span><span class="ct">۶</span></div>
+        <div class="item"><span class="num">۰۶</span><span class="nm">پروبیوتیک‌ها</span><span class="leader"></span><span class="ct">۱</span></div>
+        <div class="item"><span class="num">۰۷</span><span class="nm">سایر مکمل‌ها</span><span class="leader"></span><span class="ct">۶۹</span></div>
+        <div class="note">هر مونوگراف با محصولات ثبت‌شده در سامانهٔ سازمان غذا و دارو برچسب خورده است.</div>
+      </div>
+    </div>
+    <div class="homebar"></div>
+  </div>
+  <div class="caption">۳ · دفتر — صفحهٔ فروشگاه</div>
+  </div>
+
+  <!-- MONOGRAPH -->
+  <div>
+  <div class="phone p">
+    <div class="notch"></div>
+    <div class="screen">
+      <div class="statusbar"><span>۹:۴۱</span><span>▮▮▮ ⌁</span></div>
+      <div class="top between">
+        <div class="iconbtn">‹</div>
+        <div class="row gap8" style="color:var(--grey);font-size:11px;font-weight:800;letter-spacing:1px">⌕ · EN</div>
+      </div>
+
+      <div class="mhead">
+        <span class="label">مونوگراف ۰۰۱ — ویتامین‌ها</span>
+        <h1>ویتامین A</h1>
+        <div class="en">VITAMIN A</div>
+      </div>
+
+      <div class="meta">
+        <div><span>بخش</span><b>۱۶</b></div>
+        <div><span>محصول</span><b>۲۴۱</b></div>
+        <div><span>مطالعه</span><b>۶ دقیقه</b></div>
+      </div>
+
+      <div class="toc">
+        <span class="label">در این صفحه</span>
+        <ol>
+          <li><b>۰۱</b>خلاصه</li><li><b>۰۲</b>شناسنامه</li>
+          <li><b>۰۳</b>کاربردها</li><li><b>۰۴</b>دوز مصرف</li>
+          <li><b>۰۵</b>هشدارها</li><li><b>۰۶</b>محصولات</li>
+        </ol>
+      </div>
+
+      <div class="read">
+        <div class="sec">
+          <div class="h"><b>۰۱</b><h3>خلاصه</h3></div>
+          <p class="drop">ویتامین A نام گروهی از رتینوئیدهای محلول در چربی است که در ایمنی، ارتباط سلولی، رشد و بینایی نقش دارد. کمبود آن همچنان یکی از علل اصلی نابینایی قابل‌پیشگیری در کودکان می‌ماند.</p>
+        </div>
+
+        <div class="sec">
+          <div class="h"><b>۰۴</b><h3>دوز مصرف</h3></div>
+          <p>مردان ۹۰۰ و زنان ۷۰۰ میکروگرم RAE در روز؛ در بارداری ۷۷۰ و شیردهی ۱٬۳۰۰ میکروگرم. حد بالای مصرف تحمل‌پذیر ۳٬۰۰۰ میکروگرم RAE در روز است و نباید از آن فراتر رفت.</p>
+        </div>
+
+        <div class="quote">
+          <span class="label">هشدار</span>
+          <p>مکمل بتاکاروتن با دوز بالا در سیگاری‌ها خطر سرطان ریه را افزایش داده است.</p>
+        </div>
+
+        <div class="sec">
+          <div class="h"><b>۰۶</b><h3>محصولات بازار</h3></div>
+          <div class="plist">
+            <div class="prow"><div style="flex:1"><div class="nm">درای ویتامین آ استات</div><div class="en">DRY VITAMIN A ACETATE</div></div><span class="co">BASF</span></div>
+            <div class="prow"><div style="flex:1"><div class="nm">پرمیکس ویتامین و مینرال</div><div class="en">PREMIX VITAMIN &amp; MINERAL</div></div><span class="co">Nantong</span></div>
+            <div class="prow"><div style="flex:1"><div class="nm">ویتامین آ پالمیتات</div><div class="en">VITAMIN A PALMITATE</div></div><span class="co">DSM</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="src">منبع: NIH Office of Dietary Supplements — Vitamin A and Carotenoids Fact Sheet</div>
+    </div>
+    <div class="homebar"></div>
+  </div>
+  <div class="caption">۳ · دفتر — مونوگراف</div>
+  </div>
+
+</div>
+</body>
+</html>
