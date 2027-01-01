@@ -22,6 +22,7 @@ import { TextInput } from "@/components/primitives/TextInput";
 import { ReferenceAnswerText } from "@/components/ReferenceAnswerText";
 import { ReferenceAnswerSkeleton } from "@/components/ReferenceSearchLoading";
 import { SearchFeedback } from "@/components/SearchFeedback";
+import { SmartSearchWallet } from "@/components/SmartSearchWallet";
 import { SubscriptionRequired } from "@/components/SubscriptionRequired";
 import { pickClinicalSearchSuggestions } from "@/data/clinicalSearchSuggestions";
 import { useLang } from "@/i18n/LanguageProvider";
@@ -304,6 +305,7 @@ export function ArticleSmartSearchSheet({
   };
 
   const onAccent = colors.onAccent;
+  const latestTurn = turns[turns.length - 1];
 
   return (
     <Modal visible={mounted} transparent animationType="none" onRequestClose={onClose} statusBarTranslucent>
@@ -366,6 +368,14 @@ export function ArticleSmartSearchSheet({
                 </AppText>
               </View>
             </LinearGradient>
+
+            <View style={{ paddingHorizontal: 16, paddingTop: 6, backgroundColor: colors.appBg }}>
+              <SmartSearchWallet
+                compact
+                refreshKey={`${latestTurn?.jobId ?? ""}:${latestTurn?.status ?? ""}`}
+                running={!!active}
+              />
+            </View>
 
             <ScrollView
               ref={scroll}
